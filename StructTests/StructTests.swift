@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import SwiftData
 import Testing
@@ -366,5 +367,55 @@ struct StructDomainTests {
         #expect(consumed.first?.taskID == taskID)
         #expect(consumed.first?.isCompleted == false)
         #expect(WidgetSnapshotStore.consumePendingToggles().isEmpty)
+    }
+
+    @Test("Subtask nesting targets only larger non-bookend tasks and preserves normal timeline drop elsewhere")
+    @MainActor
+    func subtaskNestingEligibilityAndTargeting() {
+        let coordinator = SpatialDragCoordinator()
+        let academy = PlannerTask(
+            title: "Academy",
+            dayKey: "2026-12-14",
+            startMinuteOfDay: 540,
+            durationMinutes: 240
+        )
+        let workshop = PlannerTask(
+            title: "Workshop",
+            dayKey: "2026-12-14",
+            startMinuteOfDay: 660,
+            durationMinutes: 45
+        )
+        let bookend = PlannerTask(
+            title: "Rise & Shine",
+            dayKey: "2026-12-14",
+            startMinuteOfDay: 420,
+            durationMinutes: 300,
+            isBookendAnchor: true
+        )
+
+        coordinator.timelineViewportFrame = CGRect(x: 0, y: 100, width: 393, height: 600)
+        coordinator.beginTaskDrag(task: workshop, at: CGPoint(x: 100, y: 200))
+
+        #expect(coordinator.canNestIntoTask(id: academy.id, durationMinutes: academy.durationMinutes, isBookendAnchor: false) == true)
+        #expect(coordinator.canNestIntoTask(id: workshop.id, durationMinutes: workshop.durationMinutes, isBookendAnchor: false) == false)
+        #expect(coordinator.canNestIntoTask(id: bookend.id, durationMinutes: bookend.durationMinutes, isBookendAnchor: true) == false)
+
+        // Register small subtask drop pocket on Academy
+        coordinator.subtaskDropFrames[academy.id] = SubtaskDropZone(
+            frame: CGRect(x: 240, y: 260, width: 120, height: 34),
+            title: "Academy"
+        )
+
+        // Dragging over the timeline outside the pocket still snaps to timeline (allowing overlaps)
+        coordinator.updateDrag(to: CGPoint(x: 150, y: 270), onSwitchDay: { _ in }, onOpenInbox: {})
+        if case .timeline = coordinator.currentTarget {
+            #expect(true)
+        } else {
+            Issue.record("Expected timeline target outside subtask pocket")
+        }
+
+        // Dragging specifically onto the subtask drop pocket selects nestAsSubtask
+        coordinator.updateDrag(to: CGPoint(x: 290, y: 275), onSwitchDay: { _ in }, onOpenInbox: {})
+        #expect(coordinator.currentTarget == .nestAsSubtask(parentTaskID: academy.id, parentTitle: "Academy"))
     }
 }
