@@ -9,6 +9,7 @@ struct PlannerBackupPayload: Codable, Sendable {
         let title: String
         let isCompleted: Bool
         let sortOrder: Int
+        let startMinuteOfDay: Int?
     }
 
     struct TaskDTO: Codable, Sendable {
@@ -73,7 +74,13 @@ enum BackupExportService {
                 alertOffsets: task.alertOffsets,
                 alertAtEnd: task.alertAtEnd,
                 subtasks: task.sortedSubtasks.map {
-                    PlannerBackupPayload.SubtaskDTO(id: $0.id, title: $0.title, isCompleted: $0.isCompleted, sortOrder: $0.sortOrder)
+                    PlannerBackupPayload.SubtaskDTO(
+                        id: $0.id,
+                        title: $0.title,
+                        isCompleted: $0.isCompleted,
+                        sortOrder: $0.sortOrder,
+                        startMinuteOfDay: $0.startMinuteOfDay
+                    )
                 }
             )
         }
@@ -138,7 +145,13 @@ enum BackupExportService {
                 alertAtEnd: dto.alertAtEnd
             )
             for sub in dto.subtasks {
-                let s = TaskSubtask(id: sub.id, title: sub.title, isCompleted: sub.isCompleted, sortOrder: sub.sortOrder)
+                let s = TaskSubtask(
+                    id: sub.id,
+                    title: sub.title,
+                    isCompleted: sub.isCompleted,
+                    sortOrder: sub.sortOrder,
+                    startMinuteOfDay: sub.startMinuteOfDay
+                )
                 restored.subtasks.append(s)
             }
             context.insert(restored)

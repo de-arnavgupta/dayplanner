@@ -126,13 +126,21 @@ final class TaskSubtask {
     var title: String = ""
     var isCompleted: Bool = false
     var sortOrder: Int = 0
+    var startMinuteOfDay: Int?
     var parentTask: PlannerTask?
 
-    init(id: UUID = UUID(), title: String, isCompleted: Bool = false, sortOrder: Int = 0) {
+    init(
+        id: UUID = UUID(),
+        title: String,
+        isCompleted: Bool = false,
+        sortOrder: Int = 0,
+        startMinuteOfDay: Int? = nil
+    ) {
         self.id = id
         self.title = title
         self.isCompleted = isCompleted
         self.sortOrder = sortOrder
+        self.startMinuteOfDay = startMinuteOfDay
     }
 }
 
@@ -241,7 +249,19 @@ final class PlannerTask {
     }
 
     var sortedSubtasks: [TaskSubtask] {
-        subtasks.sorted { $0.sortOrder < $1.sortOrder }
+        subtasks.sorted { lhs, rhs in
+            switch (lhs.startMinuteOfDay, rhs.startMinuteOfDay) {
+            case let (l?, r?):
+                if l != r { return l < r }
+                return lhs.sortOrder < rhs.sortOrder
+            case (.some, .none):
+                return true
+            case (.none, .some):
+                return false
+            case (.none, .none):
+                return lhs.sortOrder < rhs.sortOrder
+            }
+        }
     }
 
     func isCompleted(on targetDayKey: String) -> Bool {

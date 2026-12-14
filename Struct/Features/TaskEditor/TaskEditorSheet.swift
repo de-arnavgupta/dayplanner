@@ -31,7 +31,7 @@ struct TaskEditorSheet: View {
     @State private var startTime: Date = Date()
     @State private var durationMinutes: Double = 15
 
-    @State private var subtaskDrafts: [(id: UUID, title: String, isCompleted: Bool)] = []
+    @State private var subtaskDrafts: [(id: UUID, title: String, isCompleted: Bool, startMinuteOfDay: Int?)] = []
     @State private var newSubtaskTitle = ""
 
     @State private var alertAtStart = true
@@ -623,7 +623,7 @@ struct TaskEditorSheet: View {
             }
 
             durationMinutes = Double(existing.durationMinutes)
-            subtaskDrafts = existing.sortedSubtasks.map { ($0.id, $0.title, $0.isCompleted) }
+            subtaskDrafts = existing.sortedSubtasks.map { ($0.id, $0.title, $0.isCompleted, $0.startMinuteOfDay) }
             alertAtStart = existing.alertOffsets.contains(0)
             alertAtEnd = existing.alertAtEnd
             alert5MinBefore = existing.alertOffsets.contains(-5)
@@ -649,7 +649,7 @@ struct TaskEditorSheet: View {
     private func appendNewSubtask() {
         let trimmed = newSubtaskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        subtaskDrafts.append((UUID(), trimmed, false))
+        subtaskDrafts.append((UUID(), trimmed, false, nil))
         newSubtaskTitle = ""
         AudioHapticEngine.shared.playSelectionTick()
     }
@@ -687,7 +687,13 @@ struct TaskEditorSheet: View {
         }
         task.subtasks = []
         for (idx, draft) in subtaskDrafts.enumerated() where !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let sub = TaskSubtask(id: draft.id, title: draft.title, isCompleted: draft.isCompleted, sortOrder: idx)
+            let sub = TaskSubtask(
+                id: draft.id,
+                title: draft.title,
+                isCompleted: draft.isCompleted,
+                sortOrder: idx,
+                startMinuteOfDay: draft.startMinuteOfDay
+            )
             task.subtasks.append(sub)
         }
 
@@ -715,7 +721,14 @@ struct TaskEditorSheet: View {
             alertAtEnd: source.alertAtEnd
         )
         for sub in source.sortedSubtasks {
-            copy.subtasks.append(TaskSubtask(title: sub.title, isCompleted: false, sortOrder: sub.sortOrder))
+            copy.subtasks.append(
+                TaskSubtask(
+                    title: sub.title,
+                    isCompleted: false,
+                    sortOrder: sub.sortOrder,
+                    startMinuteOfDay: sub.startMinuteOfDay
+                )
+            )
         }
         modelContext.insert(copy)
         try? modelContext.save()
