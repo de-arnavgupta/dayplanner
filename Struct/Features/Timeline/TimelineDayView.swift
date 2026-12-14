@@ -83,6 +83,17 @@ struct TimelineDayView: View {
                                             secondOfDay: nowSecond
                                         )
                                         let isDragged = isTaskCurrentlyDragged(block.taskID)
+                                        let subtaskEligible = dragCoordinator.canNestIntoTask(
+                                            id: block.taskID,
+                                            durationMinutes: block.durationMinutes,
+                                            isBookendAnchor: block.isBookendAnchor
+                                        )
+                                        let subtaskTargeted: Bool = {
+                                            if case .nestAsSubtask(let parentID, _) = dragCoordinator.currentTarget {
+                                                return parentID == block.taskID
+                                            }
+                                            return false
+                                        }()
 
                                         TimelineTaskCardView(
                                             block: block,
@@ -92,6 +103,18 @@ struct TimelineDayView: View {
                                             isActiveNow: isActiveNow,
                                             progress: progress,
                                             isBeingDragged: isDragged,
+                                            isSubtaskDropEligible: subtaskEligible,
+                                            isSubtaskDropTargeted: subtaskTargeted,
+                                            onSubtaskDropFrameChanged: { frame in
+                                                if let frame {
+                                                    dragCoordinator.subtaskDropFrames[block.taskID] = SubtaskDropZone(
+                                                        frame: frame,
+                                                        title: block.title
+                                                    )
+                                                } else {
+                                                    dragCoordinator.subtaskDropFrames.removeValue(forKey: block.taskID)
+                                                }
+                                            },
                                             onTapCard: {
                                                 if let modelTask { onTapTask(modelTask) }
                                             },

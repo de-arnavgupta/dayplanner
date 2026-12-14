@@ -44,6 +44,7 @@ struct TaskEditorSheet: View {
 
     @State private var showIconPicker = false
     @State private var showPresetEditor = false
+    @State private var showRecurringDeleteDialog = false
     @State private var hasLoaded = false
 
     private var preferences: AppPreferences { .shared }
@@ -65,6 +66,10 @@ struct TaskEditorSheet: View {
                     subtasksCard(accent: style.badgeColor)
                     notesCard(accent: style.badgeColor)
                     alertsAndEnergyCard(accent: style.badgeColor)
+
+                    if let existing = editingTask {
+                        deleteActionCard(for: existing)
+                    }
                 }
                 .padding(18)
                 .padding(.bottom, 24)
@@ -97,9 +102,7 @@ struct TaskEditorSheet: View {
                                 }
                             } else {
                                 Button(role: .destructive) {
-                                    modelContext.delete(existing)
-                                    try? modelContext.save()
-                                    dismiss()
+                                    requestDelete(existing)
                                 } label: {
                                     Label("Delete Task", systemImage: "trash")
                                 }
@@ -147,6 +150,38 @@ struct TaskEditorSheet: View {
             .onChange(of: title) { _, newValue in
                 if !userManuallyPickedIcon && editingTask == nil {
                     iconName = IconSuggestionEngine.suggestSymbol(for: newValue)
+                }
+            }
+            .confirmationDialog(
+                "Delete Recurring Task",
+                isPresented: $showRecurringDeleteDialog,
+                titleVisibility: .visible
+            ) {
+                if let existing = editingTask {
+                    Button("Delete This Occurrence Only", role: .destructive) {
+                        let key = DayKeyFormatter.string(from: selectedDate)
+                        if !existing.excludedDayKeys.contains(key) {
+                            existing.excludedDayKeys.append(key)
+                        }
+                        try? modelContext.save()
+                        AudioHapticEngine.shared.playCompletionFeedback()
+                        dismiss()
+                    }
+                    Button("Delete All Future Occurrences", role: .destructive) {
+                        if let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: selectedDate) {
+                            existing.recurrenceEndDayKey = DayKeyFormatter.string(from: yesterday)
+                        }
+                        try? modelContext.save()
+                        AudioHapticEngine.shared.playCompletionFeedback()
+                        dismiss()
+                    }
+                    Button("Delete Entire Series", role: .destructive) {
+                        modelContext.delete(existing)
+                        try? modelContext.save()
+                        AudioHapticEngine.shared.playCompletionFeedback()
+                        dismiss()
+                    }
+                    Button("Cancel", role: .cancel) {}
                 }
             }
         }
@@ -236,6 +271,41 @@ struct TaskEditorSheet: View {
                                 } label: {
                                     Text(DayKeyFormatter.formatDuration(minutes: preset))
                                         .structText(.caption, weight: .semibold, monospacedDigits: true)
+                                        .foregroundStyle(selected ? .white : StructTheme.inkPrimary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(selected ? accent : StructTheme.secondarySurface, in: .capsule)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if scheduleMode != .inbox {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("Repeat", systemImage: "repeat")
+                            .structText(.subheadline, weight: .medium)
+                            .foregroundStyle(StructTheme.inkPrimary)
+                        Spacer()
+                        Text(recurrence.displayName)
+                            .structText(.caption, weight: .semibold)
+                            .foregroundStyle(recurrence == .none ? StructTheme.inkSecondary : accent)
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(RecurrenceFrequency.allCases) { freq in
+                                let selected = recurrence == freq
+                                Button {
+                                    AudioHapticEngine.shared.playSelectionTick()
+                                    recurrence = freq
+                                } label: {
+                                    Text(Self.shortRepeatLabel(for: freq))
+                                        .structText(.caption, weight: .semibold)
                                         .foregroundStyle(selected ? .white : StructTheme.inkPrimary)
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 6)
@@ -398,6 +468,41 @@ struct TaskEditorSheet: View {
                     }
                 }
             }
+
+            if scheduleMode != .inbox {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("Repeat", systemImage: "repeat")
+                            .structText(.subheadline, weight: .medium)
+                            .foregroundStyle(StructTheme.inkPrimary)
+                        Spacer()
+                        Text(recurrence.displayName)
+                            .structText(.caption, weight: .semibold)
+                            .foregroundStyle(recurrence == .none ? StructTheme.inkSecondary : accent)
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(RecurrenceFrequency.allCases) { freq in
+                                let selected = recurrence == freq
+                                Button {
+                                    AudioHapticEngine.shared.playSelectionTick()
+                                    recurrence = freq
+                                } label: {
+                                    Text(Self.shortRepeatLabel(for: freq))
+                                        .structText(.caption, weight: .semibold)
+                                        .foregroundStyle(selected ? .white : StructTheme.inkPrimary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(selected ? accent : StructTheme.secondarySurface, in: .capsule)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
         }
         .padding(16)
         .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 20, style: .continuous))
@@ -418,16 +523,7 @@ struct TaskEditorSheet: View {
                 Divider()
             }
 
-            if scheduleMode != .inbox {
-                Picker("Repeat", selection: $recurrence) {
-                    ForEach(RecurrenceFrequency.allCases) { freq in
-                        Text(freq.displayName).tag(freq)
-                    }
-                }
-            }
-
             if preferences.energyMonitorEnabled {
-                Divider()
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Energy Monitor Impact")
                         .structText(.subheadline, weight: .semibold)
@@ -458,6 +554,41 @@ struct TaskEditorSheet: View {
                                     }
                                     .buttonStyle(.plain)
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if scheduleMode != .inbox {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("Repeat", systemImage: "repeat")
+                            .structText(.subheadline, weight: .medium)
+                            .foregroundStyle(StructTheme.inkPrimary)
+                        Spacer()
+                        Text(recurrence.displayName)
+                            .structText(.caption, weight: .semibold)
+                            .foregroundStyle(recurrence == .none ? StructTheme.inkSecondary : accent)
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(RecurrenceFrequency.allCases) { freq in
+                                let selected = recurrence == freq
+                                Button {
+                                    AudioHapticEngine.shared.playSelectionTick()
+                                    recurrence = freq
+                                } label: {
+                                    Text(Self.shortRepeatLabel(for: freq))
+                                        .structText(.caption, weight: .semibold)
+                                        .foregroundStyle(selected ? .white : StructTheme.inkPrimary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(selected ? accent : StructTheme.secondarySurface, in: .capsule)
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -596,6 +727,58 @@ struct TaskEditorSheet: View {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
         let range = NSRange(text.startIndex..., in: text)
         return detector.matches(in: text, options: [], range: range).compactMap(\.url)
+    }
+
+    private func deleteActionCard(for existing: PlannerTask) -> some View {
+        Button(role: .destructive) {
+            requestDelete(existing)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: existing.isExternal ? "eye.slash" : "trash.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                Text(existing.isExternal ? "Hide from Timeline" : "Delete Task")
+                    .structText(.subheadline, weight: .bold)
+            }
+            .foregroundStyle(StructTheme.destructiveRed)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(
+                StructTheme.destructiveRed.opacity(colorScheme == .dark ? 0.16 : 0.10),
+                in: .rect(cornerRadius: 18, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(StructTheme.destructiveRed.opacity(0.28), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func requestDelete(_ existing: PlannerTask) {
+        if existing.isExternal {
+            existing.isHiddenLocally = true
+            try? modelContext.save()
+            AudioHapticEngine.shared.playCompletionFeedback()
+            dismiss()
+        } else if existing.recurrence != .none {
+            showRecurringDeleteDialog = true
+        } else {
+            modelContext.delete(existing)
+            try? modelContext.save()
+            AudioHapticEngine.shared.playCompletionFeedback()
+            dismiss()
+        }
+    }
+
+    private static func shortRepeatLabel(for freq: RecurrenceFrequency) -> String {
+        switch freq {
+        case .none: "Once"
+        case .daily: "Every Day"
+        case .weekdays: "Weekdays"
+        case .weekends: "Weekends"
+        case .weekly: "Weekly"
+        case .monthly: "Monthly"
+        }
     }
 
     private static func dateForMinute(_ minute: Int) -> Date {

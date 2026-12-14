@@ -35,6 +35,12 @@ enum DragDropTarget: Equatable {
     case inbox
     case trash
     case dayChip(dayKey: String)
+    case nestAsSubtask(parentTaskID: UUID, parentTitle: String)
+}
+
+struct SubtaskDropZone: Equatable {
+    let frame: CGRect
+    let title: String
 }
 
 @MainActor
@@ -52,6 +58,7 @@ final class SpatialDragCoordinator {
     var inboxTabFrame: CGRect = .zero
     var fabTrashFrame: CGRect = .zero
     var dayChipFrames: [String: CGRect] = [:]
+    var subtaskDropFrames: [UUID: SubtaskDropZone] = [:]
 
     // Scroll geometry & current day slots updated by TimelineDayView
     var timelineScrollOffsetY: CGFloat = 0
@@ -73,6 +80,26 @@ final class SpatialDragCoordinator {
     var isDraggingFAB: Bool {
         if case .creatingFromFAB = payload { return true }
         return false
+    }
+
+    var draggedTaskID: UUID? {
+        if case .movingTask(let id, _, _, _, _, _, _) = payload { return id }
+        return nil
+    }
+
+    var draggedTaskDurationMinutes: Int? {
+        if case .movingTask(_, _, _, _, let duration, _, _) = payload { return duration }
+        return nil
+    }
+
+    func canNestIntoTask(id: UUID, durationMinutes: Int, isBookendAnchor: Bool) -> Bool {
+        guard !isBookendAnchor,
+              isDraggingExistingTask,
+              let draggedID = draggedTaskID,
+              let draggedDuration = draggedTaskDurationMinutes else {
+            return false
+        }
+        return id != draggedID && durationMinutes > draggedDuration
     }
 
     func beginFABDrag(at location: CGPoint) {
@@ -183,6 +210,17 @@ final class SpatialDragCoordinator {
             return
         }
 
+        if isDraggingExistingTask,
+           let (parentID, zone) = subtaskDropFrames.first(where: { $0.key != draggedTaskID && $0.value.frame.insetBy(dx: -8, dy: -8).contains(dragLocation) }) {
+            let target = DragDropTarget.nestAsSubtask(parentTaskID: parentID, parentTitle: zone.title)
+            if currentTarget != target {
+                AudioHapticEngine.shared.playSelectionTick()
+            }
+            currentTarget = target
+            autoScrollVelocity = 0
+            return
+        }
+
         if timelineViewportFrame.contains(dragLocation) {
             let localY = (dragLocation.y - timelineViewportFrame.minY) + timelineScrollOffsetY - timelineContentTopPadding
             let snapped = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 15)
@@ -228,5 +266,6 @@ final class SpatialDragCoordinator {
         isHoveringTrash = false
         lastSnappedMinute = nil
         autoScrollVelocity = 0
+        subtaskDropFrames.removeAll()
     }
 }
