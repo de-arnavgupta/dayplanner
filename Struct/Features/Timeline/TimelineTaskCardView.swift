@@ -17,6 +17,9 @@ struct TimelineTaskCardView: View {
     let onStartFocus: () -> Void
     let onDragChanged: (CGPoint) -> Void
     let onDragEnded: () -> Void
+    var onShiftMinutes: (Int) -> Void = { _ in }
+    var onMoveToInbox: () -> Void = {}
+    var onDeleteTask: () -> Void = {}
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -344,6 +347,24 @@ struct TimelineTaskCardView: View {
             )
             .accessibilityElement(children: .contain)
             .accessibilityHint("Tap to edit, or long-press and drag to reschedule or delete.")
+            .accessibilityAction(named: block.isCompleted ? "Mark Incomplete" : "Toggle Complete") {
+                onToggleComplete()
+            }
+            .accessibilityAction(named: "Start Focus") {
+                onStartFocus()
+            }
+            .accessibilityAction(named: "Move +15m") {
+                onShiftMinutes(15)
+            }
+            .accessibilityAction(named: "Move -15m") {
+                onShiftMinutes(-15)
+            }
+            .accessibilityAction(named: "Move to Inbox") {
+                onMoveToInbox()
+            }
+            .accessibilityAction(named: "Delete") {
+                onDeleteTask()
+            }
         }
         .padding(.trailing, 16)
         .padding(.leading, density == .minimal ? 10 : 8)

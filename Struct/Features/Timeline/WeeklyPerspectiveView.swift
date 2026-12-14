@@ -8,88 +8,193 @@ struct WeeklyPerspectiveView: View {
     @Environment(\.colorScheme) private var colorScheme
     private var calendar: Calendar { .current }
 
+    private let pointsPerMinute: CGFloat = 0.52
+    private let leadingRailWidth: CGFloat = 30
+
     var body: some View {
         let weekStart = calendar.dateInterval(of: .weekOfYear, for: anchorDate)?.start ?? calendar.startOfDay(for: anchorDate)
         let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: weekStart) }
 
-        ScrollView {
-            VStack(spacing: 12) {
-                ForEach(days, id: \.self) { day in
-                    let dayKey = DayKeyFormatter.string(from: day, calendar: calendar)
-                    let isToday = calendar.isDateInToday(day)
-                    let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: day, calendar: calendar)
-                        .filter { !$0.isBookendAnchor }
+        VStack(spacing: 0) {
+            dayHeaderStrip(days: days)
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
 
-                    Button {
-                        onSelectDay(day)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text(day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
-                                    .structText(.headline, weight: .bold)
-                                    .foregroundStyle(isToday ? StructTheme.liveIndicator : StructTheme.inkPrimary)
-                                Spacer()
-                                Text("\(blocks.count) blocks")
-                                    .structText(.caption, weight: .semibold, monospacedDigits: true)
-                                    .foregroundStyle(StructTheme.inkSecondary)
-                            }
+            Divider()
+                .overlay(StructTheme.spineLine.opacity(0.6))
 
-                            if blocks.isEmpty {
-                                Text("Open day — tap to plan")
-                                    .structText(.caption)
-                                    .foregroundStyle(StructTheme.inkTertiary)
-                            } else {
-                                FlowTagsView(blocks: blocks, dayKey: dayKey, colorScheme: colorScheme)
+            ScrollViewReader { scrollProxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    ZStack(alignment: .topLeading) {
+                        hourGridLines
+
+                        HStack(alignment: .top, spacing: 4) {
+                            Spacer()
+                                .frame(width: leadingRailWidth)
+
+                            ForEach(days, id: \.self) { day in
+                                dayColumn(for: day)
                             }
                         }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 20, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                .strokeBorder(isToday ? StructTheme.liveIndicator.opacity(0.45) : StructTheme.spineLine.opacity(0.7), lineWidth: 1)
-                        )
+                        .padding(.horizontal, 12)
+
+                        // Scroll anchor at 07:00
+                        Color.clear
+                            .frame(height: 1)
+                            .id("week-morning-anchor")
+                            .offset(y: 7 * 60 * pointsPerMinute)
                     }
-                    .buttonStyle(.plain)
+                    .frame(height: 24 * 60 * pointsPerMinute + 110)
+                    .padding(.top, 8)
+                }
+                .onAppear {
+                    scrollProxy.scrollTo("week-morning-anchor", anchor: .top)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 8)
-            .padding(.bottom, 110)
         }
     }
-}
 
-private struct FlowTagsView: View {
-    let blocks: [TimelineRenderBlock]
-    let dayKey: String
-    let colorScheme: ColorScheme
+    private func dayHeaderStrip(days: [Date]) -> some View {
+        HStack(spacing: 4) {
+            Spacer()
+                .frame(width: leadingRailWidth)
 
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(blocks) { block in
-                    let style = TaskColorStyle(token: block.colorToken)
-                    HStack(spacing: 6) {
-                        Image(systemName: block.iconName)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(style.badgeColor)
-                        Text(block.title)
-                            .structText(.caption, weight: .semibold)
-                            .foregroundStyle(StructTheme.inkPrimary)
-                            .strikethrough(block.isCompleted, color: StructTheme.inkSecondary)
-                        Text(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))
-                            .structText(.caption2, monospacedDigits: true)
-                            .foregroundStyle(StructTheme.inkSecondary)
+            ForEach(days, id: \.self) { day in
+                let isToday = calendar.isDateInToday(day)
+                let isSelected = calendar.isDate(day, inSameDayAs: anchorDate)
+                let blocksCount = TimelineLayoutEngine.dayBlocks(from: allTasks, on: day, calendar: calendar)
+                    .filter { !$0.isBookendAnchor }
+                    .count
+
+                Button {
+                    onSelectDay(day)
+                } label: {
+                    VStack(spacing: 3) {
+                        Text(day.formatted(.dateTime.weekday(.abbreviated)))
+                            .structText(.caption2, weight: .semibold)
+                            .foregroundStyle(isToday ? StructTheme.liveIndicator : StructTheme.inkSecondary)
+
+                        Text(day.formatted(.dateTime.day()))
+                            .structText(.subheadline, weight: .bold, monospacedDigits: true)
+                            .foregroundStyle(isToday ? .white : (isSelected ? StructTheme.inkPrimary : StructTheme.inkSecondary))
+                            .frame(width: 28, height: 28)
+                            .background {
+                                if isToday {
+                                    Circle().fill(StructTheme.liveIndicator)
+                                } else if isSelected {
+                                    Circle().fill(StructTheme.secondarySurface)
+                                }
+                            }
+
+                        Text(blocksCount > 0 ? "\(blocksCount)" : "·")
+                            .structText(.caption2, weight: .medium, monospacedDigits: true)
+                            .foregroundStyle(blocksCount > 0 ? StructTheme.inkTertiary : StructTheme.inkTertiary.opacity(0.5))
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(
-                        style.cardBackground(colorScheme: colorScheme, isCompleted: block.isCompleted),
-                        in: .capsule
-                    )
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(day.formatted(.dateTime.weekday(.wide).month().day())), \(blocksCount) tasks")
+                .accessibilityHint("Tap to open daily timeline")
             }
         }
+    }
+
+    private var hourGridLines: some View {
+        let totalHeight = 24 * 60 * pointsPerMinute
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(stride(from: 0, through: 23, by: 3)), id: \.self) { hour in
+                let y = CGFloat(hour) * 60 * pointsPerMinute
+                HStack(spacing: 6) {
+                    Text(shortHourLabel(hour))
+                        .structText(.caption2, weight: .medium, monospacedDigits: true)
+                        .foregroundStyle(StructTheme.inkTertiary)
+                        .frame(width: leadingRailWidth, alignment: .trailing)
+
+                    Rectangle()
+                        .fill(StructTheme.spineLine.opacity(0.45))
+                        .frame(height: 0.75)
+                }
+                .offset(y: y)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: totalHeight, alignment: .top)
+        .allowsHitTesting(false)
+    }
+
+    private func dayColumn(for day: Date) -> some View {
+        let isToday = calendar.isDateInToday(day)
+        let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: day, calendar: calendar)
+            .filter { !$0.isBookendAnchor }
+        let totalHeight = 24 * 60 * pointsPerMinute
+
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isToday ? StructTheme.liveIndicator.opacity(0.05) : StructTheme.elevatedSurface.opacity(0.55))
+
+            ForEach(blocks) { block in
+                let style = TaskColorStyle(token: block.colorToken)
+                let y = CGFloat(block.startMinute) * pointsPerMinute
+                let height = max(22, CGFloat(block.durationMinutes) * pointsPerMinute)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 3) {
+                        Image(systemName: block.iconName)
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(style.badgeColor)
+                        if height >= 26 {
+                            Text(block.title)
+                                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                                .foregroundStyle(StructTheme.inkPrimary)
+                                .lineLimit(height >= 44 ? 2 : 1)
+                                .strikethrough(block.isCompleted, color: StructTheme.inkSecondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 3)
+                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
+                .background(
+                    style.cardBackground(colorScheme: colorScheme, isCompleted: block.isCompleted),
+                    in: .rect(cornerRadius: 7, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(style.badgeColor.opacity(0.35), lineWidth: 0.75)
+                )
+                .opacity(block.isCompleted ? 0.6 : 1.0)
+                .offset(y: y)
+            }
+
+            if isToday {
+                let nowMinute = DayKeyFormatter.minuteOfDay(from: Date(), calendar: calendar)
+                HStack(spacing: 0) {
+                    Circle()
+                        .fill(StructTheme.liveIndicator)
+                        .frame(width: 5, height: 5)
+                    Rectangle()
+                        .fill(StructTheme.liveIndicator.opacity(0.85))
+                        .frame(height: 1.5)
+                }
+                .offset(y: CGFloat(nowMinute) * pointsPerMinute - 2.5)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: totalHeight)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onSelectDay(day)
+        }
+    }
+
+    private func shortHourLabel(_ hour: Int) -> String {
+        if hour == 0 { return "12a" }
+        if hour < 12 { return "\(hour)a" }
+        if hour == 12 { return "12p" }
+        return "\(hour - 12)p"
     }
 }

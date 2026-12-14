@@ -157,6 +157,34 @@ struct TimelineDayView: View {
                                                 } else {
                                                     dragCoordinator.cancelDrag()
                                                 }
+                                            },
+                                            onShiftMinutes: { delta in
+                                                guard let modelTask, !modelTask.isExternal else { return }
+                                                let current = modelTask.startMinuteOfDay ?? block.startMinute
+                                                let maxStart = max(0, 1440 - modelTask.durationMinutes)
+                                                modelTask.startMinuteOfDay = min(maxStart, max(0, current + delta))
+                                                try? modelContext.save()
+                                                AudioHapticEngine.shared.playSelectionTick()
+                                            },
+                                            onMoveToInbox: {
+                                                guard let modelTask, !modelTask.isExternal else { return }
+                                                modelTask.dayKey = nil
+                                                modelTask.startMinuteOfDay = nil
+                                                modelTask.isAllDay = false
+                                                try? modelContext.save()
+                                                AudioHapticEngine.shared.playSelectionTick()
+                                            },
+                                            onDeleteTask: {
+                                                guard let modelTask, !modelTask.isExternal else { return }
+                                                if modelTask.recurrence != .none {
+                                                    if !modelTask.excludedDayKeys.contains(dayKey) {
+                                                        modelTask.excludedDayKeys.append(dayKey)
+                                                    }
+                                                } else {
+                                                    modelContext.delete(modelTask)
+                                                }
+                                                try? modelContext.save()
+                                                AudioHapticEngine.shared.playCompletionFeedback()
                                             }
                                         )
 

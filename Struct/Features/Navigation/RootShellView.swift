@@ -189,6 +189,40 @@ struct RootShellView: View {
                 syncWidgetAndSpotlight()
             }
         }
+        .background {
+            Group {
+                Button("New Timeline Task") {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    selectedTab = .timeline
+                    editorPresentation = TaskEditorPresentation(
+                        prefilledDayKey: DayKeyFormatter.string(from: selectedDate),
+                        prefilledStartMinute: TimelineLayoutEngine.snap(minute: DayKeyFormatter.minuteOfDay(from: Date()))
+                    )
+                }
+                .keyboardShortcut("n", modifiers: .command)
+
+                Button("New Inbox Task") {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    editorPresentation = TaskEditorPresentation(prefilledInbox: true)
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+
+                Button("Jump to Today") {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    let today = Calendar.current.startOfDay(for: Date())
+                    dateTransitionForward = today >= selectedDate
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                        selectedTab = .timeline
+                        perspective = .daily
+                        selectedDate = today
+                    }
+                }
+                .keyboardShortcut("t", modifiers: .command)
+            }
+            .frame(width: 0, height: 0)
+            .opacity(0.001)
+            .accessibilityHidden(true)
+        }
         .onContinueUserActivity(CSSearchableItemActionType) { userActivity in
             if let identifier = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
                let uuid = UUID(uuidString: identifier),
