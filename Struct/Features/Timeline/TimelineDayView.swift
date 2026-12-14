@@ -234,7 +234,7 @@ struct TimelineDayView: View {
                     }
                 }
                 .onGeometryChange(for: CGRect.self) { proxy in
-                    proxy.frame(in: .named("plannerRoot"))
+                    proxy.frame(in: .global)
                 } action: { newFrame in
                     dragCoordinator.timelineViewportFrame = newFrame
                 }

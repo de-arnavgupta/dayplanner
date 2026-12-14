@@ -52,7 +52,8 @@ final class SpatialDragCoordinator {
     var isHoveringTrash = false
     var hoveredDayKey: String?
 
-    // Frames reported in the shared "plannerRoot" coordinate space
+    // Frames reported in the shared .global coordinate space
+    var rootGlobalFrame: CGRect = .zero
     var timelineViewportFrame: CGRect = .zero
     var allDayZoneFrame: CGRect = .zero
     var inboxTabFrame: CGRect = .zero

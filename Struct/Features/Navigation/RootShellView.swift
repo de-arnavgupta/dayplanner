@@ -101,7 +101,11 @@ struct RootShellView: View {
 
             dragGhostOverlay
         }
-        .coordinateSpace(name: "plannerRoot")
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+        } action: { newFrame in
+            dragCoordinator.rootGlobalFrame = newFrame
+        }
         .environment(\.appFontStyle, preferences.fontStyle)
         .sheet(item: $editorPresentation) { presentation in
             TaskEditorSheet(presentation: presentation)
@@ -597,7 +601,7 @@ struct RootShellView: View {
                     .background {
                         if tab == .inbox {
                             Color.clear.onGeometryChange(for: CGRect.self) { proxy in
-                                proxy.frame(in: .named("plannerRoot"))
+                                proxy.frame(in: .global)
                             } action: { newFrame in
                                 dragCoordinator.inboxTabFrame = newFrame
                             }
@@ -717,7 +721,7 @@ struct RootShellView: View {
         .animation(StructMotion.bouncy, value: hoveringTrash)
         .animation(StructMotion.crispTap, value: isPressingFAB)
         .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .named("plannerRoot"))
+            proxy.frame(in: .global)
         } action: { newFrame in
             dragCoordinator.fabTrashFrame = newFrame
         }
@@ -734,7 +738,7 @@ struct RootShellView: View {
             }
         }
         .gesture(
-            DragGesture(minimumDistance: 10, coordinateSpace: .named("plannerRoot"))
+            DragGesture(minimumDistance: 10, coordinateSpace: .global)
                 .onChanged { drag in
                     if !dragCoordinator.isDragging {
                         plusFABTip.invalidate(reason: .actionPerformed)
@@ -848,7 +852,10 @@ struct RootShellView: View {
                     .opacity(dragCoordinator.isHoveringTrash ? 0.75 : 0.96)
                 }
             }
-            .position(x: dragCoordinator.dragLocation.x, y: max(60, dragCoordinator.dragLocation.y - 46))
+            .position(
+                x: dragCoordinator.dragLocation.x - dragCoordinator.rootGlobalFrame.minX,
+                y: max(60, (dragCoordinator.dragLocation.y - dragCoordinator.rootGlobalFrame.minY) - 46)
+            )
             .allowsHitTesting(false)
             .animation(StructMotion.snappy, value: dragCoordinator.isHoveringTrash)
         }
