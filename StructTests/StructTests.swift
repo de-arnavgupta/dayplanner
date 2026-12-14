@@ -418,4 +418,31 @@ struct StructDomainTests {
         coordinator.updateDrag(to: CGPoint(x: 290, y: 275), onSwitchDay: { _ in }, onOpenInbox: {})
         #expect(coordinator.currentTarget == .nestAsSubtask(parentTaskID: academy.id, parentTitle: "Academy"))
     }
+
+    @Test("Subtasks sort chronologically by startMinuteOfDay ahead of untimed subtasks")
+    @MainActor
+    func chronologicalSubtaskSorting() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+
+        let parent = PlannerTask(
+            title: "Academy",
+            dayKey: "2026-12-14",
+            startMinuteOfDay: 540,
+            durationMinutes: 240
+        )
+        parent.subtasks.append(TaskSubtask(title: "11:00 · Workshop", sortOrder: 0, startMinuteOfDay: 660))
+        parent.subtasks.append(TaskSubtask(title: "Bring notebook", sortOrder: 1, startMinuteOfDay: nil))
+        parent.subtasks.append(TaskSubtask(title: "09:00 · Morning Lecture", sortOrder: 2, startMinuteOfDay: 540))
+        parent.subtasks.append(TaskSubtask(title: "09:30 · Lab Check-in", sortOrder: 3, startMinuteOfDay: 570))
+        context.insert(parent)
+
+        let titles = parent.sortedSubtasks.map(\.title)
+        #expect(titles == [
+            "09:00 · Morning Lecture",
+            "09:30 · Lab Check-in",
+            "11:00 · Workshop",
+            "Bring notebook"
+        ])
+    }
 }
