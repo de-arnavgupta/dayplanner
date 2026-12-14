@@ -273,12 +273,12 @@ struct TimelineDayView: View {
             Rectangle()
                 .fill(
                     LinearGradient(
-                        colors: [StructTheme.liveIndicator, StructTheme.liveIndicator.opacity(0.1)],
+                        colors: [StructTheme.liveIndicator.opacity(0.55), StructTheme.liveIndicator.opacity(0.06)],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
                 )
-                .frame(height: 1.8)
+                .frame(height: 1.5)
         }
         .padding(.trailing, 18)
         .offset(y: max(4, yOffset - 5))
