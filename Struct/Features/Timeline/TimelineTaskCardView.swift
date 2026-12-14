@@ -21,6 +21,7 @@ struct TimelineTaskCardView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isPressed = false
+    @State private var isLiftedForDrag = false
     @State private var measuredCardHeight: CGFloat = 0
     @State private var areSubtasksExpanded = false
 
@@ -307,8 +308,14 @@ struct TimelineTaskCardView: View {
                 }
             }
             .opacity(isBeingDragged ? 0.28 : (block.isCompleted ? 0.65 : 1.0))
-            .scaleEffect(isPressed ? 0.985 : 1.0)
+            .scaleEffect(isLiftedForDrag ? 1.04 : (isPressed ? 0.985 : 1.0))
+            .shadow(
+                color: .black.opacity(isLiftedForDrag ? 0.16 : 0),
+                radius: isLiftedForDrag ? 14 : 0,
+                y: isLiftedForDrag ? 8 : 0
+            )
             .animation(StructMotion.crispTap, value: isPressed)
+            .animation(StructMotion.bouncy, value: isLiftedForDrag)
             .onTapGesture {
                 onTapCard()
             }
@@ -321,11 +328,15 @@ struct TimelineTaskCardView: View {
                     .onChanged { value in
                         isPressed = false
                         if case .second(true, let drag) = value, let drag {
+                            if !isLiftedForDrag {
+                                isLiftedForDrag = true
+                            }
                             onDragChanged(drag.location)
                         }
                     }
                     .onEnded { value in
                         isPressed = false
+                        isLiftedForDrag = false
                         if case .second(true, _) = value {
                             onDragEnded()
                         }

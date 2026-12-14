@@ -48,6 +48,7 @@ struct RootShellView: View {
 
     @State private var selectedTab: RootTab = .timeline
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: Date())
+    @State private var dateTransitionForward: Bool = true
     @State private var perspective: TimelinePerspective = .daily
     @State private var dragCoordinator = SpatialDragCoordinator()
     @State private var editorPresentation: TaskEditorPresentation?
@@ -281,7 +282,16 @@ struct RootShellView: View {
     private var timelineWorkspace: some View {
         VStack(spacing: 0) {
             WeekHeaderStripView(
-                selectedDate: $selectedDate,
+                selectedDate: Binding(
+                    get: { selectedDate },
+                    set: { newDate in
+                        let forward = Calendar.current.startOfDay(for: newDate) >= Calendar.current.startOfDay(for: selectedDate)
+                        dateTransitionForward = forward
+                        StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                            selectedDate = newDate
+                        }
+                    }
+                ),
                 perspective: $perspective,
                 allTasks: allTasks,
                 dragCoordinator: dragCoordinator,
@@ -317,6 +327,17 @@ struct RootShellView: View {
                                 perspective = .weekly
                             }
                         }
+                    )
+                    .id(DayKeyFormatter.string(from: selectedDate))
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .move(edge: dateTransitionForward ? .trailing : .leading)
+                                    .combined(with: .opacity),
+                                removal: .move(edge: dateTransitionForward ? .leading : .trailing)
+                                    .combined(with: .opacity)
+                            )
                     )
 
                 case .weekly:
@@ -500,39 +521,30 @@ struct RootShellView: View {
             }
         }
         .gesture(
-            LongPressGesture(minimumDuration: 0.16)
-                .onChanged { pressing in
-                    isPressingFAB = pressing
-                }
-                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("plannerRoot")))
-                .onChanged { value in
-                    isPressingFAB = false
-                    switch value {
-                    case .second(true, let drag):
-                        guard let drag else { return }
-                        if !dragCoordinator.isDragging {
-                            plusFABTip.invalidate(reason: .actionPerformed)
-                            dragCoordinator.beginFABDrag(at: drag.location)
-                        } else {
-                            dragCoordinator.updateDrag(
-                                to: drag.location,
-                                onSwitchDay: { key in
-                                    if let d = DayKeyFormatter.date(from: key) {
+            DragGesture(minimumDistance: 10, coordinateSpace: .named("plannerRoot"))
+                .onChanged { drag in
+                    if !dragCoordinator.isDragging {
+                        plusFABTip.invalidate(reason: .actionPerformed)
+                        dragCoordinator.beginFABDrag(at: drag.location)
+                    } else {
+                        dragCoordinator.updateDrag(
+                            to: drag.location,
+                            onSwitchDay: { key in
+                                if let d = DayKeyFormatter.date(from: key) {
+                                    dateTransitionForward = d >= selectedDate
+                                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
                                         selectedDate = d
                                     }
-                                },
-                                onOpenInbox: {
-                                    selectedTab = .inbox
                                 }
-                            )
-                        }
-                    default:
-                        break
+                            },
+                            onOpenInbox: {
+                                selectedTab = .inbox
+                            }
+                        )
                     }
                 }
-                .onEnded { value in
-                    isPressingFAB = false
-                    if case .second(true, _) = value, let result = dragCoordinator.endDrag() {
+                .onEnded { _ in
+                    if dragCoordinator.isDragging, let result = dragCoordinator.endDrag() {
                         handleDropResult(result)
                     } else {
                         dragCoordinator.cancelDrag()

@@ -286,24 +286,62 @@ struct TimelineDayView: View {
     }
 
     private func dropPreviewIndicator(yOffset: CGFloat, minute: Int, accent: Color) -> some View {
-        let leadingX: CGFloat = preferences.densityMode == .minimal ? 18 : 66
-        return HStack(spacing: 8) {
-            Spacer().frame(width: leadingX)
-            Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
-                .structText(.caption2, weight: .bold, monospacedDigits: true)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(accent, in: .capsule)
+        let isMinimal = preferences.densityMode == .minimal
+        let leadingTimestampWidth: CGFloat = isMinimal ? 0 : 48
+        let duration = max(15, dragCoordinator.draggedTaskDurationMinutes ?? 15)
+        let ghostHeight = TimelineLayoutEngine.cardHeight(
+            durationMinutes: duration,
+            visibleSubtasksCount: 0
+        )
 
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(accent.opacity(0.4))
-                .frame(height: 3)
+        return HStack(alignment: .top, spacing: 10) {
+            if !isMinimal {
+                Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
+                    .structText(.caption2, weight: .bold, monospacedDigits: true)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(accent, in: .capsule)
+                    .frame(width: leadingTimestampWidth, alignment: .trailing)
+            }
+
+            // Duration-sized spine & card ghost preview
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(accent.opacity(0.28))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(accent.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                    )
+                    .frame(width: 44, height: ghostHeight)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
+                        .structText(.caption, weight: .bold, monospacedDigits: true)
+                        .foregroundStyle(accent)
+                    Text(DayKeyFormatter.formatDuration(minutes: duration))
+                        .structText(.caption2, weight: .medium, monospacedDigits: true)
+                        .foregroundStyle(StructTheme.inkSecondary)
+                }
+                .padding(.vertical, 8)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: ghostHeight, alignment: .topLeading)
+                .background(
+                    accent.opacity(0.10),
+                    in: .rect(cornerRadius: 16, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(accent.opacity(0.45), style: StrokeStyle(lineWidth: 1.25, dash: [5, 4]))
+                )
+            }
         }
-        .padding(.trailing, 18)
-        .offset(y: max(6, yOffset - 10))
+        .padding(.leading, isMinimal ? 10 : 8)
+        .padding(.trailing, 16)
+        .offset(y: max(6, yOffset))
         .allowsHitTesting(false)
         .animation(StructMotion.snappy, value: yOffset)
+        .animation(StructMotion.snappy, value: ghostHeight)
     }
 
     private func emptyDayCard(accent: Color) -> some View {
