@@ -37,19 +37,20 @@ struct TimelineTaskCardView: View {
         HStack(alignment: .top, spacing: 0) {
             // Left Timestamp Column (hidden in Minimal mode)
             if density != .minimal {
-                VStack(alignment: .trailing, spacing: 2) {
+                VStack(alignment: .trailing, spacing: 0) {
                     Text(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))
-                        .structText(.caption, weight: isActiveNow ? .bold : .medium, monospacedDigits: true)
-                        .foregroundStyle(isActiveNow ? StructTheme.liveIndicator : StructTheme.inkSecondary)
+                        .structText(.caption2, weight: isActiveNow ? .bold : .medium, monospacedDigits: true)
+                        .foregroundStyle(isActiveNow ? StructTheme.liveIndicator : StructTheme.inkTertiary)
 
-                    if block.durationMinutes >= 45 {
-                        Text(DayKeyFormatter.formatDuration(minutes: block.durationMinutes))
-                            .structText(.caption2, weight: .regular, monospacedDigits: true)
+                    if block.durationMinutes >= 45 && !block.isBookendAnchor {
+                        Spacer(minLength: 4)
+                        Text(DayKeyFormatter.formatTime(minuteOfDay: block.endMinute))
+                            .structText(.caption2, weight: .medium, monospacedDigits: true)
                             .foregroundStyle(StructTheme.inkTertiary)
                     }
                 }
-                .frame(width: 52, alignment: .trailing)
-                .padding(.top, 14)
+                .frame(width: 46, height: pillHeight, alignment: .topTrailing)
+                .padding(.vertical, 4)
                 .padding(.trailing, 8)
             }
 
@@ -59,77 +60,58 @@ struct TimelineTaskCardView: View {
                 height: pillHeight,
                 progress: clampedProgress
             )
-            .frame(width: 48, height: pillHeight)
-            .padding(.trailing, 8)
+            .frame(width: 44, height: pillHeight)
+            .padding(.trailing, 10)
 
-            // Squircle Task Card
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: 10) {
+            // Boxless Structured Task Row
+            VStack(alignment: .leading, spacing: 6) {
+                if block.isOverlapping && !block.isCompleted {
+                    Label("Tasks are overlapping", systemImage: "exclamationmark.circle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(StructTheme.liveIndicator)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(StructTheme.liveIndicator.opacity(0.14), in: .capsule)
+                }
+
+                HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Text(block.title)
-                                .structText(.body, weight: .semibold)
-                                .foregroundStyle(block.isCompleted ? StructTheme.inkSecondary : StructTheme.inkPrimary)
-                                .overlay(alignment: .leading) {
-                                    GeometryReader { geo in
-                                        Rectangle()
-                                            .fill(StructTheme.inkSecondary)
-                                            .frame(height: 1.6)
-                                            .frame(width: block.isCompleted ? geo.size.width : 0)
-                                            .offset(y: geo.size.height * 0.52)
-                                            .animation(reduceMotion ? .none : StructMotion.snappy, value: block.isCompleted)
-                                    }
-                                }
-                                .lineLimit(2)
+                            Text(captionLine(clampedProgress: clampedProgress))
+                                .structText(.caption, weight: .medium, monospacedDigits: true)
+                                .foregroundStyle(isActiveNow ? StructTheme.liveIndicator : StructTheme.inkSecondary)
 
                             if block.isExternal {
                                 Image(systemName: "calendar.badge.clock")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(StructTheme.inkSecondary)
-                            }
-                        }
-
-                        HStack(spacing: 8) {
-                            if density == .minimal {
-                                Text("\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute)) – \(DayKeyFormatter.formatTime(minuteOfDay: block.endMinute))")
-                                    .structText(.caption, weight: .medium, monospacedDigits: true)
-                                    .foregroundStyle(StructTheme.inkSecondary)
-                            } else if block.durationMinutes < 45 {
-                                Text(DayKeyFormatter.formatDuration(minutes: block.durationMinutes))
-                                    .structText(.caption, weight: .medium, monospacedDigits: true)
-                                    .foregroundStyle(StructTheme.inkSecondary)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(StructTheme.inkTertiary)
                             }
 
                             if block.energyImpact != .neutral {
                                 HStack(spacing: 2) {
                                     Text(block.energyPoints > 0 ? "-\(block.energyPoints)" : "+\(abs(block.energyPoints))")
                                     Image(systemName: "bolt.fill")
-                                        .font(.system(size: 9, weight: .bold))
+                                        .font(.system(size: 8, weight: .bold))
                                 }
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .monospacedDigit()
+                                .font(.caption2.weight(.bold).monospacedDigit())
                                 .foregroundStyle(block.energyPoints > 0 ? StructTheme.liveIndicator : StructTheme.energyRecharge)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    (block.energyPoints > 0 ? StructTheme.liveIndicator : StructTheme.energyRecharge).opacity(0.14),
-                                    in: .capsule
-                                )
-                            }
-
-                            if block.isOverlapping && !block.isCompleted {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .font(.system(size: 9, weight: .bold))
-                                    Text("Overlap")
-                                }
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .foregroundStyle(StructTheme.liveIndicator)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(StructTheme.liveIndicator.opacity(0.14), in: .capsule)
                             }
                         }
+
+                        Text(block.title)
+                            .structText(.body, weight: .semibold)
+                            .foregroundStyle(block.isCompleted ? StructTheme.inkSecondary : StructTheme.inkPrimary)
+                            .overlay(alignment: .leading) {
+                                GeometryReader { geo in
+                                    Rectangle()
+                                        .fill(StructTheme.inkSecondary)
+                                        .frame(height: 1.5)
+                                        .frame(width: block.isCompleted ? geo.size.width : 0)
+                                        .offset(y: geo.size.height * 0.52)
+                                        .animation(reduceMotion ? .none : StructMotion.snappy, value: block.isCompleted)
+                                }
+                            }
+                            .lineLimit(2)
                     }
 
                     Spacer(minLength: 4)
@@ -141,9 +123,9 @@ struct TimelineTaskCardView: View {
                                 onStartFocus()
                             } label: {
                                 Image(systemName: "timer")
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(style.badgeColor)
-                                    .frame(width: 28, height: 28)
+                                    .frame(width: 26, height: 26)
                                     .background(style.badgeColor.opacity(0.14), in: .circle)
                             }
                             .buttonStyle(.plain)
@@ -156,17 +138,17 @@ struct TimelineTaskCardView: View {
                             ZStack {
                                 Circle()
                                     .strokeBorder(
-                                        block.isCompleted ? style.badgeColor : style.badgeColor.opacity(0.65),
-                                        lineWidth: 2
+                                        block.isCompleted ? style.badgeColor : style.badgeColor.opacity(0.75),
+                                        lineWidth: 1.8
                                     )
                                     .background(
                                         Circle().fill(block.isCompleted ? style.badgeColor : Color.clear)
                                     )
-                                    .frame(width: 26, height: 26)
+                                    .frame(width: 24, height: 24)
 
                                 if block.isCompleted {
                                     Image(systemName: "checkmark")
-                                        .font(.system(size: 12, weight: .bold))
+                                        .font(.system(size: 11, weight: .bold))
                                         .foregroundStyle(.white)
                                         .transition(.scale.combined(with: .opacity))
                                 }
@@ -179,7 +161,7 @@ struct TimelineTaskCardView: View {
                     }
                 }
 
-                // Collapsible Inline Subtasks (Structured v4.4 signature feature)
+                // Collapsible Inline Subtasks (0/5 > pill matching Structured)
                 if !subtasks.isEmpty && density != .minimal {
                     let completedCount = subtasks.filter(\.isCompleted).count
                     VStack(alignment: .leading, spacing: 6) {
@@ -189,19 +171,19 @@ struct TimelineTaskCardView: View {
                                 areSubtasksExpanded.toggle()
                             }
                         } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 4) {
                                 Image(systemName: "checklist")
-                                    .font(.system(size: 10, weight: .bold))
+                                    .font(.system(size: 10, weight: .semibold))
                                 Text("\(completedCount)/\(subtasks.count)")
-                                    .structText(.caption2, weight: .bold, monospacedDigits: true)
-                                Image(systemName: "chevron.down")
+                                    .structText(.caption2, weight: .semibold, monospacedDigits: true)
+                                Image(systemName: "chevron.right")
                                     .font(.system(size: 9, weight: .bold))
-                                    .rotationEffect(.degrees(areSubtasksExpanded ? 180 : 0))
+                                    .rotationEffect(.degrees(areSubtasksExpanded ? 90 : 0))
                             }
-                            .foregroundStyle(style.badgeColor)
+                            .foregroundStyle(StructTheme.inkSecondary)
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(style.badgeColor.opacity(colorScheme == .dark ? 0.20 : 0.12), in: .capsule)
+                            .padding(.vertical, 3)
+                            .background(StructTheme.secondarySurface.opacity(0.85), in: .capsule)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(areSubtasksExpanded ? "Collapse \(subtasks.count) subtasks" : "Expand \(subtasks.count) subtasks, \(completedCount) completed")
@@ -233,9 +215,10 @@ struct TimelineTaskCardView: View {
                     .padding(.top, 2)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: block.height, alignment: .topLeading)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: block.height, alignment: .center)
+            .contentShape(Rectangle())
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
             } action: { newHeight in
@@ -244,37 +227,18 @@ struct TimelineTaskCardView: View {
                 }
             }
             .background {
-                ZStack(alignment: .top) {
-                    style.cardBackground(colorScheme: colorScheme, isCompleted: block.isCompleted)
-
-                    if clampedProgress > 0 && clampedProgress < 1 && !block.isCompleted {
-                        GeometryReader { geo in
-                            let elapsedHeight = geo.size.height * clampedProgress
-                            VStack(spacing: 0) {
-                                Rectangle()
-                                    .fill(style.badgeColor.opacity(colorScheme == .dark ? 0.14 : 0.10))
-                                    .frame(height: elapsedHeight)
-                                Rectangle()
-                                    .fill(style.badgeColor.opacity(0.26))
-                                    .frame(height: 1)
-                                Spacer(minLength: 0)
-                            }
-                        }
-                    }
+                if isSubtaskDropTargeted {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(style.badgeColor.opacity(0.14))
+                } else {
+                    Color.clear
                 }
-                .clipShape(.rect(cornerRadius: StructTheme.cardCornerRadius, style: .continuous))
             }
             .overlay(
-                RoundedRectangle(cornerRadius: StructTheme.cardCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(
-                        isSubtaskDropTargeted
-                            ? style.badgeColor
-                            : (isActiveNow
-                                ? style.badgeColor.opacity(0.65)
-                                : (block.isOverlapping && !block.isCompleted
-                                    ? StructTheme.liveIndicator.opacity(0.45)
-                                    : (colorScheme == .dark ? style.badgeColor.opacity(0.18) : Color.clear))),
-                        lineWidth: isSubtaskDropTargeted ? 2 : (isActiveNow ? 1.5 : (block.isOverlapping && !block.isCompleted ? 1.25 : 0.5))
+                        isSubtaskDropTargeted ? style.badgeColor : Color.clear,
+                        lineWidth: isSubtaskDropTargeted ? 2 : 0
                     )
             )
             .overlay(alignment: .bottomTrailing) {
@@ -370,84 +334,70 @@ struct TimelineTaskCardView: View {
         .padding(.leading, density == .minimal ? 10 : 8)
     }
 
+    private func captionLine(clampedProgress: Double) -> String {
+        if isActiveNow && !block.isCompleted {
+            let remainingMinutes = max(1, Int(ceil(Double(block.durationMinutes) * (1.0 - clampedProgress))))
+            return "\(DayKeyFormatter.formatDuration(minutes: remainingMinutes)) remaining"
+        }
+        if block.isBookendAnchor {
+            return DayKeyFormatter.formatTime(minuteOfDay: block.startMinute)
+        }
+        return "\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))–\(DayKeyFormatter.formatTime(minuteOfDay: block.endMinute)) (\(DayKeyFormatter.formatDuration(minutes: block.durationMinutes)))"
+    }
+
     @ViewBuilder
     private func elongatedSpinePill(
         style: TaskColorStyle,
         height: CGFloat,
         progress: Double
     ) -> some View {
-        let trackOpacity: Double = colorScheme == .dark ? 0.26 : 0.18
-        let filledColor = style.badgeColor.opacity(block.isCompleted ? 0.68 : 1.0)
+        let isPartiallyActive = progress > 0.01 && progress < 0.99 && !block.isCompleted
+        let filledColor = style.badgeColor.opacity(block.isCompleted ? 0.55 : 0.92)
+        let remainingOpacity = style.spineRemainingOpacity(colorScheme: colorScheme)
         let symbolSize: CGFloat = height >= 96 ? 18 : 16
 
         ZStack {
             Rectangle()
                 .fill(StructTheme.spineLine)
-                .frame(width: 2, height: height)
+                .frame(width: 1.5, height: height)
 
             GeometryReader { geo in
                 let filledHeight = geo.size.height * progress
 
                 ZStack {
-                    // Opaque canvas mask so the vertical spine doesn't bleed inside translucent pills
                     Capsule()
                         .fill(StructTheme.paperCanvas)
 
-                    // Remaining / unfilled track
-                    Capsule()
-                        .fill(style.badgeColor.opacity(block.isCompleted ? trackOpacity * 0.7 : trackOpacity))
+                    if isPartiallyActive {
+                        Capsule()
+                            .fill(style.badgeColor.opacity(remainingOpacity))
 
-                    // Top-down proportional elapsed fill
-                    VStack(spacing: 0) {
-                        Rectangle()
-                            .fill(filledColor)
-                            .frame(height: filledHeight)
-                        Spacer(minLength: 0)
-                    }
-
-                    // Crisp boundary highlight during an active interval
-                    if progress > 0.02 && progress < 0.98 && !block.isCompleted {
                         VStack(spacing: 0) {
-                            Spacer()
-                                .frame(height: max(0, filledHeight - 1))
                             Rectangle()
-                                .fill(Color.white.opacity(0.65))
+                                .fill(filledColor)
+                                .frame(height: filledHeight)
+                            Spacer(minLength: 0)
+                        }
+
+                        VStack(spacing: 0) {
+                            Spacer().frame(height: max(0, filledHeight - 0.75))
+                            Rectangle()
+                                .fill(Color.white.opacity(0.7))
                                 .frame(height: 1.5)
                             Spacer(minLength: 0)
                         }
+                    } else {
+                        Capsule()
+                            .fill(filledColor)
                     }
 
-                    // Dual-contrast centered SF Symbol (adapts seamlessly across fill line)
                     Image(systemName: block.iconName)
                         .font(.system(size: symbolSize, weight: .semibold))
-                        .foregroundStyle(block.isCompleted ? .white : style.badgeColor)
-
-                    Image(systemName: block.iconName)
-                        .font(.system(size: symbolSize, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .mask(alignment: .top) {
-                            Rectangle()
-                                .frame(height: filledHeight)
-                        }
+                        .foregroundStyle(colorScheme == .dark ? Color(red: 0.12, green: 0.11, blue: 0.11) : .white)
                 }
-                .clipShape(.capsule)
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            isActiveNow && !block.isCompleted
-                                ? style.badgeColor.opacity(0.85)
-                                : style.badgeColor.opacity(colorScheme == .dark ? 0.42 : 0.32),
-                            lineWidth: isActiveNow && !block.isCompleted ? 1.5 : 1
-                        )
-                )
-                .shadow(
-                    color: style.badgeColor.opacity(isActiveNow && !block.isCompleted ? 0.26 : 0.14),
-                    radius: isActiveNow && !block.isCompleted ? 8 : 3,
-                    y: 2
-                )
-                .animation(reduceMotion ? .none : .smooth(duration: 0.45), value: progress)
+                .clipShape(Capsule())
             }
-            .frame(width: 42, height: height)
+            .frame(width: 40, height: height)
         }
     }
 }

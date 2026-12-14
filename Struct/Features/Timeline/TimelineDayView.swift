@@ -315,54 +315,50 @@ struct TimelineDayView: View {
 
     private func dropPreviewIndicator(yOffset: CGFloat, minute: Int, accent: Color) -> some View {
         let isMinimal = preferences.densityMode == .minimal
-        let leadingTimestampWidth: CGFloat = isMinimal ? 0 : 48
         let duration = max(15, dragCoordinator.draggedTaskDurationMinutes ?? 15)
+        let endMinute = min(1440, minute + duration)
         let ghostHeight = TimelineLayoutEngine.cardHeight(
             durationMinutes: duration,
             visibleSubtasksCount: 0
         )
 
-        return HStack(alignment: .top, spacing: 10) {
+        return HStack(alignment: .top, spacing: 8) {
             if !isMinimal {
-                Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
-                    .structText(.caption2, weight: .bold, monospacedDigits: true)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(accent, in: .capsule)
-                    .frame(width: leadingTimestampWidth, alignment: .trailing)
-            }
-
-            // Duration-sized spine & card ghost preview
-            HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(accent.opacity(0.28))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(accent.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                    )
-                    .frame(width: 44, height: ghostHeight)
-
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .trailing, spacing: 2) {
                     Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
-                        .structText(.caption, weight: .bold, monospacedDigits: true)
-                        .foregroundStyle(accent)
-                    Text(DayKeyFormatter.formatDuration(minutes: duration))
-                        .structText(.caption2, weight: .medium, monospacedDigits: true)
-                        .foregroundStyle(StructTheme.inkSecondary)
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(accent, in: .capsule)
+
+                    Spacer(minLength: 4)
+
+                    Text(DayKeyFormatter.formatTime(minuteOfDay: endMinute))
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(accent.opacity(0.85), in: .capsule)
                 }
-                .padding(.vertical, 8)
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity, minHeight: ghostHeight, alignment: .topLeading)
-                .background(
-                    accent.opacity(0.10),
-                    in: .rect(cornerRadius: 16, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(accent.opacity(0.45), style: StrokeStyle(lineWidth: 1.25, dash: [5, 4]))
-                )
+                .frame(width: 46, height: ghostHeight, alignment: .trailing)
             }
+
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(accent.opacity(0.24))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(accent.opacity(0.75), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                )
+                .frame(width: 40, height: ghostHeight)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(DayKeyFormatter.formatTime(minuteOfDay: minute))–\(DayKeyFormatter.formatTime(minuteOfDay: endMinute)) (\(DayKeyFormatter.formatDuration(minutes: duration)))")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(accent)
+            }
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, minHeight: ghostHeight, alignment: .topLeading)
         }
         .padding(.leading, isMinimal ? 10 : 8)
         .padding(.trailing, 16)

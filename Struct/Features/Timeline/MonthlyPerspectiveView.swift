@@ -5,6 +5,7 @@ struct MonthlyPerspectiveView: View {
     let allTasks: [PlannerTask]
     let onSelectDay: (Date) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var displayedMonthOffset = 0
     private var calendar: Calendar { .current }
     private var preferences: AppPreferences { .shared }
@@ -20,43 +21,49 @@ struct MonthlyPerspectiveView: View {
         ScrollView {
             VStack(spacing: 16) {
                 HStack {
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        displayedMonthOffset -= 1
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .frame(width: 34, height: 34)
-                            .background(StructTheme.secondarySurface, in: .circle)
+                    HStack(spacing: 6) {
+                        Text("\(firstOfMonth.formatted(.dateTime.month(.wide))) ")
+                            .foregroundStyle(StructTheme.inkPrimary)
+                        + Text(firstOfMonth.formatted(.dateTime.year()))
+                            .foregroundStyle(accent)
                     }
+                    .font(.title3.weight(.bold))
 
                     Spacer()
 
-                    Text(firstOfMonth.formatted(.dateTime.month(.wide).year()))
-                        .structText(.title3, weight: .bold)
-                        .foregroundStyle(StructTheme.inkPrimary)
+                    HStack(spacing: 10) {
+                        Button {
+                            AudioHapticEngine.shared.playSelectionTick()
+                            displayedMonthOffset -= 1
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .nativeSecondaryButton()
+                        .controlSize(.small)
 
-                    Spacer()
-
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        displayedMonthOffset += 1
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .frame(width: 34, height: 34)
-                            .background(StructTheme.secondarySurface, in: .circle)
+                        Button {
+                            AudioHapticEngine.shared.playSelectionTick()
+                            displayedMonthOffset += 1
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .nativeSecondaryButton()
+                        .controlSize(.small)
                     }
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 4)
 
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 10) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 12) {
                     ForEach(calendar.veryShortWeekdaySymbols, id: \.self) { symbol in
-                        Text(symbol.uppercased())
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                        Text(symbol)
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(StructTheme.inkSecondary)
                     }
 
                     ForEach(0..<firstWeekday, id: \.self) { _ in
-                        Color.clear.frame(height: 52)
+                        Color.clear.frame(height: 44)
                     }
 
                     ForEach(1...daysInMonth, id: \.self) { dayNumber in
@@ -70,31 +77,41 @@ struct MonthlyPerspectiveView: View {
                             } label: {
                                 VStack(spacing: 4) {
                                     Text("\(dayNumber)")
-                                        .structText(.subheadline, weight: isSelected || isToday ? .bold : .medium, monospacedDigits: true)
-                                        .foregroundStyle(isSelected ? .white : (isToday ? accent : StructTheme.inkPrimary))
+                                        .font(.subheadline.weight(isSelected || isToday ? .bold : .medium).monospacedDigit())
+                                        .foregroundStyle(
+                                            isSelected
+                                                ? (colorScheme == .dark ? Color.black : Color.white)
+                                                : (isToday ? accent : StructTheme.inkPrimary)
+                                        )
+                                        .frame(width: 28, height: 28)
+                                        .background {
+                                            if isSelected {
+                                                Circle().fill(colorScheme == .dark ? Color.white : StructTheme.inkPrimary)
+                                            }
+                                        }
 
-                                    HStack(spacing: 2) {
-                                        ForEach(Array(dots.prefix(3).enumerated()), id: \.offset) { _, color in
-                                            Circle()
-                                                .fill(isSelected ? Color.white.opacity(0.85) : color)
-                                                .frame(width: 4, height: 4)
+                                    HStack(spacing: -2) {
+                                        if dots.isEmpty {
+                                            Circle().fill(Color.clear).frame(width: 7, height: 7)
+                                        } else {
+                                            ForEach(Array(dots.prefix(3).enumerated()), id: \.offset) { _, color in
+                                                Circle()
+                                                    .fill(color.opacity(0.85))
+                                                    .frame(width: 7, height: 7)
+                                                    .overlay(
+                                                        Circle().strokeBorder(StructTheme.paperCanvas, lineWidth: 1)
+                                                    )
+                                            }
                                         }
                                     }
-                                    .frame(height: 5)
+                                    .frame(height: 8)
                                 }
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 52)
-                                .background(
-                                    isSelected ? accent : StructTheme.elevatedSurface,
-                                    in: .rect(cornerRadius: 14, style: .continuous)
-                                )
                             }
                             .buttonStyle(.plain)
                         }
                     }
                 }
-                .padding(14)
-                .background(StructTheme.elevatedSurface.opacity(0.55), in: .rect(cornerRadius: 22, style: .continuous))
             }
             .padding(.horizontal, 18)
             .padding(.top, 10)
@@ -109,5 +126,52 @@ struct MonthlyPerspectiveView: View {
             seen.append(item.colorToken)
         }
         return seen.map { TaskColorStyle(token: $0).badgeColor }
+    }
+}
+
+struct MonthCalendarSheet: View {
+    @Binding var selectedDate: Date
+    @Binding var perspective: TimelinePerspective
+    let allTasks: [PlannerTask]
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 8) {
+                Picker("View", selection: $perspective) {
+                    ForEach(TimelinePerspective.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+
+                MonthlyPerspectiveView(
+                    anchorDate: selectedDate,
+                    allTasks: allTasks,
+                    onSelectDay: { day in
+                        AudioHapticEngine.shared.playSelectionTick()
+                        selectedDate = day
+                        perspective = .daily
+                        dismiss()
+                    }
+                )
+            }
+            .background(StructTheme.elevatedSurface.ignoresSafeArea())
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .nativeSecondaryButton()
+                    .controlSize(.small)
+                }
+            }
+        }
     }
 }

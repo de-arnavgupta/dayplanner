@@ -6,52 +6,55 @@ struct FreeTimeGapRow: View {
     let accentColor: Color
     let onTapGap: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var isPressed = false
 
     var body: some View {
         HStack(spacing: 0) {
             if density != .minimal {
-                Spacer().frame(width: 60)
+                Spacer().frame(width: 54)
             }
 
-            // Dashed vertical spine across free time
+            // Dotted vertical spine across free time
             ZStack {
                 Path { path in
-                    path.move(to: CGPoint(x: 24, y: 0))
-                    path.addLine(to: CGPoint(x: 24, y: gap.height))
+                    path.move(to: CGPoint(x: 22, y: 0))
+                    path.addLine(to: CGPoint(x: 22, y: gap.height))
                 }
                 .stroke(
                     StructTheme.spineLine,
-                    style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [4, 5])
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [3, 4])
                 )
             }
-            .frame(width: 48, height: gap.height)
-            .padding(.trailing, 8)
+            .frame(width: 44, height: gap.height)
+            .padding(.trailing, 10)
 
             if density == .full {
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
                     onTapGap()
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(accentColor)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 4) {
+                            Text("\(DayKeyFormatter.formatDuration(minutes: gap.durationMinutes))—")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(StructTheme.inkSecondary)
+                            + Text("What's free?")
+                                .font(.caption.weight(.regular))
+                                .foregroundStyle(StructTheme.inkTertiary)
+                        }
 
-                        Text("\(DayKeyFormatter.formatDuration(minutes: gap.durationMinutes)) free")
-                            .structText(.caption, weight: .medium, monospacedDigits: true)
-                            .foregroundStyle(StructTheme.inkSecondary)
-
-                        Spacer()
-
-                        Text(DayKeyFormatter.formatTime(minuteOfDay: gap.startMinute))
-                            .structText(.caption2, weight: .regular, monospacedDigits: true)
-                            .foregroundStyle(StructTheme.inkTertiary)
+                        if gap.height >= 54 {
+                            Label("Add Task", systemImage: "plus.circle.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(accentColor)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(StructTheme.secondarySurface.opacity(0.9), in: .capsule)
+                        }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .scaleEffect(isPressed ? 0.97 : 1.0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .scaleEffect(isPressed ? 0.98 : 1.0)
                 }
                 .buttonStyle(.plain)
                 .simultaneousGesture(

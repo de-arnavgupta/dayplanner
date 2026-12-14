@@ -2,17 +2,17 @@ import SwiftUI
 import UIKit
 
 enum StructTheme {
-    static let paperCanvas = dynamicColor(lightHex: "FBF8F3", darkHex: "171513")
-    static let elevatedSurface = dynamicColor(lightHex: "FFFFFF", darkHex: "24201C")
-    static let secondarySurface = dynamicColor(lightHex: "F3EEE6", darkHex: "2D2823")
-    static let inkPrimary = dynamicColor(lightHex: "2B2825", darkHex: "F4EFE8")
-    static let inkSecondary = dynamicColor(lightHex: "7B746B", darkHex: "A1998E")
-    static let inkTertiary = dynamicColor(lightHex: "A8A095", darkHex: "766F66")
-    static let spineLine = dynamicColor(lightHex: "E4DDD3", darkHex: "38332D")
+    static let paperCanvas = dynamicColor(lightHex: "FAF7F3", darkHex: "000000")
+    static let elevatedSurface = dynamicColor(lightHex: "FFFFFF", darkHex: "1C1C1E")
+    static let secondarySurface = dynamicColor(lightHex: "F1ECE5", darkHex: "2C2C2E")
+    static let inkPrimary = dynamicColor(lightHex: "1C1B19", darkHex: "F5F5F7")
+    static let inkSecondary = dynamicColor(lightHex: "6E6963", darkHex: "8E8E93")
+    static let inkTertiary = dynamicColor(lightHex: "9F988F", darkHex: "5C5C60")
+    static let spineLine = dynamicColor(lightHex: "E4DDD4", darkHex: "2C2C2E")
     static let liveIndicator = dynamicColor(lightHex: "E66F5C", darkHex: "F07C6A")
     static let energyRecharge = dynamicColor(lightHex: "5BA37A", darkHex: "6EC090")
-    static let energyNeutral = dynamicColor(lightHex: "8B8379", darkHex: "A89F94")
-    static let destructiveRed = dynamicColor(lightHex: "D9534F", darkHex: "F16A65")
+    static let energyNeutral = dynamicColor(lightHex: "8B8379", darkHex: "8E8E93")
+    static let destructiveRed = dynamicColor(lightHex: "D9534F", darkHex: "FF453A")
 
     static let cardCornerRadius: CGFloat = 20
     static let pillCornerRadius: CGFloat = 14
@@ -81,6 +81,10 @@ struct TaskColorStyle: Sendable {
 
     var badgeColor: Color {
         Color(hex: hex)
+    }
+
+    func spineRemainingOpacity(colorScheme: ColorScheme) -> Double {
+        colorScheme == .dark ? 0.42 : 0.30
     }
 
     func cardBackground(colorScheme: ColorScheme, isCompleted: Bool) -> Color {
