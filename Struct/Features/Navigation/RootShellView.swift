@@ -57,6 +57,8 @@ struct RootShellView: View {
     @State private var showEnergySheet = false
     @State private var copiedDayTasksSourceKey: String?
     @State private var pendingRecurringDeleteTask: PlannerTask?
+    @State private var pendingSingleDeleteTask: PlannerTask?
+    @State private var showMonthCalendarSheet = false
     @State private var showPerspectiveSheet = false
     @State private var isPressingFAB = false
 
@@ -124,6 +126,43 @@ struct RootShellView: View {
             EnergyMonitorSheet(date: selectedDate)
                 .presentationDetents([.medium, .large])
                 .presentationCornerRadius(28)
+        }
+        .sheet(isPresented: $showMonthCalendarSheet) {
+            MonthCalendarSheet(
+                selectedDate: Binding(
+                    get: { selectedDate },
+                    set: { newDate in
+                        let forward = Calendar.current.startOfDay(for: newDate) >= Calendar.current.startOfDay(for: selectedDate)
+                        dateTransitionForward = forward
+                        StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                            selectedDate = newDate
+                        }
+                    }
+                ),
+                perspective: $perspective,
+                allTasks: allTasks
+            )
+            .presentationDetents([.medium, .large])
+            .presentationCornerRadius(28)
+        }
+        .alert(
+            "Delete this task?",
+            isPresented: Binding(
+                get: { pendingSingleDeleteTask != nil },
+                set: { if !$0 { pendingSingleDeleteTask = nil } }
+            )
+        ) {
+            Button("Cancel", role: .cancel) {
+                pendingSingleDeleteTask = nil
+            }
+            Button("Delete Task", role: .destructive) {
+                if let task = pendingSingleDeleteTask {
+                    modelContext.delete(task)
+                    try? modelContext.save()
+                    AudioHapticEngine.shared.playCompletionFeedback()
+                }
+                pendingSingleDeleteTask = nil
+            }
         }
         .confirmationDialog(
             "Delete Recurring Task",
@@ -235,38 +274,31 @@ struct RootShellView: View {
 
     @ViewBuilder
     private var compactContent: some View {
-        let baseTabs = TabView(selection: $selectedTab) {
-            Tab(RootTab.inbox.title, systemImage: RootTab.inbox.iconName, value: RootTab.inbox) {
-                InboxView(
-                    dragCoordinator: dragCoordinator,
-                    onCreateInboxTask: {
-                        editorPresentation = TaskEditorPresentation(prefilledInbox: true)
-                    },
-                    onEditTask: { task in
-                        editorPresentation = TaskEditorPresentation(taskID: task.id)
-                    },
-                    onDropComplete: handleDropResult
-                )
-            }
+        switch selectedTab {
+        case .inbox:
+            InboxView(
+                dragCoordinator: dragCoordinator,
+                onCreateInboxTask: {
+                    editorPresentation = TaskEditorPresentation(prefilledInbox: true)
+                },
+                onEditTask: { task in
+                    editorPresentation = TaskEditorPresentation(taskID: task.id)
+                },
+                onDropComplete: handleDropResult
+            )
+            .safeAreaPadding(.bottom, 78)
 
-            Tab(RootTab.timeline.title, systemImage: RootTab.timeline.iconName, value: RootTab.timeline) {
-                NavigationStack {
-                    timelineWorkspace
-                }
+        case .timeline:
+            NavigationStack {
+                timelineWorkspace
             }
+            .safeAreaPadding(.bottom, 78)
 
-            Tab(RootTab.settings.title, systemImage: RootTab.settings.iconName, value: RootTab.settings) {
-                SettingsView(onSyncTriggered: {
-                    Task { await refreshExternalAndNotifications() }
-                })
-            }
-        }
-        .tabViewStyle(.sidebarAdaptable)
-
-        if #available(iOS 26.0, *) {
-            baseTabs.tabBarMinimizeBehavior(.onScrollDown)
-        } else {
-            baseTabs
+        case .settings:
+            SettingsView(onSyncTriggered: {
+                Task { await refreshExternalAndNotifications() }
+            })
+            .safeAreaPadding(.bottom, 78)
         }
     }
 
@@ -318,6 +350,125 @@ struct RootShellView: View {
         let pastIncompleteCount = TimelineLayoutEngine.pastIncompleteTasks(from: allTasks).count
 
         return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    showMonthCalendarSheet = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Group {
+                            if perspective == .daily {
+                                Text("\(selectedDate.formatted(.dateTime.day())) \(selectedDate.formatted(.dateTime.month(.wide))) ")
+                                    .foregroundStyle(StructTheme.inkPrimary)
+                                + Text(selectedDate.formatted(.dateTime.year()))
+                                    .foregroundStyle(accent)
+                            } else {
+                                Text("\(selectedDate.formatted(.dateTime.month(.wide))) ")
+                                    .foregroundStyle(StructTheme.inkPrimary)
+                                + Text(selectedDate.formatted(.dateTime.year()))
+                                    .foregroundStyle(accent)
+                            }
+                        }
+                        .font(.title2.weight(.bold))
+                        .lineLimit(1)
+
+                        Image(systemName: "chevron.right")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(accent)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open calendar sheet, currently \(selectedDate.formatted(.dateTime.day().month(.wide).year()))")
+
+                if !calendar.isDateInToday(selectedDate) {
+                    Button("Today") {
+                        AudioHapticEngine.shared.playSelectionTick()
+                        let today = calendar.startOfDay(for: Date())
+                        dateTransitionForward = today >= selectedDate
+                        StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                            selectedDate = today
+                        }
+                    }
+                    .nativeProminentButton(tint: accent)
+                    .controlSize(.small)
+                    .transition(.scale.combined(with: .opacity))
+                }
+
+                Spacer(minLength: 4)
+
+                if pastIncompleteCount > 0 {
+                    Button {
+                        AudioHapticEngine.shared.playSelectionTick()
+                        showReplanSheet = true
+                    } label: {
+                        Label("\(pastIncompleteCount)", systemImage: "arrow.uturn.forward.circle.fill")
+                    }
+                    .nativeSecondaryButton()
+                    .controlSize(.small)
+                    .tint(StructTheme.liveIndicator)
+                    .accessibilityLabel("Replan \(pastIncompleteCount) unfinished tasks")
+                }
+
+                if preferences.energyMonitorEnabled {
+                    Button {
+                        AudioHapticEngine.shared.playSelectionTick()
+                        showEnergySheet = true
+                    } label: {
+                        Image(systemName: energySummary.isOverloaded ? "bolt.trianglebadge.exclamationmark.fill" : "figure.mind.and.body")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(energySummary.isOverloaded ? StructTheme.destructiveRed : StructTheme.inkPrimary)
+                            .frame(width: 34, height: 34)
+                            .adaptiveGlass(in: .circle, interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Energy Monitor: \(energySummary.netUsedPoints) of \(energySummary.dailyLimit)")
+                }
+
+                Menu {
+                    Section("Perspective") {
+                        ForEach(TimelinePerspective.allCases) { mode in
+                            Button {
+                                AudioHapticEngine.shared.playSelectionTick()
+                                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                                    perspective = mode
+                                }
+                            } label: {
+                                Label(
+                                    mode.displayName,
+                                    systemImage: mode == perspective ? "checkmark" : iconForPerspective(mode)
+                                )
+                            }
+                        }
+                    }
+
+                    Section("Timeline Density") {
+                        ForEach(TimelineDensityMode.allCases) { mode in
+                            Button {
+                                AudioHapticEngine.shared.playSelectionTick()
+                                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                                    preferences.densityMode = mode
+                                }
+                            } label: {
+                                Label(
+                                    mode.displayName,
+                                    systemImage: preferences.densityMode == mode ? "checkmark.circle.fill" : "circle"
+                                )
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(StructTheme.inkPrimary)
+                        .frame(width: 34, height: 34)
+                        .adaptiveGlass(in: .circle, interactive: true)
+                }
+                .accessibilityLabel("Timeline view and layout options")
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
+
             if perspective == .daily {
                 WeekHeaderStripView(
                     selectedDate: Binding(
@@ -406,104 +557,7 @@ struct RootShellView: View {
             }
         }
         .background(StructTheme.paperCanvas.ignoresSafeArea())
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                HStack(spacing: 8) {
-                    Menu {
-                        ForEach(TimelinePerspective.allCases) { mode in
-                            Button {
-                                AudioHapticEngine.shared.playSelectionTick()
-                                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                                    perspective = mode
-                                }
-                            } label: {
-                                Label(
-                                    mode.displayName,
-                                    systemImage: mode == perspective ? "checkmark" : iconForPerspective(mode)
-                                )
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(selectedDate.formatted(.dateTime.month(.wide).year()))
-                                .font(.headline.weight(.bold))
-                                .foregroundStyle(.primary)
-                            Image(systemName: "chevron.down")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityLabel("Change calendar view, currently \(perspective.displayName)")
-
-                    if !calendar.isDateInToday(selectedDate) {
-                        Button("Today") {
-                            AudioHapticEngine.shared.playSelectionTick()
-                            let today = calendar.startOfDay(for: Date())
-                            dateTransitionForward = today >= selectedDate
-                            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                                selectedDate = today
-                            }
-                        }
-                        .nativeProminentButton(tint: accent)
-                        .controlSize(.small)
-                        .transition(.scale.combined(with: .opacity))
-                    }
-                }
-            }
-
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if pastIncompleteCount > 0 {
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        showReplanSheet = true
-                    } label: {
-                        Label("\(pastIncompleteCount)", systemImage: "arrow.uturn.forward.circle.fill")
-                    }
-                    .nativeSecondaryButton()
-                    .controlSize(.small)
-                    .tint(StructTheme.liveIndicator)
-                    .accessibilityLabel("Replan \(pastIncompleteCount) unfinished tasks")
-                }
-
-                if preferences.energyMonitorEnabled {
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        showEnergySheet = true
-                    } label: {
-                        Label(
-                            "\(energySummary.netUsedPoints)/\(energySummary.dailyLimit)",
-                            systemImage: energySummary.isOverloaded ? "bolt.trianglebadge.exclamationmark.fill" : "bolt.fill"
-                        )
-                    }
-                    .nativeSecondaryButton()
-                    .controlSize(.small)
-                    .tint(energySummary.isOverloaded ? StructTheme.destructiveRed : .primary)
-                    .accessibilityLabel("Energy Monitor: \(energySummary.netUsedPoints) of \(energySummary.dailyLimit)")
-                }
-
-                Menu {
-                    Section("Timeline Density") {
-                        ForEach(TimelineDensityMode.allCases) { mode in
-                            Button {
-                                AudioHapticEngine.shared.playSelectionTick()
-                                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                                    preferences.densityMode = mode
-                                }
-                            } label: {
-                                Label(
-                                    mode.displayName,
-                                    systemImage: preferences.densityMode == mode ? "checkmark.circle.fill" : "circle"
-                                )
-                            }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .accessibilityLabel("Timeline layout options")
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
     }
 
     private func iconForPerspective(_ mode: TimelinePerspective) -> String {
@@ -519,44 +573,109 @@ struct RootShellView: View {
             Spacer()
             AdaptiveGlassContainer(spacing: 12) {
                 HStack(spacing: 12) {
-                    if dragCoordinator.isDraggingExistingTask {
-                        inboxDropPocket
+                    if horizontalSizeClass == .compact {
+                        floatingTabCapsule
+                    } else {
+                        Spacer()
                     }
-                    Spacer()
                     floatingActionFAB
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.bottom, horizontalSizeClass == .compact ? 64 : 16)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 6)
         }
     }
 
-    private var inboxDropPocket: some View {
-        let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
-        let isTargeted = dragCoordinator.currentTarget == .inbox
+    private var floatingTabCapsule: some View {
+        HStack(spacing: 2) {
+            ForEach(RootTab.allCases) { tab in
+                let isSelected = selectedTab == tab
+                let isInboxDropTargeted = tab == .inbox && dragCoordinator.currentTarget == .inbox
 
-        return Label("Move to Inbox", systemImage: "tray.and.arrow.down.fill")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(isTargeted ? .white : accent)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background {
-                if isTargeted {
-                    Capsule().fill(accent)
+                tabButtonContent(tab: tab, isSelected: isSelected, isDropTargeted: isInboxDropTargeted)
+                    .frame(maxWidth: .infinity)
+                    .background {
+                        if tab == .inbox {
+                            Color.clear.onGeometryChange(for: CGRect.self) { proxy in
+                                proxy.frame(in: .named("plannerRoot"))
+                            } action: { newFrame in
+                                dragCoordinator.inboxTabFrame = newFrame
+                            }
+                        }
+                    }
+            }
+        }
+        .padding(4)
+        .adaptiveGlass(in: .capsule, interactive: true)
+    }
+
+    @ViewBuilder
+    private func tabButtonContent(tab: RootTab, isSelected: Bool, isDropTargeted: Bool) -> some View {
+        let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
+        let labelView = VStack(spacing: 2) {
+            Image(systemName: tab.iconName)
+                .font(.system(size: 16, weight: .semibold))
+            Text(tab.title)
+                .font(.system(size: 10, weight: isSelected ? .semibold : .medium, design: .rounded))
+                .lineLimit(1)
+        }
+        .foregroundStyle(isDropTargeted ? .white : (isSelected ? accent : StructTheme.inkPrimary.opacity(0.75)))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background {
+            if isDropTargeted {
+                Capsule().fill(accent)
+            } else if isSelected {
+                Capsule().fill(
+                    colorScheme == .dark
+                        ? Color.white.opacity(0.13)
+                        : Color.black.opacity(0.06)
+                )
+            }
+        }
+        .scaleEffect(isDropTargeted ? 1.06 : 1.0)
+        .animation(StructMotion.snappy, value: isDropTargeted)
+
+        if tab == .timeline {
+            Button {
+                AudioHapticEngine.shared.playSelectionTick()
+                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                    selectedTab = .timeline
                 }
+            } label: {
+                labelView
             }
-            .adaptiveGlass(in: .capsule, interactive: true)
-            .scaleEffect(isTargeted ? 1.06 : 1.0)
-            .animation(StructMotion.snappy, value: isTargeted)
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .named("plannerRoot"))
-            } action: { newFrame in
-                dragCoordinator.inboxTabFrame = newFrame
+            .buttonStyle(.plain)
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                    AudioHapticEngine.shared.playPickupFeedback()
+                    showPerspectiveSheet = true
+                }
+            )
+            .confirmationDialog("Timeline View", isPresented: $showPerspectiveSheet, titleVisibility: .visible) {
+                ForEach(TimelinePerspective.allCases) { mode in
+                    Button(mode.displayName) {
+                        StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                            selectedTab = .timeline
+                            perspective = mode
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
             }
-            .onDisappear {
-                dragCoordinator.inboxTabFrame = .zero
+            .accessibilityLabel("Timeline tab. Long press to switch between Day, Week, and Month.")
+        } else {
+            Button {
+                AudioHapticEngine.shared.playSelectionTick()
+                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                    selectedTab = tab
+                }
+            } label: {
+                labelView
             }
-            .transition(.scale(scale: 0.9).combined(with: .opacity))
+            .buttonStyle(.plain)
+            .accessibilityLabel(tab.title)
+        }
     }
 
     private var floatingActionFAB: some View {
@@ -597,7 +716,6 @@ struct RootShellView: View {
         .animation(StructMotion.bouncy, value: isTrash)
         .animation(StructMotion.bouncy, value: hoveringTrash)
         .animation(StructMotion.crispTap, value: isPressingFAB)
-        .popoverTip(plusFABTip, arrowEdge: .bottom)
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .named("plannerRoot"))
         } action: { newFrame in
@@ -691,25 +809,44 @@ struct RootShellView: View {
                         .background(style.badgeColor, in: .capsule)
                 }
 
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(style.badgeColor)
-                        .frame(width: 28, height: 28)
-                        .overlay {
-                            Image(systemName: payload.iconName)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.white)
-                        }
-                    Text(payload.displayTitle)
-                        .structText(.subheadline, weight: .semibold)
-                        .foregroundStyle(StructTheme.inkPrimary)
-                        .lineLimit(1)
+                if case .creatingFromFAB = payload {
+                    ZStack(alignment: .topTrailing) {
+                        Circle()
+                            .fill(style.badgeColor.opacity(0.92))
+                            .frame(width: 52, height: 52)
+                            .overlay {
+                                Image(systemName: "plus")
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(.white)
+                            }
+                            .shadow(color: style.badgeColor.opacity(0.35), radius: 12, y: 4)
+
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(.white, StructTheme.energyRecharge)
+                            .offset(x: 4, y: -4)
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(style.badgeColor)
+                            .frame(width: 28, height: 28)
+                            .overlay {
+                                Image(systemName: payload.iconName)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            }
+                        Text(payload.displayTitle)
+                            .structText(.subheadline, weight: .semibold)
+                            .foregroundStyle(StructTheme.inkPrimary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .adaptiveGlass(in: .rect(cornerRadius: 16, style: .continuous), interactive: false)
+                    .scaleEffect(dragCoordinator.isHoveringTrash ? 0.78 : 1.04)
+                    .opacity(dragCoordinator.isHoveringTrash ? 0.75 : 0.96)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .adaptiveGlass(in: .rect(cornerRadius: 16, style: .continuous), interactive: false)
-                .scaleEffect(dragCoordinator.isHoveringTrash ? 0.78 : 1.04)
-                .opacity(dragCoordinator.isHoveringTrash ? 0.75 : 0.96)
             }
             .position(x: dragCoordinator.dragLocation.x, y: max(60, dragCoordinator.dragLocation.y - 46))
             .allowsHitTesting(false)
@@ -754,8 +891,7 @@ struct RootShellView: View {
                 } else if task.recurrence != .none {
                     pendingRecurringDeleteTask = task
                 } else {
-                    modelContext.delete(task)
-                    try? modelContext.save()
+                    pendingSingleDeleteTask = task
                 }
                 AudioHapticEngine.shared.playCompletionFeedback()
 

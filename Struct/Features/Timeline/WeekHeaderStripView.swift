@@ -9,6 +9,7 @@ struct WeekHeaderStripView: View {
     let onPasteDay: (Date, Bool) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @Namespace private var weekNamespace
 
     @State private var weekOffset: Int = 0
@@ -23,8 +24,8 @@ struct WeekHeaderStripView: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .frame(height: 64)
-        .padding(.vertical, 4)
+        .frame(height: 68)
+        .padding(.bottom, 4)
         .background(StructTheme.paperCanvas)
         .onChange(of: selectedDate) { _, newDate in
             let todayWeek = weekStart(for: Date())
@@ -56,42 +57,50 @@ struct WeekHeaderStripView: View {
                     }
                 } label: {
                     VStack(spacing: 4) {
-                        Text(day.formatted(.dateTime.weekday(.abbreviated)).uppercased())
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(isSelected ? .white.opacity(0.92) : (isToday ? accent : .secondary))
+                        Text(day.formatted(.dateTime.weekday(.abbreviated)))
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(isToday ? accent : StructTheme.inkSecondary)
 
                         Text(day.formatted(.dateTime.day()))
-                            .font(.subheadline.weight(isSelected || isToday ? .bold : .medium).monospacedDigit())
-                            .foregroundStyle(isSelected ? .white : (isToday ? accent : .primary))
+                            .font(.subheadline.weight(isSelected || isToday ? .bold : .semibold).monospacedDigit())
+                            .foregroundStyle(
+                                isSelected
+                                    ? (colorScheme == .dark ? Color.black : Color.white)
+                                    : (isToday ? accent : StructTheme.inkPrimary)
+                            )
+                            .frame(width: 28, height: 28)
+                            .background {
+                                if isSelected {
+                                    Circle()
+                                        .fill(colorScheme == .dark ? Color.white : StructTheme.inkPrimary)
+                                        .matchedGeometryEffect(id: "selectedDayCircle", in: weekNamespace)
+                                } else if isHoveredForDrop {
+                                    Circle()
+                                        .fill(accent.opacity(0.25))
+                                        .overlay(Circle().strokeBorder(accent, lineWidth: 1.5))
+                                }
+                            }
 
-                        HStack(spacing: 2.5) {
+                        HStack(spacing: -2) {
                             if dotColors.isEmpty {
-                                Circle().fill(Color.clear).frame(width: 4, height: 4)
+                                Circle().fill(Color.clear).frame(width: 8, height: 8)
                             } else {
                                 ForEach(Array(dotColors.prefix(3).enumerated()), id: \.offset) { _, color in
                                     Circle()
-                                        .fill(isSelected ? Color.white.opacity(0.85) : color)
-                                        .frame(width: 4, height: 4)
+                                        .fill(color.opacity(0.85))
+                                        .frame(width: 8, height: 8)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(StructTheme.paperCanvas, lineWidth: 1)
+                                        )
                                 }
                             }
                         }
+                        .frame(height: 9)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .background {
-                        if isSelected {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(accent)
-                                .matchedGeometryEffect(id: "selectedDayPill", in: weekNamespace)
-                        } else if isHoveredForDrop {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(accent.opacity(0.22))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(accent, lineWidth: 1.5)
-                                )
-                        }
-                    }
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .background {
