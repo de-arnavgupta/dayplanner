@@ -26,6 +26,7 @@ struct TimelineTaskCardView: View {
     @State private var isPressed = false
     @State private var isLiftedForDrag = false
     @State private var measuredCardHeight: CGFloat = 0
+    @State private var cardGlobalFrame: CGRect = .zero
     @State private var areSubtasksExpanded = false
 
     var body: some View {
@@ -265,7 +266,7 @@ struct TimelineTaskCardView: View {
                     .animation(StructMotion.snappy, value: isSubtaskDropTargeted)
                     .padding(10)
                     .onGeometryChange(for: CGRect.self) { proxy in
-                        proxy.frame(in: .named("plannerRoot"))
+                        proxy.frame(in: .global)
                     } action: { newFrame in
                         onSubtaskDropFrameChanged(newFrame)
                     }
@@ -283,6 +284,11 @@ struct TimelineTaskCardView: View {
             )
             .animation(StructMotion.crispTap, value: isPressed)
             .animation(StructMotion.bouncy, value: isLiftedForDrag)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { newFrame in
+                cardGlobalFrame = newFrame
+            }
             .onTapGesture {
                 onTapCard()
             }
@@ -291,14 +297,20 @@ struct TimelineTaskCardView: View {
                     .onChanged { pressing in
                         isPressed = pressing
                     }
-                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("plannerRoot")))
+                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
                     .onChanged { value in
                         isPressed = false
-                        if case .second(true, let drag) = value, let drag {
+                        if case .second(true, let drag) = value {
                             if !isLiftedForDrag {
                                 isLiftedForDrag = true
                             }
-                            onDragChanged(drag.location)
+                            let resolvedLocation: CGPoint
+                            if let loc = drag?.location, loc != .zero {
+                                resolvedLocation = loc
+                            } else {
+                                resolvedLocation = CGPoint(x: cardGlobalFrame.midX, y: cardGlobalFrame.midY)
+                            }
+                            onDragChanged(resolvedLocation)
                         }
                     }
                     .onEnded { value in

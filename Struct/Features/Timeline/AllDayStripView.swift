@@ -65,7 +65,7 @@ struct AllDayStripView: View {
                             }
                             .gesture(
                                 LongPressGesture(minimumDuration: 0.22)
-                                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("plannerRoot")))
+                                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
                                     .onChanged { value in
                                         if case .second(true, let drag) = value, let drag {
                                             if !dragCoordinator.isDragging {
@@ -112,7 +112,7 @@ struct AllDayStripView: View {
         .animation(StructMotion.snappy, value: allDayTasks.count)
         .background {
             Color.clear.onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .named("plannerRoot"))
+                proxy.frame(in: .global)
             } action: { newFrame in
                 dragCoordinator.allDayZoneFrame = newFrame
             }

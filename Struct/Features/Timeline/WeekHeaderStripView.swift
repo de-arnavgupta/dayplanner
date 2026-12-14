@@ -105,7 +105,7 @@ struct WeekHeaderStripView: View {
                 .buttonStyle(.plain)
                 .background {
                     Color.clear.onGeometryChange(for: CGRect.self) { proxy in
-                        proxy.frame(in: .named("plannerRoot"))
+                        proxy.frame(in: .global)
                     } action: { newFrame in
                         dragCoordinator.dayChipFrames[dayKey] = newFrame
                     }
