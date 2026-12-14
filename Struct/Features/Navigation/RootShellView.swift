@@ -575,6 +575,13 @@ struct RootShellView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(StructTheme.destructiveRed, in: .capsule)
+                } else if case .nestAsSubtask(_, let parentTitle) = dragCoordinator.currentTarget {
+                    Text("Subtask of \(parentTitle)")
+                        .structText(.caption, weight: .bold)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(style.badgeColor, in: .capsule)
                 }
 
                 HStack(spacing: 10) {
@@ -673,6 +680,29 @@ struct RootShellView: View {
                 }
                 try? modelContext.save()
                 AudioHapticEngine.shared.playSelectionTick()
+
+            case .nestAsSubtask(let parentTaskID, _):
+                guard let parentTask = allTasks.first(where: { $0.id == parentTaskID }),
+                      parentTask.id != task.id else { return }
+                let label: String
+                if let start = task.startMinuteOfDay {
+                    label = "\(DayKeyFormatter.formatTime(minuteOfDay: start)) · \(task.title)"
+                } else {
+                    label = task.title
+                }
+                let subtask = TaskSubtask(
+                    title: label,
+                    isCompleted: task.isCompleted,
+                    sortOrder: parentTask.sortedSubtasks.count
+                )
+                parentTask.subtasks.append(subtask)
+                if task.isExternal {
+                    task.isHiddenLocally = true
+                } else {
+                    modelContext.delete(task)
+                }
+                try? modelContext.save()
+                AudioHapticEngine.shared.playCompletionFeedback()
 
             case .none:
                 break

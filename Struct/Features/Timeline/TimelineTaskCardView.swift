@@ -8,6 +8,9 @@ struct TimelineTaskCardView: View {
     let isActiveNow: Bool
     let progress: Double
     let isBeingDragged: Bool
+    var isSubtaskDropEligible: Bool = false
+    var isSubtaskDropTargeted: Bool = false
+    var onSubtaskDropFrameChanged: (CGRect?) -> Void = { _ in }
     let onTapCard: () -> Void
     let onToggleComplete: () -> Void
     let onToggleSubtask: (TaskSubtask) -> Void
@@ -224,14 +227,49 @@ struct TimelineTaskCardView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: StructTheme.cardCornerRadius, style: .continuous)
                     .strokeBorder(
-                        isActiveNow
-                            ? style.badgeColor.opacity(0.65)
-                            : (block.isOverlapping && !block.isCompleted
-                                ? StructTheme.liveIndicator.opacity(0.45)
-                                : style.cardBorder(colorScheme: colorScheme, isCompleted: block.isCompleted)),
-                        lineWidth: isActiveNow ? 1.5 : (block.isOverlapping && !block.isCompleted ? 1.25 : 1)
+                        isSubtaskDropTargeted
+                            ? style.badgeColor
+                            : (isActiveNow
+                                ? style.badgeColor.opacity(0.65)
+                                : (block.isOverlapping && !block.isCompleted
+                                    ? StructTheme.liveIndicator.opacity(0.45)
+                                    : style.cardBorder(colorScheme: colorScheme, isCompleted: block.isCompleted))),
+                        lineWidth: isSubtaskDropTargeted ? 2 : (isActiveNow ? 1.5 : (block.isOverlapping && !block.isCompleted ? 1.25 : 1))
                     )
             )
+            .overlay(alignment: .bottomTrailing) {
+                if isSubtaskDropEligible {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.down.right.circle.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Text(isSubtaskDropTargeted ? "Release for Subtask" : "Add as Subtask")
+                            .structText(.caption2, weight: .bold)
+                    }
+                    .foregroundStyle(isSubtaskDropTargeted ? .white : style.badgeColor)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        isSubtaskDropTargeted ? style.badgeColor : StructTheme.elevatedSurface.opacity(0.95),
+                        in: .capsule
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(style.badgeColor.opacity(0.55), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
+                    .scaleEffect(isSubtaskDropTargeted ? 1.06 : 1.0)
+                    .animation(StructMotion.snappy, value: isSubtaskDropTargeted)
+                    .padding(10)
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named("plannerRoot"))
+                    } action: { newFrame in
+                        onSubtaskDropFrameChanged(newFrame)
+                    }
+                    .onDisappear {
+                        onSubtaskDropFrameChanged(nil)
+                    }
+                }
+            }
             .opacity(isBeingDragged ? 0.28 : (block.isCompleted ? 0.65 : 1.0))
             .scaleEffect(isPressed ? 0.985 : 1.0)
             .animation(StructMotion.crispTap, value: isPressed)
