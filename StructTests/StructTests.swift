@@ -445,4 +445,24 @@ struct StructDomainTests {
             "Bring notebook"
         ])
     }
+
+    @Test func taskTitleParserExtracts12HourTimeDurationAndTomorrow() {
+        let parsed = TaskTitleParser.parse("Gym tomorrow at 6pm for 45m")
+        #expect(parsed?.cleanedTitle == "Gym")
+        #expect(parsed?.dayOffset == 1)
+        #expect(parsed?.startMinute == 18 * 60)
+        #expect(parsed?.durationMinutes == 45)
+    }
+
+    @Test func taskTitleParserExtracts24HourTimeAndCombinedDuration() {
+        let parsed = TaskTitleParser.parse("Deep work 14:30 1h 30m")
+        #expect(parsed?.cleanedTitle == "Deep work")
+        #expect(parsed?.dayOffset == nil)
+        #expect(parsed?.startMinute == 14 * 60 + 30)
+        #expect(parsed?.durationMinutes == 90)
+    }
+
+    @Test func taskTitleParserReturnsNilWhenNoScheduleTokensPresent() {
+        #expect(TaskTitleParser.parse("Buy oat milk") == nil)
+    }
 }

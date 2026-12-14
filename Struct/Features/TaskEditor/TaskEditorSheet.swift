@@ -46,6 +46,7 @@ struct TaskEditorSheet: View {
     @State private var showPresetEditor = false
     @State private var showRecurringDeleteDialog = false
     @State private var hasLoaded = false
+    @State private var detectedParse: ParsedTaskDetails?
 
     private var preferences: AppPreferences { .shared }
 
@@ -75,6 +76,9 @@ struct TaskEditorSheet: View {
                 .padding(.bottom, 24)
             }
             .background(StructTheme.paperCanvas.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                pinnedBottomCTA(accent: style.badgeColor)
+            }
             .navigationTitle(editingTask == nil ? "New Task" : "Edit Task")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -83,8 +87,8 @@ struct TaskEditorSheet: View {
                         .foregroundStyle(StructTheme.inkSecondary)
                 }
 
-                ToolbarItemGroup(placement: .confirmationAction) {
-                    if let existing = editingTask {
+                if let existing = editingTask {
+                    ToolbarItem(placement: .confirmationAction) {
                         Menu {
                             Button {
                                 duplicateTask(existing)
@@ -112,13 +116,6 @@ struct TaskEditorSheet: View {
                                 .foregroundStyle(StructTheme.inkSecondary)
                         }
                     }
-
-                    Button(editingTask == nil ? "Create" : "Update") {
-                        saveAndDismiss()
-                    }
-                    .fontWeight(.bold)
-                    .foregroundStyle(style.badgeColor)
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .sheet(isPresented: $showIconPicker) {
@@ -150,6 +147,11 @@ struct TaskEditorSheet: View {
             .onChange(of: title) { _, newValue in
                 if !userManuallyPickedIcon && editingTask == nil {
                     iconName = IconSuggestionEngine.suggestSymbol(for: newValue)
+                }
+                if editingTask == nil {
+                    detectedParse = TaskTitleParser.parse(newValue)
+                } else {
+                    detectedParse = nil
                 }
             }
             .confirmationDialog(
@@ -188,37 +190,125 @@ struct TaskEditorSheet: View {
     }
 
     private func heroTitleCard(accent: Color) -> some View {
-        HStack(spacing: 14) {
-            Button {
-                AudioHapticEngine.shared.playSelectionTick()
-                showIconPicker = true
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(accent)
-                        .frame(width: 52, height: 52)
-                    Image(systemName: iconName)
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .contentTransition(.symbolEffect(.replace))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                Button {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    showIconPicker = true
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(accent)
+                            .frame(width: 52, height: 52)
+                        Image(systemName: iconName)
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Choose task icon")
+
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField("Task name", text: $title)
+                        .structText(.title3, weight: .semibold)
+                        .foregroundStyle(StructTheme.inkPrimary)
+                        .submitLabel(.done)
+
+                    Text(userManuallyPickedIcon ? "Tap icon to change" : "Auto-suggested icon · tap to browse")
+                        .structText(.caption2)
+                        .foregroundStyle(StructTheme.inkSecondary)
                 }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Choose task icon")
 
-            VStack(alignment: .leading, spacing: 4) {
-                TextField("Task name", text: $title)
-                    .structText(.title3, weight: .semibold)
-                    .foregroundStyle(StructTheme.inkPrimary)
-                    .submitLabel(.done)
-
-                Text(userManuallyPickedIcon ? "Tap icon to change" : "Auto-suggested icon · tap to browse")
-                    .structText(.caption2)
-                    .foregroundStyle(StructTheme.inkSecondary)
+            if let parsed = detectedParse, parsed.hasAnyMatch {
+                Button {
+                    applyParsedDetails(parsed)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "wand.and.stars")
+                            .font(.caption.weight(.semibold))
+                        Text(nlpSummaryText(for: parsed))
+                            .structText(.caption, weight: .semibold)
+                        Spacer(minLength: 0)
+                        Text("Apply")
+                            .structText(.caption2, weight: .bold)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(accent.opacity(0.18), in: .capsule)
+                    }
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(accent.opacity(0.10), in: .capsule)
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(16)
         .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 20, style: .continuous))
+        .animation(StructMotion.snappy, value: detectedParse)
+    }
+
+    private func pinnedBottomCTA(accent: Color) -> some View {
+        let isEmptyTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(spacing: 0) {
+            Button {
+                saveAndDismiss()
+            } label: {
+                Text(editingTask == nil ? "Create Task" : "Update Task")
+                    .structText(.headline, weight: .bold)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(
+                        isEmptyTitle ? accent.opacity(0.45) : accent,
+                        in: .capsule
+                    )
+                    .shadow(color: accent.opacity(isEmptyTitle ? 0 : 0.25), radius: 10, y: 4)
+            }
+            .buttonStyle(.plain)
+            .disabled(isEmptyTitle)
+            .padding(.horizontal, 18)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
+        }
+        .background(
+            StructTheme.paperCanvas.opacity(0.92)
+                .ignoresSafeArea(edges: .bottom)
+        )
+    }
+
+    private func nlpSummaryText(for parsed: ParsedTaskDetails) -> String {
+        var parts: [String] = []
+        if let offset = parsed.dayOffset {
+            parts.append(offset == 0 ? "Today" : "Tomorrow")
+        }
+        if let minute = parsed.startMinute {
+            parts.append(DayKeyFormatter.formatTime(minuteOfDay: minute))
+        }
+        if let duration = parsed.durationMinutes {
+            parts.append(DayKeyFormatter.formatDuration(minutes: duration))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func applyParsedDetails(_ parsed: ParsedTaskDetails) {
+        AudioHapticEngine.shared.playSelectionTick()
+        title = parsed.cleanedTitle
+        if let offset = parsed.dayOffset,
+           let newDate = Calendar.current.date(byAdding: .day, value: offset, to: Calendar.current.startOfDay(for: Date())) {
+            selectedDate = newDate
+        }
+        if let minute = parsed.startMinute {
+            startTime = Self.dateForMinute(minute)
+            scheduleMode = .timeline
+        }
+        if let duration = parsed.durationMinutes {
+            durationMinutes = Double(duration)
+        }
+        detectedParse = nil
     }
 
     private func scheduleCard(accent: Color) -> some View {
