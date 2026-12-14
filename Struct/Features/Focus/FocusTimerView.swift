@@ -187,7 +187,7 @@ struct FocusTimerView: View {
                 Spacer()
 
                 // Transport Controls
-                HStack(spacing: 16) {
+                HStack(spacing: 14) {
                     Button {
                         AudioHapticEngine.shared.playSelectionTick()
                         isRunning.toggle()
@@ -199,13 +199,11 @@ struct FocusTimerView: View {
                         )
                     } label: {
                         Label(isRunning ? "Pause" : "Resume", systemImage: isRunning ? "pause.fill" : "play.fill")
-                            .structText(.headline, weight: .semibold)
-                            .foregroundStyle(StructTheme.inkPrimary)
+                            .font(.headline.weight(.semibold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 18, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .nativeSecondaryButton()
+                    .controlSize(.large)
 
                     Button {
                         if !task.isCompleted(on: dayKey) {
@@ -216,13 +214,11 @@ struct FocusTimerView: View {
                         dismiss()
                     } label: {
                         Label("Complete", systemImage: "checkmark")
-                            .structText(.headline, weight: .semibold)
-                            .foregroundStyle(.white)
+                            .font(.headline.weight(.semibold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .background(activeColor, in: .rect(cornerRadius: 18, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .nativeProminentButton(tint: activeColor)
+                    .controlSize(.large)
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 28)

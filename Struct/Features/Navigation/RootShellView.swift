@@ -81,9 +81,9 @@ struct RootShellView: View {
     }
 
     var body: some View {
-        ZStack {
-            StructTheme.paperCanvas.ignoresSafeArea()
+        let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
+        ZStack {
             Group {
                 if horizontalSizeClass == .regular {
                     regularSplitContent
@@ -91,8 +91,9 @@ struct RootShellView: View {
                     compactContent
                 }
             }
+            .tint(accent)
 
-            if horizontalSizeClass == .compact || selectedTab == .timeline {
+            if selectedTab != .settings && (horizontalSizeClass == .compact || selectedTab == .timeline) {
                 floatingChromeOverlay
             }
 
@@ -234,29 +235,38 @@ struct RootShellView: View {
 
     @ViewBuilder
     private var compactContent: some View {
-        switch selectedTab {
-        case .inbox:
-            InboxView(
-                dragCoordinator: dragCoordinator,
-                onCreateInboxTask: {
-                    editorPresentation = TaskEditorPresentation(prefilledInbox: true)
-                },
-                onEditTask: { task in
-                    editorPresentation = TaskEditorPresentation(taskID: task.id)
-                },
-                onDropComplete: handleDropResult
-            )
-            .safeAreaPadding(.bottom, 86)
+        let baseTabs = TabView(selection: $selectedTab) {
+            Tab(RootTab.inbox.title, systemImage: RootTab.inbox.iconName, value: RootTab.inbox) {
+                InboxView(
+                    dragCoordinator: dragCoordinator,
+                    onCreateInboxTask: {
+                        editorPresentation = TaskEditorPresentation(prefilledInbox: true)
+                    },
+                    onEditTask: { task in
+                        editorPresentation = TaskEditorPresentation(taskID: task.id)
+                    },
+                    onDropComplete: handleDropResult
+                )
+            }
 
-        case .timeline:
-            timelineWorkspace
-                .safeAreaPadding(.bottom, 86)
+            Tab(RootTab.timeline.title, systemImage: RootTab.timeline.iconName, value: RootTab.timeline) {
+                NavigationStack {
+                    timelineWorkspace
+                }
+            }
 
-        case .settings:
-            SettingsView(onSyncTriggered: {
-                Task { await refreshExternalAndNotifications() }
-            })
-            .safeAreaPadding(.bottom, 86)
+            Tab(RootTab.settings.title, systemImage: RootTab.settings.iconName, value: RootTab.settings) {
+                SettingsView(onSyncTriggered: {
+                    Task { await refreshExternalAndNotifications() }
+                })
+            }
+        }
+        .tabViewStyle(.sidebarAdaptable)
+
+        if #available(iOS 26.0, *) {
+            baseTabs.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            baseTabs
         }
     }
 
@@ -274,66 +284,59 @@ struct RootShellView: View {
             )
             .navigationTitle("Inbox")
         } detail: {
-            timelineWorkspace
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            selectedTab = .settings
-                        } label: {
-                            Image(systemName: "gearshape.fill")
-                        }
-                        .sheet(isPresented: Binding(
-                            get: { selectedTab == .settings },
-                            set: { if !$0 { selectedTab = .timeline } }
-                        )) {
-                            SettingsView(onSyncTriggered: {
-                                Task { await refreshExternalAndNotifications() }
-                            })
+            NavigationStack {
+                timelineWorkspace
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button {
+                                selectedTab = .settings
+                            } label: {
+                                Image(systemName: "gearshape")
+                            }
+                            .sheet(isPresented: Binding(
+                                get: { selectedTab == .settings },
+                                set: { if !$0 { selectedTab = .timeline } }
+                            )) {
+                                SettingsView(onSyncTriggered: {
+                                    Task { await refreshExternalAndNotifications() }
+                                })
+                            }
                         }
                     }
-                }
-        }
-        .background {
-            VStack {
-                Button("") {
-                    editorPresentation = TaskEditorPresentation(
-                        prefilledDayKey: DayKeyFormatter.string(from: selectedDate),
-                        prefilledStartMinute: TimelineLayoutEngine.snap(minute: DayKeyFormatter.minuteOfDay(from: Date()))
-                    )
-                }
-                .keyboardShortcut("n", modifiers: .command)
-
-                Button("") {
-                    editorPresentation = TaskEditorPresentation(prefilledInbox: true)
-                }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
             }
-            .frame(width: 0, height: 0)
-            .opacity(0)
         }
     }
 
     private var timelineWorkspace: some View {
-        VStack(spacing: 0) {
-            WeekHeaderStripView(
-                selectedDate: Binding(
-                    get: { selectedDate },
-                    set: { newDate in
-                        let forward = Calendar.current.startOfDay(for: newDate) >= Calendar.current.startOfDay(for: selectedDate)
-                        dateTransitionForward = forward
-                        StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                            selectedDate = newDate
+        let calendar = Calendar.current
+        let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
+        let dayBlocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: selectedDate, calendar: calendar)
+        let energySummary = TimelineLayoutEngine.computeEnergySummary(
+            forTimedBlocks: dayBlocks,
+            dailyLimit: preferences.dailyEnergyLimit
+        )
+        let pastIncompleteCount = TimelineLayoutEngine.pastIncompleteTasks(from: allTasks).count
+
+        return VStack(spacing: 0) {
+            if perspective == .daily {
+                WeekHeaderStripView(
+                    selectedDate: Binding(
+                        get: { selectedDate },
+                        set: { newDate in
+                            let forward = calendar.startOfDay(for: newDate) >= calendar.startOfDay(for: selectedDate)
+                            dateTransitionForward = forward
+                            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                                selectedDate = newDate
+                            }
                         }
-                    }
-                ),
-                perspective: $perspective,
-                allTasks: allTasks,
-                dragCoordinator: dragCoordinator,
-                copiedDaySourceKey: $copiedDayTasksSourceKey,
-                onOpenReplan: { showReplanSheet = true },
-                onOpenEnergy: { showEnergySheet = true },
-                onPasteDay: pasteCopiedDay
-            )
+                    ),
+                    allTasks: allTasks,
+                    dragCoordinator: dragCoordinator,
+                    copiedDaySourceKey: $copiedDayTasksSourceKey,
+                    onOpenReplan: { showReplanSheet = true },
+                    onPasteDay: pasteCopiedDay
+                )
+            }
 
             Group {
                 switch perspective {
@@ -402,6 +405,113 @@ struct RootShellView: View {
                 }
             }
         }
+        .background(StructTheme.paperCanvas.ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(TimelinePerspective.allCases) { mode in
+                            Button {
+                                AudioHapticEngine.shared.playSelectionTick()
+                                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                                    perspective = mode
+                                }
+                            } label: {
+                                Label(
+                                    mode.displayName,
+                                    systemImage: mode == perspective ? "checkmark" : iconForPerspective(mode)
+                                )
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(selectedDate.formatted(.dateTime.month(.wide).year()))
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(.primary)
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityLabel("Change calendar view, currently \(perspective.displayName)")
+
+                    if !calendar.isDateInToday(selectedDate) {
+                        Button("Today") {
+                            AudioHapticEngine.shared.playSelectionTick()
+                            let today = calendar.startOfDay(for: Date())
+                            dateTransitionForward = today >= selectedDate
+                            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                                selectedDate = today
+                            }
+                        }
+                        .nativeProminentButton(tint: accent)
+                        .controlSize(.small)
+                        .transition(.scale.combined(with: .opacity))
+                    }
+                }
+            }
+
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if pastIncompleteCount > 0 {
+                    Button {
+                        AudioHapticEngine.shared.playSelectionTick()
+                        showReplanSheet = true
+                    } label: {
+                        Label("\(pastIncompleteCount)", systemImage: "arrow.uturn.forward.circle.fill")
+                    }
+                    .nativeSecondaryButton()
+                    .controlSize(.small)
+                    .tint(StructTheme.liveIndicator)
+                    .accessibilityLabel("Replan \(pastIncompleteCount) unfinished tasks")
+                }
+
+                if preferences.energyMonitorEnabled {
+                    Button {
+                        AudioHapticEngine.shared.playSelectionTick()
+                        showEnergySheet = true
+                    } label: {
+                        Label(
+                            "\(energySummary.netUsedPoints)/\(energySummary.dailyLimit)",
+                            systemImage: energySummary.isOverloaded ? "bolt.trianglebadge.exclamationmark.fill" : "bolt.fill"
+                        )
+                    }
+                    .nativeSecondaryButton()
+                    .controlSize(.small)
+                    .tint(energySummary.isOverloaded ? StructTheme.destructiveRed : .primary)
+                    .accessibilityLabel("Energy Monitor: \(energySummary.netUsedPoints) of \(energySummary.dailyLimit)")
+                }
+
+                Menu {
+                    Section("Timeline Density") {
+                        ForEach(TimelineDensityMode.allCases) { mode in
+                            Button {
+                                AudioHapticEngine.shared.playSelectionTick()
+                                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                                    preferences.densityMode = mode
+                                }
+                            } label: {
+                                Label(
+                                    mode.displayName,
+                                    systemImage: preferences.densityMode == mode ? "checkmark.circle.fill" : "circle"
+                                )
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Timeline layout options")
+            }
+        }
+    }
+
+    private func iconForPerspective(_ mode: TimelinePerspective) -> String {
+        switch mode {
+        case .daily: "calendar.day.timeline.left"
+        case .weekly: "calendar"
+        case .monthly: "calendar.circle"
+        }
     }
 
     private var floatingChromeOverlay: some View {
@@ -409,106 +519,44 @@ struct RootShellView: View {
             Spacer()
             AdaptiveGlassContainer(spacing: 12) {
                 HStack(spacing: 12) {
-                    if horizontalSizeClass == .compact {
-                        floatingTabCapsule
-                    } else {
-                        Spacer()
+                    if dragCoordinator.isDraggingExistingTask {
+                        inboxDropPocket
                     }
+                    Spacer()
                     floatingActionFAB
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 10)
+            .padding(.bottom, horizontalSizeClass == .compact ? 64 : 16)
         }
     }
 
-    private var floatingTabCapsule: some View {
-        HStack(spacing: 4) {
-            ForEach(RootTab.allCases) { tab in
-                let isSelected = selectedTab == tab
-                let isInboxDropTargeted = tab == .inbox && dragCoordinator.currentTarget == .inbox
-
-                tabButtonContent(tab: tab, isSelected: isSelected, isDropTargeted: isInboxDropTargeted)
-                    .background {
-                        if tab == .inbox {
-                            Color.clear.onGeometryChange(for: CGRect.self) { proxy in
-                                proxy.frame(in: .named("plannerRoot"))
-                            } action: { newFrame in
-                                dragCoordinator.inboxTabFrame = newFrame
-                            }
-                        }
-                    }
-            }
-        }
-        .padding(6)
-        .adaptiveGlass(in: .capsule, interactive: true)
-    }
-
-    @ViewBuilder
-    private func tabButtonContent(tab: RootTab, isSelected: Bool, isDropTargeted: Bool) -> some View {
+    private var inboxDropPocket: some View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
-        let labelView = HStack(spacing: 6) {
-            Image(systemName: tab.iconName)
-                .font(.system(size: 16, weight: .semibold))
-            if isSelected {
-                Text(tab.title)
-                    .structText(.subheadline, weight: .semibold)
-                    .lineLimit(1)
-            }
-        }
-        .foregroundStyle(isDropTargeted ? .white : (isSelected ? accent : StructTheme.inkSecondary))
-        .padding(.horizontal, isSelected ? 14 : 13)
-        .padding(.vertical, 10)
-        .background {
-            if isDropTargeted {
-                Capsule().fill(accent)
-            } else if isSelected {
-                Capsule().fill(accent.opacity(colorScheme == .dark ? 0.22 : 0.14))
-            }
-        }
-        .scaleEffect(isDropTargeted ? 1.08 : 1.0)
-        .animation(StructMotion.snappy, value: isDropTargeted)
+        let isTargeted = dragCoordinator.currentTarget == .inbox
 
-        if tab == .timeline {
-            Button {
-                AudioHapticEngine.shared.playSelectionTick()
-                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                    selectedTab = .timeline
+        return Label("Move to Inbox", systemImage: "tray.and.arrow.down.fill")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(isTargeted ? .white : accent)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background {
+                if isTargeted {
+                    Capsule().fill(accent)
                 }
-            } label: {
-                labelView
             }
-            .buttonStyle(.plain)
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-                    AudioHapticEngine.shared.playPickupFeedback()
-                    showPerspectiveSheet = true
-                }
-            )
-            .confirmationDialog("Timeline View", isPresented: $showPerspectiveSheet, titleVisibility: .visible) {
-                ForEach(TimelinePerspective.allCases) { mode in
-                    Button(mode.displayName) {
-                        StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                            selectedTab = .timeline
-                            perspective = mode
-                        }
-                    }
-                }
-                Button("Cancel", role: .cancel) {}
+            .adaptiveGlass(in: .capsule, interactive: true)
+            .scaleEffect(isTargeted ? 1.06 : 1.0)
+            .animation(StructMotion.snappy, value: isTargeted)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named("plannerRoot"))
+            } action: { newFrame in
+                dragCoordinator.inboxTabFrame = newFrame
             }
-            .accessibilityLabel("Timeline tab. Long press to switch between Day, Week, and Month.")
-        } else {
-            Button {
-                AudioHapticEngine.shared.playSelectionTick()
-                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                    selectedTab = tab
-                }
-            } label: {
-                labelView
+            .onDisappear {
+                dragCoordinator.inboxTabFrame = .zero
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(tab.title)
-        }
+            .transition(.scale(scale: 0.9).combined(with: .opacity))
     }
 
     private var floatingActionFAB: some View {
@@ -516,21 +564,34 @@ struct RootShellView: View {
         let isTrash = dragCoordinator.isDraggingExistingTask
         let hoveringTrash = dragCoordinator.isHoveringTrash
 
-        return ZStack {
-            Circle()
-                .fill(isTrash ? (hoveringTrash ? StructTheme.destructiveRed : StructTheme.destructiveRed.opacity(0.85)) : accent)
-                .frame(width: hoveringTrash ? 64 : 56, height: hoveringTrash ? 64 : 56)
-                .shadow(
-                    color: (isTrash ? StructTheme.destructiveRed : accent).opacity(0.32),
-                    radius: hoveringTrash ? 16 : 10,
-                    y: 4
-                )
+        let fabColor = isTrash ? StructTheme.destructiveRed : accent
+        return Group {
+            if #available(iOS 26.0, *) {
+                Image(systemName: isTrash ? "trash.fill" : "plus")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .contentTransition(.symbolEffect(.replace))
+                    .scaleEffect(hoveringTrash ? 1.16 : 1.0)
+                    .frame(width: hoveringTrash ? 64 : 56, height: hoveringTrash ? 64 : 56)
+                    .glassEffect(.regular.tint(fabColor).interactive(), in: .circle)
+            } else {
+                ZStack {
+                    Circle()
+                        .fill(isTrash ? (hoveringTrash ? StructTheme.destructiveRed : StructTheme.destructiveRed.opacity(0.85)) : accent)
+                        .frame(width: hoveringTrash ? 64 : 56, height: hoveringTrash ? 64 : 56)
+                        .shadow(
+                            color: fabColor.opacity(0.32),
+                            radius: hoveringTrash ? 16 : 10,
+                            y: 4
+                        )
 
-            Image(systemName: isTrash ? "trash.fill" : "plus")
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(.white)
-                .contentTransition(.symbolEffect(.replace))
-                .scaleEffect(hoveringTrash ? 1.16 : 1.0)
+                    Image(systemName: isTrash ? "trash.fill" : "plus")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .contentTransition(.symbolEffect(.replace))
+                        .scaleEffect(hoveringTrash ? 1.16 : 1.0)
+                }
+            }
         }
         .scaleEffect(isPressingFAB ? 0.92 : 1.0)
         .animation(StructMotion.bouncy, value: isTrash)

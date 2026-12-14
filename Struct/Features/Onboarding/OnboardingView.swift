@@ -417,13 +417,11 @@ struct OnboardingView: View {
             action()
         } label: {
             Text(title)
-                .structText(.headline, weight: .semibold)
-                .foregroundStyle(.white)
+                .font(.headline.weight(.semibold))
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-                .background(selectedAccent.baseColor, in: .rect(cornerRadius: 18, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .nativeProminentButton(tint: selectedAccent.baseColor)
+        .controlSize(.large)
     }
 
     private func advanceStep() {
