@@ -22,6 +22,7 @@ struct TimelineTaskCardView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isPressed = false
     @State private var measuredCardHeight: CGFloat = 0
+    @State private var areSubtasksExpanded = false
 
     var body: some View {
         let style = TaskColorStyle(token: block.colorToken)
@@ -85,9 +86,15 @@ struct TimelineTaskCardView: View {
                         }
 
                         HStack(spacing: 8) {
-                            Text("\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute)) – \(DayKeyFormatter.formatTime(minuteOfDay: block.endMinute))")
-                                .structText(.caption, weight: .medium, monospacedDigits: true)
-                                .foregroundStyle(StructTheme.inkSecondary)
+                            if density == .minimal {
+                                Text("\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute)) – \(DayKeyFormatter.formatTime(minuteOfDay: block.endMinute))")
+                                    .structText(.caption, weight: .medium, monospacedDigits: true)
+                                    .foregroundStyle(StructTheme.inkSecondary)
+                            } else if block.durationMinutes < 45 {
+                                Text(DayKeyFormatter.formatDuration(minutes: block.durationMinutes))
+                                    .structText(.caption, weight: .medium, monospacedDigits: true)
+                                    .foregroundStyle(StructTheme.inkSecondary)
+                            }
 
                             if block.energyImpact != .neutral {
                                 HStack(spacing: 2) {
@@ -124,7 +131,7 @@ struct TimelineTaskCardView: View {
                     Spacer(minLength: 4)
 
                     HStack(spacing: 8) {
-                        if !block.isCompleted && !block.isBookendAnchor && (isActiveNow || block.durationMinutes >= 20) {
+                        if !block.isCompleted && !block.isBookendAnchor && isActiveNow {
                             Button {
                                 AudioHapticEngine.shared.playSelectionTick()
                                 onStartFocus()
@@ -168,26 +175,55 @@ struct TimelineTaskCardView: View {
                     }
                 }
 
-                // Inline Subtasks (Structured v4.4 signature feature)
+                // Collapsible Inline Subtasks (Structured v4.4 signature feature)
                 if !subtasks.isEmpty && density != .minimal {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ForEach(subtasks.prefix(4)) { sub in
-                            Button {
-                                AudioHapticEngine.shared.playSubtaskToggleFeedback()
-                                onToggleSubtask(sub)
-                            } label: {
-                                HStack(spacing: 7) {
-                                    Image(systemName: sub.isCompleted ? "checkmark.circle.fill" : "circle")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(sub.isCompleted ? style.badgeColor : StructTheme.inkTertiary)
-                                    Text(sub.title)
-                                        .structText(.caption, weight: .medium)
-                                        .foregroundStyle(sub.isCompleted ? StructTheme.inkTertiary : StructTheme.inkPrimary)
-                                        .strikethrough(sub.isCompleted, color: StructTheme.inkTertiary)
-                                        .lineLimit(1)
+                    let completedCount = subtasks.filter(\.isCompleted).count
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button {
+                            AudioHapticEngine.shared.playSelectionTick()
+                            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                                areSubtasksExpanded.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "checklist")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("\(completedCount)/\(subtasks.count)")
+                                    .structText(.caption2, weight: .bold, monospacedDigits: true)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .rotationEffect(.degrees(areSubtasksExpanded ? 180 : 0))
+                            }
+                            .foregroundStyle(style.badgeColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(style.badgeColor.opacity(colorScheme == .dark ? 0.20 : 0.12), in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(areSubtasksExpanded ? "Collapse \(subtasks.count) subtasks" : "Expand \(subtasks.count) subtasks, \(completedCount) completed")
+
+                        if areSubtasksExpanded {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(subtasks) { sub in
+                                    Button {
+                                        AudioHapticEngine.shared.playSubtaskToggleFeedback()
+                                        onToggleSubtask(sub)
+                                    } label: {
+                                        HStack(spacing: 7) {
+                                            Image(systemName: sub.isCompleted ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundStyle(sub.isCompleted ? style.badgeColor : StructTheme.inkTertiary)
+                                            Text(sub.title)
+                                                .structText(.caption, weight: .medium)
+                                                .foregroundStyle(sub.isCompleted ? StructTheme.inkTertiary : StructTheme.inkPrimary)
+                                                .strikethrough(sub.isCompleted, color: StructTheme.inkTertiary)
+                                                .lineLimit(2)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
                     .padding(.top, 2)
@@ -233,8 +269,8 @@ struct TimelineTaskCardView: View {
                                 ? style.badgeColor.opacity(0.65)
                                 : (block.isOverlapping && !block.isCompleted
                                     ? StructTheme.liveIndicator.opacity(0.45)
-                                    : style.cardBorder(colorScheme: colorScheme, isCompleted: block.isCompleted))),
-                        lineWidth: isSubtaskDropTargeted ? 2 : (isActiveNow ? 1.5 : (block.isOverlapping && !block.isCompleted ? 1.25 : 1))
+                                    : (colorScheme == .dark ? style.badgeColor.opacity(0.18) : Color.clear))),
+                        lineWidth: isSubtaskDropTargeted ? 2 : (isActiveNow ? 1.5 : (block.isOverlapping && !block.isCompleted ? 1.25 : 0.5))
                     )
             )
             .overlay(alignment: .bottomTrailing) {

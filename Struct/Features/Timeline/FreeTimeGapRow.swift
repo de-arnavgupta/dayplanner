@@ -49,12 +49,8 @@ struct FreeTimeGapRow: View {
                             .structText(.caption2, weight: .regular, monospacedDigits: true)
                             .foregroundStyle(StructTheme.inkTertiary)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(
-                        StructTheme.secondarySurface.opacity(colorScheme == .dark ? 0.72 : 0.8),
-                        in: .capsule
-                    )
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
                     .scaleEffect(isPressed ? 0.97 : 1.0)
                 }
                 .buttonStyle(.plain)

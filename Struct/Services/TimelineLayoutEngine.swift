@@ -139,7 +139,8 @@ nonisolated enum TimelineLayoutEngine {
 
     nonisolated static func cardHeight(durationMinutes: Int, visibleSubtasksCount: Int) -> CGFloat {
         let base = max(66, min(220, 48 + CGFloat(durationMinutes) * 0.85))
-        let subtaskBonus = CGFloat(min(4, visibleSubtasksCount)) * 24
+        // Subtasks collapse into a compact single-row pill by default; expanding updates height dynamically
+        let subtaskBonus: CGFloat = visibleSubtasksCount > 0 ? 24 : 0
         return base + subtaskBonus
     }
 
