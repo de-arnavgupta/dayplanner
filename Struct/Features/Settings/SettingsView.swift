@@ -172,8 +172,6 @@ struct SettingsView: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(StructTheme.paperCanvas.ignoresSafeArea())
             .navigationTitle("Settings")
             .fileExporter(
                 isPresented: $showExporter,

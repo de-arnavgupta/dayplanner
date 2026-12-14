@@ -51,8 +51,48 @@ struct AdaptiveGlassContainer<Content: View>: View {
     }
 }
 
+struct NativeProminentButtonModifier: ViewModifier {
+    let tint: Color
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .tint(tint)
+        } else {
+            content
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .tint(tint)
+        }
+    }
+}
+
+struct NativeSecondaryButtonModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+        } else {
+            content
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+        }
+    }
+}
+
 extension View {
     func adaptiveGlass<S: InsettableShape>(in shape: S, interactive: Bool = false) -> some View {
         modifier(AdaptiveGlassModifier(shape: shape, isInteractive: interactive))
+    }
+
+    func nativeProminentButton(tint: Color) -> some View {
+        modifier(NativeProminentButtonModifier(tint: tint))
+    }
+
+    func nativeSecondaryButton() -> some View {
+        modifier(NativeSecondaryButtonModifier())
     }
 }

@@ -59,23 +59,31 @@ struct TaskEditorSheet: View {
         let style = TaskColorStyle(token: colorToken)
 
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
+            Form {
+                Section {
                     heroTitleCard(accent: style.badgeColor)
-                    scheduleCard(accent: style.badgeColor)
-                    colorCard(accent: style.badgeColor)
-                    subtasksCard(accent: style.badgeColor)
-                    notesCard(accent: style.badgeColor)
-                    alertsAndEnergyCard(accent: style.badgeColor)
+                }
 
-                    if let existing = editingTask {
-                        deleteActionCard(for: existing)
+                scheduleCard(accent: style.badgeColor)
+                colorCard(accent: style.badgeColor)
+                subtasksCard(accent: style.badgeColor)
+                notesCard(accent: style.badgeColor)
+                alertsAndEnergyCard(accent: style.badgeColor)
+
+                if let existing = editingTask {
+                    Section {
+                        Button(role: .destructive) {
+                            requestDelete(existing)
+                        } label: {
+                            Label(
+                                existing.isExternal ? "Hide from Timeline" : "Delete Task",
+                                systemImage: existing.isExternal ? "eye.slash" : "trash"
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
                     }
                 }
-                .padding(18)
-                .padding(.bottom, 24)
             }
-            .background(StructTheme.paperCanvas.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 pinnedBottomCTA(accent: style.badgeColor)
             }
@@ -227,57 +235,37 @@ struct TaskEditorSheet: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "wand.and.stars")
-                            .font(.caption.weight(.semibold))
                         Text(nlpSummaryText(for: parsed))
-                            .structText(.caption, weight: .semibold)
                         Spacer(minLength: 0)
                         Text("Apply")
-                            .structText(.caption2, weight: .bold)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(accent.opacity(0.18), in: .capsule)
+                            .fontWeight(.semibold)
                     }
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(accent.opacity(0.10), in: .capsule)
+                    .font(.caption)
                 }
-                .buttonStyle(.plain)
+                .nativeSecondaryButton()
+                .controlSize(.small)
+                .tint(accent)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(16)
-        .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 20, style: .continuous))
         .animation(StructMotion.snappy, value: detectedParse)
     }
 
     private func pinnedBottomCTA(accent: Color) -> some View {
         let isEmptyTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(spacing: 0) {
-            Button {
-                saveAndDismiss()
-            } label: {
-                Text(editingTask == nil ? "Create Task" : "Update Task")
-                    .structText(.headline, weight: .bold)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(
-                        isEmptyTitle ? accent.opacity(0.45) : accent,
-                        in: .capsule
-                    )
-                    .shadow(color: accent.opacity(isEmptyTitle ? 0 : 0.25), radius: 10, y: 4)
-            }
-            .buttonStyle(.plain)
-            .disabled(isEmptyTitle)
-            .padding(.horizontal, 18)
-            .padding(.top, 10)
-            .padding(.bottom, 12)
+        return Button {
+            saveAndDismiss()
+        } label: {
+            Text(editingTask == nil ? "Create Task" : "Update Task")
+                .font(.headline.weight(.semibold))
+                .frame(maxWidth: .infinity)
         }
-        .background(
-            StructTheme.paperCanvas.opacity(0.92)
-                .ignoresSafeArea(edges: .bottom)
-        )
+        .nativeProminentButton(tint: accent)
+        .controlSize(.large)
+        .disabled(isEmptyTitle)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(.bar)
     }
 
     private func nlpSummaryText(for parsed: ParsedTaskDetails) -> String {
@@ -312,7 +300,7 @@ struct TaskEditorSheet: View {
     }
 
     private func scheduleCard(accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        Section("Schedule") {
             Picker("Schedule", selection: $scheduleMode) {
                 ForEach(TaskScheduleMode.allCases) { mode in
                     Text(mode.rawValue).tag(mode)
@@ -322,29 +310,27 @@ struct TaskEditorSheet: View {
 
             if scheduleMode != .inbox {
                 DatePicker("Date", selection: $selectedDate, displayedComponents: .date)
-                    .structText(.subheadline, weight: .medium)
             }
 
             if scheduleMode == .timeline {
                 DatePicker("Starts", selection: $startTime, displayedComponents: .hourAndMinute)
-                    .structText(.subheadline, weight: .medium)
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("Duration")
-                            .structText(.subheadline, weight: .medium)
-                            .foregroundStyle(StructTheme.inkPrimary)
                         Spacer()
                         Text(DayKeyFormatter.formatDuration(minutes: Int(durationMinutes)))
-                            .structText(.subheadline, weight: .bold, monospacedDigits: true)
+                            .fontWeight(.semibold)
+                            .monospacedDigit()
                             .foregroundStyle(accent)
 
                         Button {
                             showPresetEditor = true
                         } label: {
                             Image(systemName: "ellipsis.circle")
-                                .foregroundStyle(StructTheme.inkSecondary)
+                                .foregroundStyle(.secondary)
                         }
+                        .buttonStyle(.plain)
                         .accessibilityLabel("Customize duration presets")
                     }
 
@@ -355,18 +341,22 @@ struct TaskEditorSheet: View {
                         HStack(spacing: 8) {
                             ForEach(preferences.durationPresets, id: \.self) { preset in
                                 let selected = Int(durationMinutes) == preset
-                                Button {
-                                    AudioHapticEngine.shared.playSelectionTick()
-                                    durationMinutes = Double(preset)
-                                } label: {
-                                    Text(DayKeyFormatter.formatDuration(minutes: preset))
-                                        .structText(.caption, weight: .semibold, monospacedDigits: true)
-                                        .foregroundStyle(selected ? .white : StructTheme.inkPrimary)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(selected ? accent : StructTheme.secondarySurface, in: .capsule)
+                                if selected {
+                                    Button(DayKeyFormatter.formatDuration(minutes: preset)) {
+                                        AudioHapticEngine.shared.playSelectionTick()
+                                        durationMinutes = Double(preset)
+                                    }
+                                    .nativeProminentButton(tint: accent)
+                                    .controlSize(.small)
+                                } else {
+                                    Button(DayKeyFormatter.formatDuration(minutes: preset)) {
+                                        AudioHapticEngine.shared.playSelectionTick()
+                                        durationMinutes = Double(preset)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -374,57 +364,24 @@ struct TaskEditorSheet: View {
             }
 
             if scheduleMode != .inbox {
-                Divider()
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Label("Repeat", systemImage: "repeat")
-                            .structText(.subheadline, weight: .medium)
-                            .foregroundStyle(StructTheme.inkPrimary)
-                        Spacer()
-                        Text(recurrence.displayName)
-                            .structText(.caption, weight: .semibold)
-                            .foregroundStyle(recurrence == .none ? StructTheme.inkSecondary : accent)
-                    }
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(RecurrenceFrequency.allCases) { freq in
-                                let selected = recurrence == freq
-                                Button {
-                                    AudioHapticEngine.shared.playSelectionTick()
-                                    recurrence = freq
-                                } label: {
-                                    Text(Self.shortRepeatLabel(for: freq))
-                                        .structText(.caption, weight: .semibold)
-                                        .foregroundStyle(selected ? .white : StructTheme.inkPrimary)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(selected ? accent : StructTheme.secondarySurface, in: .capsule)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
+                Picker("Repeat", selection: $recurrence) {
+                    ForEach(RecurrenceFrequency.allCases) { freq in
+                        Text(Self.shortRepeatLabel(for: freq)).tag(freq)
                     }
                 }
             }
         }
-        .padding(16)
-        .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 20, style: .continuous))
     }
 
     private func colorCard(accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        Section("Color") {
             HStack {
-                Text("Color")
-                    .structText(.subheadline, weight: .semibold)
-                    .foregroundStyle(StructTheme.inkPrimary)
-                Spacer()
-                ColorPicker("", selection: $customColor, supportsOpacity: false)
-                    .labelsHidden()
+                ColorPicker("Custom Color", selection: $customColor, supportsOpacity: false)
                     .onChange(of: customColor) { _, newColor in
                         let hex = newColor.toHexString()
                         colorToken = hex
                     }
+
                 Button("Save Preset") {
                     let hex = customColor.toHexString()
                     var current = preferences.savedCustomHexColors
@@ -434,8 +391,10 @@ struct TaskEditorSheet: View {
                     }
                     AudioHapticEngine.shared.playSelectionTick()
                 }
-                .structText(.caption, weight: .semibold)
-                .foregroundStyle(accent)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .tint(accent)
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -447,11 +406,9 @@ struct TaskEditorSheet: View {
                         colorSwatchButton(token: hex, color: Color(hex: hex))
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, 4)
             }
         }
-        .padding(16)
-        .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 20, style: .continuous))
     }
 
     private func colorSwatchButton(token: String, color: Color) -> some View {
@@ -476,11 +433,7 @@ struct TaskEditorSheet: View {
     }
 
     private func subtasksCard(accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Subtasks")
-                .structText(.subheadline, weight: .semibold)
-                .foregroundStyle(StructTheme.inkPrimary)
-
+        Section("Subtasks") {
             ForEach(Array(subtaskDrafts.enumerated()), id: \.element.id) { index, item in
                 HStack(spacing: 10) {
                     Button {
@@ -488,7 +441,7 @@ struct TaskEditorSheet: View {
                         AudioHapticEngine.shared.playSubtaskToggleFeedback()
                     } label: {
                         Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(item.isCompleted ? accent : StructTheme.inkTertiary)
+                            .foregroundStyle(item.isCompleted ? accent : Color(uiColor: .tertiaryLabel))
                     }
                     .buttonStyle(.plain)
 
@@ -496,51 +449,39 @@ struct TaskEditorSheet: View {
                         get: { subtaskDrafts[index].title },
                         set: { subtaskDrafts[index].title = $0 }
                     ))
-                    .structText(.subheadline)
-                    .foregroundStyle(StructTheme.inkPrimary)
 
                     Button {
                         subtaskDrafts.remove(at: index)
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(StructTheme.inkTertiary)
+                            .foregroundStyle(Color(uiColor: .tertiaryLabel))
                     }
                     .buttonStyle(.plain)
                 }
             }
 
             HStack(spacing: 8) {
-                TextField("Add a step...", text: $newSubtaskTitle)
-                    .structText(.subheadline)
+                TextField("Add a step…", text: $newSubtaskTitle)
                     .onSubmit { appendNewSubtask() }
 
                 Button {
                     appendNewSubtask()
                 } label: {
                     Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 20))
+                        .font(.title3)
                         .foregroundStyle(accent)
                 }
+                .buttonStyle(.plain)
                 .disabled(newSubtaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .padding(.top, 4)
         }
-        .padding(16)
-        .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 20, style: .continuous))
     }
 
     private func notesCard(accent: Color) -> some View {
         let detectedLinks = extractURLs(from: notes)
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("Notes & Links")
-                .structText(.subheadline, weight: .semibold)
-                .foregroundStyle(StructTheme.inkPrimary)
-
+        return Section("Notes & Links") {
             TextEditor(text: $notes)
                 .frame(minHeight: 74)
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .background(StructTheme.secondarySurface.opacity(0.6), in: .rect(cornerRadius: 12, style: .continuous))
 
             if !detectedLinks.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -548,145 +489,45 @@ struct TaskEditorSheet: View {
                         ForEach(detectedLinks, id: \.self) { url in
                             Link(destination: url) {
                                 Label(url.host ?? url.absoluteString, systemImage: "link")
-                                    .structText(.caption, weight: .medium)
-                                    .foregroundStyle(accent)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(accent.opacity(0.14), in: .capsule)
+                                    .font(.caption.weight(.medium))
                             }
-                        }
-                    }
-                }
-            }
-
-            if scheduleMode != .inbox {
-                Divider()
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Label("Repeat", systemImage: "repeat")
-                            .structText(.subheadline, weight: .medium)
-                            .foregroundStyle(StructTheme.inkPrimary)
-                        Spacer()
-                        Text(recurrence.displayName)
-                            .structText(.caption, weight: .semibold)
-                            .foregroundStyle(recurrence == .none ? StructTheme.inkSecondary : accent)
-                    }
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(RecurrenceFrequency.allCases) { freq in
-                                let selected = recurrence == freq
-                                Button {
-                                    AudioHapticEngine.shared.playSelectionTick()
-                                    recurrence = freq
-                                } label: {
-                                    Text(Self.shortRepeatLabel(for: freq))
-                                        .structText(.caption, weight: .semibold)
-                                        .foregroundStyle(selected ? .white : StructTheme.inkPrimary)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(selected ? accent : StructTheme.secondarySurface, in: .capsule)
-                                }
-                                .buttonStyle(.plain)
-                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            .tint(accent)
                         }
                     }
                 }
             }
         }
-        .padding(16)
-        .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 20, style: .continuous))
     }
 
+    @ViewBuilder
     private func alertsAndEnergyCard(accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if scheduleMode == .timeline {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Alerts")
-                        .structText(.subheadline, weight: .semibold)
-                    Toggle("At Start", isOn: $alertAtStart).tint(accent)
-                    Toggle("At End (Time's Up)", isOn: $alertAtEnd).tint(accent)
-                    Toggle("5 minutes before", isOn: $alert5MinBefore).tint(accent)
-                    Toggle("15 minutes before", isOn: $alert15MinBefore).tint(accent)
-                }
-
-                Divider()
+        if scheduleMode == .timeline {
+            Section("Alerts") {
+                Toggle("At Start", isOn: $alertAtStart).tint(accent)
+                Toggle("At End (Time's Up)", isOn: $alertAtEnd).tint(accent)
+                Toggle("5 minutes before", isOn: $alert5MinBefore).tint(accent)
+                Toggle("15 minutes before", isOn: $alert15MinBefore).tint(accent)
             }
+        }
 
-            if preferences.energyMonitorEnabled {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Energy Monitor Impact")
-                        .structText(.subheadline, weight: .semibold)
-
-                    if scheduleMode != .timeline {
-                        Text("Energy Points apply only to timed daily tasks.")
-                            .structText(.caption)
-                            .foregroundStyle(StructTheme.inkSecondary)
-                    } else {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(EnergyImpact.allCases) { impact in
-                                    let active = energyImpact == impact
-                                    Button {
-                                        AudioHapticEngine.shared.playSelectionTick()
-                                        energyImpact = impact
-                                    } label: {
-                                        VStack(spacing: 2) {
-                                            Text(impact.displayName)
-                                                .structText(.caption, weight: .semibold)
-                                            Text(impact.shortLabel)
-                                                .structText(.caption2, monospacedDigits: true)
-                                        }
-                                        .foregroundStyle(active ? .white : StructTheme.inkPrimary)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 8)
-                                        .background(active ? accent : StructTheme.secondarySurface, in: .rect(cornerRadius: 12, style: .continuous))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if scheduleMode != .inbox {
-                Divider()
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Label("Repeat", systemImage: "repeat")
-                            .structText(.subheadline, weight: .medium)
-                            .foregroundStyle(StructTheme.inkPrimary)
-                        Spacer()
-                        Text(recurrence.displayName)
-                            .structText(.caption, weight: .semibold)
-                            .foregroundStyle(recurrence == .none ? StructTheme.inkSecondary : accent)
-                    }
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(RecurrenceFrequency.allCases) { freq in
-                                let selected = recurrence == freq
-                                Button {
-                                    AudioHapticEngine.shared.playSelectionTick()
-                                    recurrence = freq
-                                } label: {
-                                    Text(Self.shortRepeatLabel(for: freq))
-                                        .structText(.caption, weight: .semibold)
-                                        .foregroundStyle(selected ? .white : StructTheme.inkPrimary)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(selected ? accent : StructTheme.secondarySurface, in: .capsule)
-                                }
-                                .buttonStyle(.plain)
-                            }
+        if preferences.energyMonitorEnabled {
+            Section("Energy Monitor Impact") {
+                if scheduleMode != .timeline {
+                    Text("Energy Points apply only to timed daily tasks.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Picker("Impact", selection: $energyImpact) {
+                        ForEach(EnergyImpact.allCases) { impact in
+                            Text("\(impact.displayName) (\(impact.shortLabel))").tag(impact)
                         }
                     }
                 }
             }
         }
-        .padding(16)
-        .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 20, style: .continuous))
     }
 
     private func loadInitialValuesIfNeeded() {
