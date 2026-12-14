@@ -693,7 +693,8 @@ struct RootShellView: View {
                 let subtask = TaskSubtask(
                     title: label,
                     isCompleted: task.isCompleted,
-                    sortOrder: parentTask.sortedSubtasks.count
+                    sortOrder: parentTask.sortedSubtasks.count,
+                    startMinuteOfDay: task.startMinuteOfDay
                 )
                 parentTask.subtasks.append(subtask)
                 if task.isExternal {
@@ -735,7 +736,14 @@ struct RootShellView: View {
                 alertAtEnd: item.alertAtEnd
             )
             for sub in item.sortedSubtasks {
-                copy.subtasks.append(TaskSubtask(title: sub.title, isCompleted: false, sortOrder: sub.sortOrder))
+                copy.subtasks.append(
+                    TaskSubtask(
+                        title: sub.title,
+                        isCompleted: false,
+                        sortOrder: sub.sortOrder,
+                        startMinuteOfDay: sub.startMinuteOfDay
+                    )
+                )
             }
             modelContext.insert(copy)
         }
