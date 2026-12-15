@@ -65,6 +65,7 @@ final class SpatialDragCoordinator {
     var timelineScrollOffsetY: CGFloat = 0
     var timelineContentTopPadding: CGFloat = 12
     var currentSlots: [TimelineSlot] = []
+    var continuousTimelineY: CGFloat?
     var autoScrollVelocity: CGFloat = 0
 
     private var lastSnappedMinute: Int?
@@ -157,6 +158,7 @@ final class SpatialDragCoordinator {
                 AudioHapticEngine.shared.playTrashHoverWarning()
             }
             currentTarget = .trash
+            continuousTimelineY = nil
             autoScrollVelocity = 0
             clearDayHover()
             clearInboxHover()
@@ -167,6 +169,7 @@ final class SpatialDragCoordinator {
 
         if let (dayKey, _) = dayChipFrames.first(where: { $0.value.insetBy(dx: -4, dy: -6).contains(dragLocation) }) {
             currentTarget = .dayChip(dayKey: dayKey)
+            continuousTimelineY = nil
             autoScrollVelocity = 0
             clearInboxHover()
             if hoveredDayKey != dayKey {
@@ -189,6 +192,7 @@ final class SpatialDragCoordinator {
                 AudioHapticEngine.shared.playSelectionTick()
             }
             currentTarget = .inbox
+            continuousTimelineY = nil
             autoScrollVelocity = 0
             if inboxHoverTask == nil && isDraggingExistingTask {
                 inboxHoverTask = Task { @MainActor in
@@ -207,6 +211,7 @@ final class SpatialDragCoordinator {
                 AudioHapticEngine.shared.playSelectionTick()
             }
             currentTarget = .allDay
+            continuousTimelineY = nil
             autoScrollVelocity = 0
             return
         }
@@ -218,13 +223,16 @@ final class SpatialDragCoordinator {
                 AudioHapticEngine.shared.playSelectionTick()
             }
             currentTarget = target
+            continuousTimelineY = nil
             autoScrollVelocity = 0
             return
         }
 
         if timelineViewportFrame.contains(dragLocation) {
-            let localY = (dragLocation.y - timelineViewportFrame.minY) + timelineScrollOffsetY - timelineContentTopPadding
-            let snapped = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 15)
+            let contentY = (dragLocation.y - timelineViewportFrame.minY) + timelineScrollOffsetY
+            let localY = contentY - timelineContentTopPadding
+            continuousTimelineY = max(timelineContentTopPadding, contentY)
+            let snapped = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 5)
             if lastSnappedMinute != snapped {
                 lastSnappedMinute = snapped
                 AudioHapticEngine.shared.playSelectionTick()
@@ -244,6 +252,7 @@ final class SpatialDragCoordinator {
         }
 
         currentTarget = .none
+        continuousTimelineY = nil
         autoScrollVelocity = 0
     }
 
@@ -266,6 +275,7 @@ final class SpatialDragCoordinator {
         currentTarget = .none
         isHoveringTrash = false
         lastSnappedMinute = nil
+        continuousTimelineY = nil
         autoScrollVelocity = 0
         subtaskDropFrames.removeAll()
     }
