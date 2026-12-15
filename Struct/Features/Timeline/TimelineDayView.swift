@@ -208,11 +208,14 @@ struct TimelineDayView: View {
                                 .zIndex(2)
                         }
 
-                        // Live Drag Drop Insertion Line
-                        if case .timeline(let snappedMinute) = dragCoordinator.currentTarget,
-                           let previewY = TimelineLayoutEngine.yOffset(forMinute: snappedMinute, in: slots) {
+                        // Live Drag Drop Insertion Indicator (continuous glide + solid logo circle)
+                        if case .timeline(let snappedMinute) = dragCoordinator.currentTarget {
+                            let snappedY = TimelineLayoutEngine.yOffset(forMinute: snappedMinute, in: slots).map {
+                                $0 + dragCoordinator.timelineContentTopPadding
+                            } ?? dragCoordinator.timelineContentTopPadding
+                            let previewY = dragCoordinator.continuousTimelineY ?? snappedY
                             dropPreviewIndicator(
-                                yOffset: previewY + dragCoordinator.timelineContentTopPadding,
+                                yOffset: previewY,
                                 minute: snappedMinute,
                                 accent: accent
                             )
@@ -317,6 +320,8 @@ struct TimelineDayView: View {
         let isMinimal = preferences.densityMode == .minimal
         let duration = max(15, dragCoordinator.draggedTaskDurationMinutes ?? 15)
         let endMinute = min(1440, minute + duration)
+        let payloadIcon = dragCoordinator.payload?.iconName ?? "plus"
+        let payloadAccent = dragCoordinator.payload.map { TaskColorStyle(token: $0.colorToken).badgeColor } ?? accent
 
         return HStack(alignment: .center, spacing: 8) {
             if !isMinimal {
@@ -325,34 +330,35 @@ struct TimelineDayView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
-                    .background(accent, in: .capsule)
+                    .background(payloadAccent, in: .capsule)
                     .frame(width: 46, alignment: .trailing)
             }
 
             Circle()
-                .fill(accent.opacity(0.22))
-                .overlay(
-                    Circle()
-                        .strokeBorder(accent, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
-                )
-                .frame(width: 42, height: 42)
+                .fill(payloadAccent)
+                .frame(width: 40, height: 40)
+                .overlay {
+                    Image(systemName: payloadIcon)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .shadow(color: payloadAccent.opacity(0.32), radius: 8, y: 3)
                 .frame(width: 44, alignment: .center)
 
             HStack(spacing: 8) {
                 Text("\(DayKeyFormatter.formatTime(minuteOfDay: minute))–\(DayKeyFormatter.formatTime(minuteOfDay: endMinute))")
                     .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(accent)
+                    .foregroundStyle(payloadAccent)
 
                 Rectangle()
-                    .fill(accent.opacity(0.35))
+                    .fill(payloadAccent.opacity(0.45))
                     .frame(height: 1.5)
             }
         }
         .padding(.leading, isMinimal ? 10 : 8)
         .padding(.trailing, 16)
-        .offset(y: max(6, yOffset - 21))
+        .offset(y: max(6, yOffset - 20))
         .allowsHitTesting(false)
-        .animation(StructMotion.snappy, value: yOffset)
     }
 
     private func emptyDayCard(accent: Color) -> some View {
