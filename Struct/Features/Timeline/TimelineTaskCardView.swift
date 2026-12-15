@@ -23,10 +23,7 @@ struct TimelineTaskCardView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isPressed = false
-    @State private var isLiftedForDrag = false
     @State private var measuredCardHeight: CGFloat = 0
-    @State private var cardGlobalFrame: CGRect = .zero
     @State private var areSubtasksExpanded = false
 
     var body: some View {
@@ -55,114 +52,142 @@ struct TimelineTaskCardView: View {
                 .padding(.trailing, 8)
             }
 
-            // Vertical Spine + Elongated Progress Pill
-            elongatedSpinePill(
-                style: style,
-                height: pillHeight,
-                progress: clampedProgress
-            )
-            .frame(width: 44, height: pillHeight)
-            .padding(.trailing, 10)
+            // Unified Spine Pill + Boxless Task Content (single draggable card, zero ScrollView conflict)
+            HStack(alignment: .top, spacing: 0) {
+                elongatedSpinePill(
+                    style: style,
+                    height: pillHeight,
+                    progress: clampedProgress
+                )
+                .frame(width: 44, height: pillHeight)
+                .padding(.trailing, 10)
 
-            // Boxless Structured Task Row
-            VStack(alignment: .leading, spacing: 6) {
-                if block.isOverlapping && !block.isCompleted {
-                    Label("Tasks are overlapping", systemImage: "exclamationmark.circle.fill")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(StructTheme.liveIndicator)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(StructTheme.liveIndicator.opacity(0.14), in: .capsule)
-                }
-
-                HStack(alignment: .center, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(captionLine(clampedProgress: clampedProgress))
-                                .structText(.caption, weight: .medium, monospacedDigits: true)
-                                .foregroundStyle(isActiveNow ? StructTheme.liveIndicator : StructTheme.inkSecondary)
-
-                            if block.isExternal {
-                                Image(systemName: "calendar.badge.clock")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(StructTheme.inkTertiary)
-                            }
-
-                            if block.energyImpact != .neutral {
-                                HStack(spacing: 2) {
-                                    Text(block.energyPoints > 0 ? "-\(block.energyPoints)" : "+\(abs(block.energyPoints))")
-                                    Image(systemName: "bolt.fill")
-                                        .font(.system(size: 8, weight: .bold))
-                                }
-                                .font(.caption2.weight(.bold).monospacedDigit())
-                                .foregroundStyle(block.energyPoints > 0 ? StructTheme.liveIndicator : StructTheme.energyRecharge)
-                            }
-                        }
-
-                        Text(block.title)
-                            .structText(.body, weight: .semibold)
-                            .foregroundStyle(block.isCompleted ? StructTheme.inkSecondary : StructTheme.inkPrimary)
-                            .overlay(alignment: .leading) {
-                                GeometryReader { geo in
-                                    Rectangle()
-                                        .fill(StructTheme.inkSecondary)
-                                        .frame(height: 1.5)
-                                        .frame(width: block.isCompleted ? geo.size.width : 0)
-                                        .offset(y: geo.size.height * 0.52)
-                                        .animation(reduceMotion ? .none : StructMotion.snappy, value: block.isCompleted)
-                                }
-                            }
-                            .lineLimit(2)
+                VStack(alignment: .leading, spacing: 6) {
+                    if block.isOverlapping && !block.isCompleted {
+                        Label("Tasks are overlapping", systemImage: "exclamationmark.circle.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(StructTheme.liveIndicator)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(StructTheme.liveIndicator.opacity(0.14), in: .capsule)
                     }
 
-                    Spacer(minLength: 4)
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(captionLine(clampedProgress: clampedProgress))
+                                    .structText(.caption, weight: .medium, monospacedDigits: true)
+                                    .foregroundStyle(isActiveNow ? StructTheme.liveIndicator : StructTheme.inkSecondary)
 
-                    HStack(spacing: 8) {
-                        if !block.isCompleted && !block.isBookendAnchor && isActiveNow {
-                            Button {
-                                AudioHapticEngine.shared.playSelectionTick()
-                                onStartFocus()
-                            } label: {
-                                Image(systemName: "timer")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(style.badgeColor)
-                                    .frame(width: 26, height: 26)
-                                    .background(style.badgeColor.opacity(0.14), in: .circle)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Focus on \(block.title)")
-                        }
+                                if block.isExternal {
+                                    Image(systemName: "calendar.badge.clock")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(StructTheme.inkTertiary)
+                                }
 
-                        Button {
-                            onToggleComplete()
-                        } label: {
-                            ZStack {
-                                Circle()
-                                    .strokeBorder(
-                                        block.isCompleted ? style.badgeColor : style.badgeColor.opacity(0.75),
-                                        lineWidth: 1.8
-                                    )
-                                    .background(
-                                        Circle().fill(block.isCompleted ? style.badgeColor : Color.clear)
-                                    )
-                                    .frame(width: 24, height: 24)
-
-                                if block.isCompleted {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .transition(.scale.combined(with: .opacity))
+                                if block.energyImpact != .neutral {
+                                    HStack(spacing: 2) {
+                                        Text(block.energyPoints > 0 ? "-\(block.energyPoints)" : "+\(abs(block.energyPoints))")
+                                        Image(systemName: "bolt.fill")
+                                            .font(.system(size: 8, weight: .bold))
+                                    }
+                                    .font(.caption2.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(block.energyPoints > 0 ? StructTheme.liveIndicator : StructTheme.energyRecharge)
                                 }
                             }
-                            .scaleEffect(block.isCompleted ? 1.0 : 0.96)
-                            .animation(reduceMotion ? .none : StructMotion.bouncy, value: block.isCompleted)
+
+                            Text(block.title)
+                                .structText(.body, weight: .semibold)
+                                .foregroundStyle(block.isCompleted ? StructTheme.inkSecondary : StructTheme.inkPrimary)
+                                .overlay(alignment: .leading) {
+                                    GeometryReader { geo in
+                                        Rectangle()
+                                            .fill(StructTheme.inkSecondary)
+                                            .frame(height: 1.5)
+                                            .frame(width: block.isCompleted ? geo.size.width : 0)
+                                            .offset(y: geo.size.height * 0.52)
+                                            .animation(reduceMotion ? .none : StructMotion.snappy, value: block.isCompleted)
+                                    }
+                                }
+                                .lineLimit(2)
+                        }
+
+                        Spacer(minLength: 4)
+                    }
+                    .padding(.vertical, 8)
+
+                    // Collapsible Inline Subtasks placeholder spacing for height sync
+                    if !subtasks.isEmpty && density != .minimal {
+                        Color.clear.frame(height: areSubtasksExpanded ? CGFloat(subtasks.count) * 26 + 34 : 30)
+                    }
+                }
+                .padding(.leading, 6)
+                .frame(maxWidth: .infinity, minHeight: block.height, alignment: .center)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { newHeight in
+                    if abs(measuredCardHeight - newHeight) > 0.5 {
+                        measuredCardHeight = newHeight
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .overlay {
+                LongPressDragSurface(
+                    onTap: onTapCard,
+                    onDragChanged: onDragChanged,
+                    onDragEnded: onDragEnded
+                )
+            }
+            // Trailing Completion & Focus Buttons + Expandable Subtasks rendered cleanly above drag surface
+            .overlay(alignment: .topTrailing) {
+                HStack(spacing: 8) {
+                    if !block.isCompleted && !block.isBookendAnchor && isActiveNow {
+                        Button {
+                            AudioHapticEngine.shared.playSelectionTick()
+                            onStartFocus()
+                        } label: {
+                            Image(systemName: "timer")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(style.badgeColor)
+                                .frame(width: 26, height: 26)
+                                .background(style.badgeColor.opacity(0.14), in: .circle)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(block.isCompleted ? "Mark \(block.title) incomplete" : "Mark \(block.title) complete")
+                        .accessibilityLabel("Focus on \(block.title)")
                     }
-                }
 
-                // Collapsible Inline Subtasks (0/5 > pill matching Structured)
+                    Button {
+                        onToggleComplete()
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .strokeBorder(
+                                    block.isCompleted ? style.badgeColor : style.badgeColor.opacity(0.75),
+                                    lineWidth: 1.8
+                                )
+                                .background(
+                                    Circle().fill(block.isCompleted ? style.badgeColor : Color.clear)
+                                )
+                                .frame(width: 24, height: 24)
+
+                            if block.isCompleted {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .transition(.scale.combined(with: .opacity))
+                            }
+                        }
+                        .scaleEffect(block.isCompleted ? 1.0 : 0.96)
+                        .animation(reduceMotion ? .none : StructMotion.bouncy, value: block.isCompleted)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(block.isCompleted ? "Mark \(block.title) incomplete" : "Mark \(block.title) complete")
+                }
+                .padding(.top, 14)
+                .padding(.trailing, 6)
+            }
+            .overlay(alignment: .bottomLeading) {
                 if !subtasks.isEmpty && density != .minimal {
                     let completedCount = subtasks.filter(\.isCompleted).count
                     VStack(alignment: .leading, spacing: 6) {
@@ -213,18 +238,8 @@ struct TimelineTaskCardView: View {
                             .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
-                    .padding(.top, 2)
-                }
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: block.height, alignment: .center)
-            .contentShape(Rectangle())
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.height
-            } action: { newHeight in
-                if abs(measuredCardHeight - newHeight) > 0.5 {
-                    measuredCardHeight = newHeight
+                    .padding(.leading, 60)
+                    .padding(.bottom, 6)
                 }
             }
             .background {
@@ -275,52 +290,9 @@ struct TimelineTaskCardView: View {
                     }
                 }
             }
-            .opacity(isBeingDragged ? 0.28 : (block.isCompleted ? 0.65 : 1.0))
-            .scaleEffect(isLiftedForDrag ? 1.04 : (isPressed ? 0.985 : 1.0))
-            .shadow(
-                color: .black.opacity(isLiftedForDrag ? 0.16 : 0),
-                radius: isLiftedForDrag ? 14 : 0,
-                y: isLiftedForDrag ? 8 : 0
-            )
-            .animation(StructMotion.crispTap, value: isPressed)
-            .animation(StructMotion.bouncy, value: isLiftedForDrag)
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .global)
-            } action: { newFrame in
-                cardGlobalFrame = newFrame
-            }
-            .onTapGesture {
-                onTapCard()
-            }
-            .gesture(
-                LongPressGesture(minimumDuration: 0.22)
-                    .onChanged { pressing in
-                        isPressed = pressing
-                    }
-                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-                    .onChanged { value in
-                        isPressed = false
-                        if case .second(true, let drag) = value {
-                            if !isLiftedForDrag {
-                                isLiftedForDrag = true
-                            }
-                            let resolvedLocation: CGPoint
-                            if let loc = drag?.location, loc != .zero {
-                                resolvedLocation = loc
-                            } else {
-                                resolvedLocation = CGPoint(x: cardGlobalFrame.midX, y: cardGlobalFrame.midY)
-                            }
-                            onDragChanged(resolvedLocation)
-                        }
-                    }
-                    .onEnded { value in
-                        isPressed = false
-                        isLiftedForDrag = false
-                        if case .second(true, _) = value {
-                            onDragEnded()
-                        }
-                    }
-            )
+            .opacity(isBeingDragged ? 0.14 : (block.isCompleted ? 0.65 : 1.0))
+            .scaleEffect(isBeingDragged ? 0.96 : 1.0)
+            .animation(StructMotion.snappy, value: isBeingDragged)
             .accessibilityElement(children: .contain)
             .accessibilityHint("Tap to edit, or long-press and drag to reschedule or delete.")
             .accessibilityAction(named: block.isCompleted ? "Mark Incomplete" : "Toggle Complete") {
