@@ -317,55 +317,42 @@ struct TimelineDayView: View {
         let isMinimal = preferences.densityMode == .minimal
         let duration = max(15, dragCoordinator.draggedTaskDurationMinutes ?? 15)
         let endMinute = min(1440, minute + duration)
-        let ghostHeight = TimelineLayoutEngine.cardHeight(
-            durationMinutes: duration,
-            visibleSubtasksCount: 0
-        )
 
-        return HStack(alignment: .top, spacing: 8) {
+        return HStack(alignment: .center, spacing: 8) {
             if !isMinimal {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
-                        .font(.caption2.weight(.bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(accent, in: .capsule)
-
-                    Spacer(minLength: 4)
-
-                    Text(DayKeyFormatter.formatTime(minuteOfDay: endMinute))
-                        .font(.caption2.weight(.bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(accent.opacity(0.85), in: .capsule)
-                }
-                .frame(width: 46, height: ghostHeight, alignment: .trailing)
+                Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(accent, in: .capsule)
+                    .frame(width: 46, alignment: .trailing)
             }
 
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(accent.opacity(0.24))
+            Circle()
+                .fill(accent.opacity(0.22))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(accent.opacity(0.75), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                    Circle()
+                        .strokeBorder(accent, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
                 )
-                .frame(width: 40, height: ghostHeight)
+                .frame(width: 42, height: 42)
+                .frame(width: 44, alignment: .center)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(DayKeyFormatter.formatTime(minuteOfDay: minute))–\(DayKeyFormatter.formatTime(minuteOfDay: endMinute)) (\(DayKeyFormatter.formatDuration(minutes: duration)))")
+            HStack(spacing: 8) {
+                Text("\(DayKeyFormatter.formatTime(minuteOfDay: minute))–\(DayKeyFormatter.formatTime(minuteOfDay: endMinute))")
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(accent)
+
+                Rectangle()
+                    .fill(accent.opacity(0.35))
+                    .frame(height: 1.5)
             }
-            .padding(.top, 8)
-            .frame(maxWidth: .infinity, minHeight: ghostHeight, alignment: .topLeading)
         }
         .padding(.leading, isMinimal ? 10 : 8)
         .padding(.trailing, 16)
-        .offset(y: max(6, yOffset))
+        .offset(y: max(6, yOffset - 21))
         .allowsHitTesting(false)
         .animation(StructMotion.snappy, value: yOffset)
-        .animation(StructMotion.snappy, value: ghostHeight)
     }
 
     private func emptyDayCard(accent: Color) -> some View {

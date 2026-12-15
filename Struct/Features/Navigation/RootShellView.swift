@@ -831,25 +831,23 @@ struct RootShellView: View {
                             .offset(x: 4, y: -4)
                     }
                 } else {
-                    HStack(spacing: 10) {
+                    ZStack {
                         Circle()
                             .fill(style.badgeColor)
-                            .frame(width: 28, height: 28)
-                            .overlay {
-                                Image(systemName: payload.iconName)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(.white)
-                            }
-                        Text(payload.displayTitle)
-                            .structText(.subheadline, weight: .semibold)
-                            .foregroundStyle(StructTheme.inkPrimary)
-                            .lineLimit(1)
+                            .frame(width: 52, height: 52)
+                            .shadow(
+                                color: style.badgeColor.opacity(0.38),
+                                radius: 14,
+                                y: 6
+                            )
+
+                        Image(systemName: payload.iconName)
+                            .font(.system(size: 21, weight: .semibold))
+                            .foregroundStyle(.white)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .adaptiveGlass(in: .rect(cornerRadius: 16, style: .continuous), interactive: false)
-                    .scaleEffect(dragCoordinator.isHoveringTrash ? 0.78 : 1.04)
-                    .opacity(dragCoordinator.isHoveringTrash ? 0.75 : 0.96)
+                    .scaleEffect(dragCoordinator.isHoveringTrash ? 0.82 : 1.08)
+                    .opacity(dragCoordinator.isHoveringTrash ? 0.78 : 0.98)
+                    .transition(.scale(scale: 0.5).combined(with: .opacity))
                 }
             }
             .position(
