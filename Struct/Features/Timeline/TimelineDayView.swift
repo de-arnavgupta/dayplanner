@@ -70,9 +70,16 @@ struct TimelineDayView: View {
                                 .padding(.horizontal, 20)
                         } else {
                             LazyVStack(spacing: TimelineLayoutEngine.slotSpacing) {
-                                ForEach(slots) { slot in
+                                ForEach(Array(slots.enumerated()), id: \.element.id) { index, slot in
                                     switch slot {
                                     case .task(let block):
+                                        // Back-to-back with the task above (no free-time row between): draw the
+                                        // spine across the small gap, solid if that moment has passed.
+                                        let followsTask: Bool = {
+                                            guard index > 0, case .task = slots[index - 1] else { return false }
+                                            return true
+                                        }()
+                                        let joinIsPast = relation == .past || (isToday && nowMinute >= block.startMinute)
                                         let modelTask = allTasks.first { $0.id == block.taskID }
                                         let isActiveNow = isToday && nowMinute >= block.startMinute && nowMinute < block.endMinute
                                         let progress = TimelineLayoutEngine.progressFraction(
@@ -104,6 +111,8 @@ struct TimelineDayView: View {
                                             progress: progress,
                                             isBeingDragged: isDragged,
                                             isNudgedByDrop: dragCoordinator.hoveredOccupiedTaskID == block.taskID,
+                                            joinFromAbove: followsTask ? (joinIsPast ? .past : .ahead) : nil,
+                                            accentColor: accent,
                                             isSubtaskDropEligible: subtaskEligible,
                                             isSubtaskDropTargeted: subtaskTargeted,
                                             onSubtaskDropFrameChanged: { frame in
