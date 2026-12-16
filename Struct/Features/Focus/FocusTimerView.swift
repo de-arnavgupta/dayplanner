@@ -136,7 +136,8 @@ struct FocusTimerView: View {
                                 .stroke(activeColor, style: StrokeStyle(lineWidth: 16, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                                 .frame(width: 210, height: 210)
-                                .animation(.linear(duration: 0.5), value: progress)
+                                // Ticks once a second; a one-second linear move makes the ring run smoothly between ticks.
+                                .animation(reduceMotion ? nil : .linear(duration: 1), value: progress)
 
                             Circle()
                                 .fill(activeColor.opacity(0.14))
