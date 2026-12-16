@@ -301,10 +301,30 @@ struct FocusTimerView: View {
 
     private func configurePreset(_ preset: FocusIntervalPreset) {
         isBreakPhase = false
-        let mins = breakOrWorkMinutes(for: preset, isBreak: false)
-        totalSeconds = mins * 60
+        if preset == .block {
+            let now = Date()
+            totalSeconds = Self.fullBlockSeconds(
+                startMinute: task.startMinuteOfDay,
+                durationMinutes: task.durationMinutes,
+                isToday: dayKey == DayKeyFormatter.string(from: now),
+                nowSecond: DayKeyFormatter.secondOfDay(from: now)
+            )
+        } else {
+            totalSeconds = breakOrWorkMinutes(for: preset, isBreak: false) * 60
+        }
         countdown = FocusCountdown(seconds: totalSeconds, startingAt: .now)
         FocusLiveActivityManager.shared.start(task: task, countdown: countdown, isBreakPhase: false)
+    }
+
+    /// A full block runs to the block's end when it's already under way (focusing at 18:20 on an
+    /// 18:00-19:00 block gives 40 minutes), otherwise for the block's whole length.
+    nonisolated static func fullBlockSeconds(startMinute: Int?, durationMinutes: Int, isToday: Bool, nowSecond: Int) -> Int {
+        let whole = max(1, durationMinutes) * 60
+        guard isToday, let startMinute else { return whole }
+        let startSecond = startMinute * 60
+        let endSecond = startSecond + whole
+        guard nowSecond >= startSecond, nowSecond < endSecond else { return whole }
+        return max(60, endSecond - nowSecond)
     }
 
     private func breakOrWorkMinutes(for preset: FocusIntervalPreset, isBreak: Bool) -> Int {

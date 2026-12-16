@@ -788,6 +788,17 @@ struct StructDomainTests {
         #expect(countdown.remainingSeconds(at: start + 2000) == 0)
     }
 
+    @Test("A full focus block runs to the block's end once it's under way")
+    func fullBlockUsesTimeLeft() {
+        // 18:00-19:00, focusing at 18:20.
+        #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: true, nowSecond: 1100 * 60) == 40 * 60)
+        // Before it starts, or on another day: the whole block.
+        #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: true, nowSecond: 1000 * 60) == 3600)
+        #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: false, nowSecond: 1100 * 60) == 3600)
+        // Never less than a minute in its last moments.
+        #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: true, nowSecond: 1139 * 60 + 50) == 60)
+    }
+
     @Test("New tasks default to the next quarter hour, never a time already past")
     func nextStartMinuteRoundsUp() {
         var calendar = Calendar(identifier: .gregorian)

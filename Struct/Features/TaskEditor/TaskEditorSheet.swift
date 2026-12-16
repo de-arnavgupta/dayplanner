@@ -320,7 +320,8 @@ struct TaskEditorSheet: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Choose task color")
 
-                if editingTask != nil && scheduleMode == .timeline {
+                // Only for a block on today: a future day's block can't be focused on now.
+                if editingTask != nil && scheduleMode == .timeline && Calendar.current.isDateInToday(selectedDate) {
                     Button {
                         AudioHapticEngine.shared.playSelectionTick()
                         showFocusCover = true
