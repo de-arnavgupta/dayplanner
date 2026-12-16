@@ -243,8 +243,9 @@ struct WeeklyPerspectiveView: View {
         // A horizontal scroll view is greedy vertically: without this it split the height with the
         // week above and left a blank band over the card.
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: selectedItemID) { old, new in
-            if old != nil, new != nil { AudioHapticEngine.shared.playSelectionTick() }
+        // A tick as each card snaps into place (not when the pager first appears).
+        .sensoryFeedback(.selection, trigger: selectedItemID) { old, new in
+            old != nil && new != nil && AudioHapticEngine.shared.hapticsEnabled
         }
     }
 

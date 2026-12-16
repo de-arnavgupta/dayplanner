@@ -707,6 +707,8 @@ struct TaskEditorSheet: View {
                 }
             }
         }
+        .structFeedback(trigger: recurrence)
+        .structFeedback(trigger: energyImpact)
     }
 
     // MARK: - Subtasks & Notes Card

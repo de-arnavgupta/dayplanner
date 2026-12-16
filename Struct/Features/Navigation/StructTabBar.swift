@@ -27,6 +27,7 @@ struct StructTabBar: View {
         .adaptiveGlass(in: Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isTabBar)
+        .structFeedback(trigger: selection)
     }
 
     private func item(_ tab: RootTab) -> some View {
