@@ -48,8 +48,11 @@ struct AllDayStripView: View {
                                     Image(systemName: completed ? "checkmark.circle.fill" : "circle")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(completed ? style.badgeColor : StructTheme.inkTertiary)
+                                        // A 44pt touch area without making the chip any taller.
+                                        .contentShape(.circle.inset(by: -12))
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel(completed ? "Mark \(task.title) incomplete" : "Mark \(task.title) complete")
                             }
                             .padding(.horizontal, 11)
                             .padding(.vertical, 7)

@@ -53,9 +53,12 @@ struct OnboardingView: View {
                         .foregroundStyle(StructTheme.inkPrimary)
                         .frame(width: 34, height: 34)
                         .background(StructTheme.secondarySurface, in: .circle)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
                 }
+                .accessibilityLabel("Back")
             } else {
-                Spacer().frame(width: 34, height: 34)
+                Spacer().frame(width: 44, height: 44)
             }
 
             HStack(spacing: 6) {
@@ -63,11 +66,11 @@ struct OnboardingView: View {
                     Capsule()
                         .fill(index <= stepIndex ? selectedAccent.baseColor : StructTheme.spineLine)
                         .frame(height: 5)
-                        .animation(StructMotion.snappy, value: stepIndex)
+                        .animation(reduceMotion ? nil : StructMotion.snappy, value: stepIndex)
                 }
             }
 
-            Spacer().frame(width: 34, height: 34)
+            Spacer().frame(width: 44, height: 44)
         }
     }
 

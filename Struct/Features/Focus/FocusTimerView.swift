@@ -57,7 +57,7 @@ struct FocusTimerView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(StructTheme.inkPrimary)
-                            .frame(width: 38, height: 38)
+                            .frame(width: 44, height: 44)
                             .background(StructTheme.elevatedSurface, in: .circle)
                     }
                     .accessibilityLabel("Exit Focus Mode")
@@ -85,7 +85,7 @@ struct FocusTimerView: View {
                         Image(systemName: keepScreenAwake ? "sun.max.fill" : "moon.fill")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(keepScreenAwake ? activeColor : StructTheme.inkSecondary)
-                            .frame(width: 38, height: 38)
+                            .frame(width: 44, height: 44)
                             .background(StructTheme.elevatedSurface, in: .circle)
                     }
                     .accessibilityLabel(keepScreenAwake ? "Keeping screen awake" : "Auto-lock allowed")

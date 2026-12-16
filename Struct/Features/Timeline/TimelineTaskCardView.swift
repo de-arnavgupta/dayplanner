@@ -145,7 +145,8 @@ struct TimelineTaskCardView: View {
             .contentShape(Rectangle())
             // Trailing Completion & Focus Buttons + Expandable Subtasks (buttons win over the card's tap/drag)
             .overlay(alignment: .topTrailing) {
-                HStack(spacing: 8) {
+                // Both buttons carry 44pt touch areas, which already space them apart.
+                HStack(spacing: 0) {
                     if !block.isCompleted && !block.isBookendAnchor && isActiveNow {
                         Button {
                             AudioHapticEngine.shared.playSelectionTick()
@@ -156,6 +157,8 @@ struct TimelineTaskCardView: View {
                                 .foregroundStyle(style.badgeColor)
                                 .frame(width: 26, height: 26)
                                 .background(style.badgeColor.opacity(0.14), in: .circle)
+                                .frame(width: 44, height: 44)
+                                .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Focus on \(block.title)")
