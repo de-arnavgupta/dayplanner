@@ -42,6 +42,12 @@ struct FreeTimeGapRow: View {
                                 .font(.caption.weight(.regular))
                                 .foregroundStyle(StructTheme.inkTertiary)
                         }
+                        // Knock out the now-line where it crosses the label (it runs beneath the rows).
+                        .background {
+                            StructTheme.paperCanvas
+                                .padding(.horizontal, -4)
+                                .padding(.vertical, -2)
+                        }
 
                         if gap.height >= 54 {
                             Label("Add Task", systemImage: "plus.circle.fill")
@@ -49,7 +55,7 @@ struct FreeTimeGapRow: View {
                                 .foregroundStyle(accentColor)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(StructTheme.secondarySurface.opacity(0.9), in: .capsule)
+                                .background(StructTheme.secondarySurface, in: .capsule)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

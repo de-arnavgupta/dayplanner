@@ -63,6 +63,7 @@ struct EnergyMonitorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .confirmationToolbarButton()
                 }
             }
         }
@@ -94,7 +95,7 @@ struct EnergyMonitorSheet: View {
                     HStack(spacing: 3) {
                         Text(isRecharge ? "+\(abs(block.energyPoints))" : "-\(block.energyPoints)")
                         Image(systemName: "bolt.fill")
-                            .font(.system(size: 12, weight: .bold))
+                            .imageScale(.small)
                     }
                     .structText(.subheadline, weight: .bold, monospacedDigits: true)
                     .foregroundStyle(isRecharge ? StructTheme.energyRecharge : StructTheme.liveIndicator)

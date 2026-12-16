@@ -92,6 +92,16 @@ extension View {
         modifier(NativeProminentButtonModifier(tint: tint))
     }
 
+    /// Style for a sheet's confirming toolbar action (Done/Add): prominent on iOS 26, as Apple's sheets do.
+    @ViewBuilder
+    func confirmationToolbarButton() -> some View {
+        if #available(iOS 26.0, *) {
+            self.buttonStyle(.glassProminent)
+        } else {
+            self.fontWeight(.semibold)
+        }
+    }
+
     func nativeSecondaryButton() -> some View {
         modifier(NativeSecondaryButtonModifier())
     }

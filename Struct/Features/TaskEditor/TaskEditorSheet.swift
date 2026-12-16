@@ -54,6 +54,9 @@ struct TaskEditorSheet: View {
     @State private var hasLoaded = false
     @State private var detectedParse: ParsedTaskDetails?
     @FocusState private var isTitleFocused: Bool
+    /// Snapshot of the draft right after loading, to tell whether Cancel would throw edits away.
+    @State private var initialDraftSignature = ""
+    @State private var showDiscardConfirmation = false
 
     private var preferences: AppPreferences { .shared }
 
@@ -65,6 +68,7 @@ struct TaskEditorSheet: View {
     var body: some View {
         let style = TaskColorStyle(token: colorToken)
 
+        NavigationStack {
         VStack(spacing: 0) {
             coloredHeaderBanner(accent: style.badgeColor)
 
@@ -106,11 +110,22 @@ struct TaskEditorSheet: View {
                 .padding(.bottom, 24)
             }
             .background(StructTheme.paperCanvas)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                pinnedBottomCTA(accent: style.badgeColor)
-            }
         }
         .background(StructTheme.paperCanvas.ignoresSafeArea())
+        // Standard sheet bar: Cancel / Add (or Done), drawn on the task's colour so the band runs to the top.
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar { editorToolbar }
+        }
+        .interactiveDismissDisabled(hasUnsavedChanges)
+        .confirmationDialog(
+            "Discard your changes?",
+            isPresented: $showDiscardConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Discard Changes", role: .destructive) { dismiss() }
+            Button("Keep Editing", role: .cancel) {}
+        }
         .sheet(isPresented: $showIconPicker) {
             IconPickerSheet(
                 selectedSymbol: Binding(
@@ -141,6 +156,11 @@ struct TaskEditorSheet: View {
         }
         .onAppear {
             loadInitialValuesIfNeeded()
+        }
+        .task {
+            // Snapshot after the load has settled (colour sync runs in onChange), so only real edits count.
+            try? await Task.sleep(for: .milliseconds(150))
+            initialDraftSignature = draftSignature
         }
         .task {
             // New tasks start with the keyboard up on the title, like a quick-capture field.
@@ -216,58 +236,6 @@ struct TaskEditorSheet: View {
         let captionTextColor = headerTextColor.opacity(0.68)
 
         return VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Color.black.opacity(0.28), in: .circle)
-                        .padding(4)
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
-
-                Spacer()
-
-                if let existing = editingTask {
-                    Menu {
-                        Button {
-                            duplicateTask(existing)
-                        } label: {
-                            Label("Duplicate", systemImage: "doc.on.doc")
-                        }
-
-                        if existing.isExternal {
-                            Button(role: .destructive) {
-                                existing.isHiddenLocally = true
-                                try? modelContext.save()
-                                dismiss()
-                            } label: {
-                                Label("Hide from Timeline", systemImage: "eye.slash")
-                            }
-                        } else {
-                            Button(role: .destructive) {
-                                requestDelete(existing)
-                            } label: {
-                                Label("Delete Task", systemImage: "trash")
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(Color.black.opacity(0.28), in: .circle)
-                            .padding(4)
-                            .contentShape(.circle)
-                    }
-                }
-            }
-
             HStack(spacing: 12) {
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
@@ -360,9 +328,9 @@ struct TaskEditorSheet: View {
             }
         }
         .padding(.horizontal, 18)
-        .padding(.top, 16)
+        .padding(.top, 4)
         .padding(.bottom, 16)
-        .background(accent.opacity(colorScheme == .dark ? 0.90 : 0.95))
+        .background(accent.opacity(colorScheme == .dark ? 0.90 : 0.95), ignoresSafeAreaEdges: .top)
     }
 
     private var headerScheduleSubtitle: String {
@@ -566,7 +534,9 @@ struct TaskEditorSheet: View {
                                             AudioHapticEngine.shared.playSelectionTick()
                                             durationMinutes = Double(preset)
                                         }
-                                        .nativeProminentButton(tint: accent)
+                                        .buttonStyle(.borderedProminent)
+                                        .buttonBorderShape(.capsule)
+                                        .tint(accent)
                                         .controlSize(.small)
                                     } else {
                                         Button(DayKeyFormatter.formatDuration(minutes: preset)) {
@@ -786,23 +756,69 @@ struct TaskEditorSheet: View {
         .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
     }
 
-    // MARK: - Bottom CTA Bar
+    // MARK: - Toolbar
 
-    private func pinnedBottomCTA(accent: Color) -> some View {
+    @ToolbarContentBuilder
+    private var editorToolbar: some ToolbarContent {
         let isEmptyTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return Button {
-            saveAndDismiss()
-        } label: {
-            Text(editingTask == nil ? "Create Task" : "Update Task")
-                .font(.headline.weight(.semibold))
-                .frame(maxWidth: .infinity)
+        // Ink on the coloured bar reads in both modes; the band is always a mid-tone task colour.
+        let barInk = Color(red: 0.12, green: 0.10, blue: 0.10)
+
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel") {
+                if hasUnsavedChanges {
+                    showDiscardConfirmation = true
+                } else {
+                    dismiss()
+                }
+            }
+            .tint(barInk)
         }
-        .nativeProminentButton(tint: accent)
-        .controlSize(.large)
-        .disabled(isEmptyTitle)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(StructTheme.paperCanvas.opacity(0.95))
+
+        if let existing = editingTask {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        duplicateTask(existing)
+                    } label: {
+                        Label("Duplicate", systemImage: "doc.on.doc")
+                    }
+                } label: {
+                    Label("More", systemImage: "ellipsis")
+                }
+                .tint(barInk)
+            }
+        }
+
+        ToolbarItem(placement: .confirmationAction) {
+            Button {
+                saveAndDismiss()
+            } label: {
+                // White on the ink capsule in both modes (the system picks dark text in Dark Mode).
+                Text(editingTask == nil ? "Add" : "Done")
+                    .foregroundStyle(isEmptyTitle ? Color.white.opacity(0.5) : .white)
+            }
+            .confirmationToolbarButton()
+            .tint(barInk)
+            .disabled(isEmptyTitle)
+        }
+    }
+
+    /// Everything the Add/Done button would save, flattened so a change anywhere is detectable.
+    private var draftSignature: String {
+        let subtasks = subtaskDrafts.map { "\($0.title)|\($0.isCompleted)" }.joined(separator: ",")
+        return [
+            title, notes, iconName, colorToken, "\(scheduleMode)",
+            DayKeyFormatter.string(from: selectedDate),
+            "\(Calendar.current.component(.hour, from: startTime)):\(Calendar.current.component(.minute, from: startTime))",
+            "\(Int(durationMinutes))", subtasks, newSubtaskTitle,
+            "\(alertAtStart)\(alertAtEnd)\(alert5MinBefore)\(alert15MinBefore)",
+            "\(recurrence)", "\(energyImpact)"
+        ].joined(separator: "\u{1F}")
+    }
+
+    private var hasUnsavedChanges: Bool {
+        hasLoaded && draftSignature != initialDraftSignature
     }
 
     // MARK: - Helpers
