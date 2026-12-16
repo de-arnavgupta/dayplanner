@@ -12,6 +12,13 @@ nonisolated struct ParsedTaskDetails: Equatable, Sendable {
 }
 
 nonisolated enum TaskTitleParser {
+    /// Whether saving a new task should take the times found in its title. It does unless the person
+    /// dismissed the suggestion; an existing task's title is never re-read.
+    static func shouldAutoApply(parse: ParsedTaskDetails?, isDismissed: Bool, isEditing: Bool) -> Bool {
+        guard let parse, parse.hasAnyMatch else { return false }
+        return !isDismissed && !isEditing
+    }
+
     static func parse(_ input: String) -> ParsedTaskDetails? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }

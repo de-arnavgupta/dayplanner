@@ -66,6 +66,8 @@ struct RootShellView: View {
     @State private var isInboxDragInFlight = false
     @Namespace private var chromeNamespace
     @State private var isKeyboardVisible = false
+    /// The day a task was just saved to, so the timeline can move there once the editor closes.
+    @State private var savedTaskDayKey: String?
 
     private var preferences: AppPreferences { .shared }
     private var plusFABTip: DragPlusFABTip { DragPlusFABTip() }
@@ -115,8 +117,10 @@ struct RootShellView: View {
             dragCoordinator.rootGlobalFrame = newFrame
         }
         .environment(\.appFontStyle, preferences.fontStyle)
-        .sheet(item: $editorPresentation) { presentation in
-            TaskEditorSheet(presentation: presentation)
+        .sheet(item: $editorPresentation, onDismiss: followSavedTask) { presentation in
+            TaskEditorSheet(presentation: presentation) { dayKey in
+                savedTaskDayKey = dayKey
+            }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
@@ -725,6 +729,21 @@ struct RootShellView: View {
                     StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { isKeyboardVisible = false }
                 }
             }
+        }
+    }
+
+    /// After the editor closes, show the day a task was just saved to if it's not the one on screen,
+    /// so "gym tomorrow" doesn't seem to vanish. Inbox saves stay put: no tab jump.
+    private func followSavedTask() {
+        defer { savedTaskDayKey = nil }
+        guard selectedTab == .timeline,
+              let key = savedTaskDayKey,
+              key != DayKeyFormatter.string(from: selectedDate),
+              let day = DayKeyFormatter.date(from: key) else { return }
+        let target = Calendar.current.startOfDay(for: day)
+        dateTransitionForward = target >= selectedDate
+        StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+            selectedDate = target
         }
     }
 

@@ -109,6 +109,16 @@ struct StructDomainTests {
         #expect(IconSuggestionEngine.suggestSymbol(for: "Team video meeting") == "video.fill")
     }
 
+    @Test("Add takes times read from a new task's title unless dismissed")
+    func parseAutoApply() {
+        let parse = TaskTitleParser.parse("gym 6pm 1h tomorrow")
+        #expect(parse?.startMinute == 18 * 60)
+        #expect(TaskTitleParser.shouldAutoApply(parse: parse, isDismissed: false, isEditing: false))
+        #expect(!TaskTitleParser.shouldAutoApply(parse: parse, isDismissed: true, isEditing: false))
+        #expect(!TaskTitleParser.shouldAutoApply(parse: parse, isDismissed: false, isEditing: true))
+        #expect(!TaskTitleParser.shouldAutoApply(parse: TaskTitleParser.parse("gym"), isDismissed: false, isEditing: false))
+    }
+
     @Test("A plain call is a phone call, and ties go to what the task is about")
     func iconCallsAndTies() {
         #expect(IconSuggestionEngine.suggestSymbol(for: "call mom") == "phone.fill")
