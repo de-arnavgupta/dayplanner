@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 
 struct AllDayStripView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let date: Date
     let allDayTasks: [PlannerTask]
     let dragCoordinator: SpatialDragCoordinator
@@ -21,10 +22,9 @@ struct AllDayStripView: View {
             if !allDayTasks.isEmpty || isDropTargeted || dragCoordinator.isDragging {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        Text("ALL-DAY")
-                            .font(.caption2.weight(.bold))
-                            .fontDesign(.rounded)
-                            .foregroundStyle(StructTheme.inkTertiary)
+                        Text("All-day")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(StructTheme.inkSecondary)
                             .padding(.trailing, 2)
 
                         ForEach(allDayTasks) { task in
@@ -48,8 +48,11 @@ struct AllDayStripView: View {
                                     Image(systemName: completed ? "checkmark.circle.fill" : "circle")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(completed ? style.badgeColor : StructTheme.inkTertiary)
+                                        // A 44pt touch area without making the chip any taller.
+                                        .contentShape(.circle.inset(by: -12))
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel(completed ? "Mark \(task.title) incomplete" : "Mark \(task.title) complete")
                             }
                             .padding(.horizontal, 11)
                             .padding(.vertical, 7)
@@ -92,7 +95,7 @@ struct AllDayStripView: View {
                                 Text("Drop for All-Day")
                                     .structText(.caption, weight: .semibold)
                             }
-                            .foregroundStyle(accent)
+                            .foregroundStyle(accent.readable())
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
                             .background(accent.opacity(0.14), in: .capsule)
@@ -109,8 +112,8 @@ struct AllDayStripView: View {
             }
         }
         .frame(minHeight: (!allDayTasks.isEmpty || dragCoordinator.isDragging) ? 42 : 4)
-        .animation(StructMotion.snappy, value: isDropTargeted)
-        .animation(StructMotion.snappy, value: allDayTasks.count)
+        .animation(reduceMotion ? nil : StructMotion.snappy, value: isDropTargeted)
+        .animation(reduceMotion ? nil : StructMotion.snappy, value: allDayTasks.count)
         .background {
             Color.clear.onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .global)

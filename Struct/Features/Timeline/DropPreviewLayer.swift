@@ -112,10 +112,13 @@ struct DropPreviewLayer: View {
         Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
             .font(.caption.weight(.bold).italic().monospacedDigit())
             .foregroundStyle(color)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
             .padding(.horizontal, 3)
             .padding(.vertical, 1)
             .background(StructTheme.paperCanvas, in: .rect(cornerRadius: 4))
             .frame(width: 46, alignment: .trailing)
+            .railTextSize()
     }
 
 }

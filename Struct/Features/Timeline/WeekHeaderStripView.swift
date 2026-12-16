@@ -76,14 +76,14 @@ struct WeekHeaderStripView: View {
                     VStack(spacing: 4) {
                         Text(day.formatted(.dateTime.weekday(.abbreviated)))
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(isToday ? accent : StructTheme.inkSecondary)
+                            .foregroundStyle(isToday ? accent.readable() : StructTheme.inkSecondary)
 
                         Text(day.formatted(.dateTime.day()))
                             .font(.subheadline.weight(isSelected || isToday ? .bold : .semibold).monospacedDigit())
                             .foregroundStyle(
                                 isSelected
                                     ? StructTheme.paperCanvas
-                                    : (isToday ? accent : StructTheme.inkPrimary)
+                                    : (isToday ? accent.readable() : StructTheme.inkPrimary)
                             )
                             .frame(width: 28, height: 28)
                             .background {
@@ -118,8 +118,14 @@ struct WeekHeaderStripView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
                     .contentShape(Rectangle())
+                    // Seven days share the width, so the strip's text stops growing; a long press
+                    // at accessibility sizes shows the day enlarged.
+                    .railTextSize()
                 }
                 .buttonStyle(.plain)
+                .accessibilityShowsLargeContentViewer {
+                    Text(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                }
                 .background {
                     Color.clear.onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .global)

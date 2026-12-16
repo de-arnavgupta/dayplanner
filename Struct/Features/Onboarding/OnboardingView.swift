@@ -53,9 +53,12 @@ struct OnboardingView: View {
                         .foregroundStyle(StructTheme.inkPrimary)
                         .frame(width: 34, height: 34)
                         .background(StructTheme.secondarySurface, in: .circle)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
                 }
+                .accessibilityLabel("Back")
             } else {
-                Spacer().frame(width: 34, height: 34)
+                Spacer().frame(width: 44, height: 44)
             }
 
             HStack(spacing: 6) {
@@ -63,11 +66,11 @@ struct OnboardingView: View {
                     Capsule()
                         .fill(index <= stepIndex ? selectedAccent.baseColor : StructTheme.spineLine)
                         .frame(height: 5)
-                        .animation(StructMotion.snappy, value: stepIndex)
+                        .animation(reduceMotion ? nil : StructMotion.snappy, value: stepIndex)
                 }
             }
 
-            Spacer().frame(width: 34, height: 34)
+            Spacer().frame(width: 44, height: 44)
         }
     }
 
@@ -96,7 +99,7 @@ struct OnboardingView: View {
                     .foregroundStyle(StructTheme.inkPrimary)
                     .multilineTextAlignment(.center)
 
-                Text("One calm timeline combining your calendar, tasks, and energy—designed so you always know what's next without overwhelm.")
+                Text("Your calendar, tasks and energy on one calm timeline, so you always know what's next.")
                     .structText(.body)
                     .foregroundStyle(StructTheme.inkSecondary)
                     .multilineTextAlignment(.center)
@@ -195,7 +198,7 @@ struct OnboardingView: View {
                     .foregroundStyle(StructTheme.inkPrimary)
                     .multilineTextAlignment(.center)
 
-                Text("Struct reads your Apple Calendar events and Reminders one-way so meetings sit side-by-side with tasks—without modifying your external calendars.")
+                Text("Struct shows your Calendar events and Reminders beside your tasks. It only reads them and never changes your calendars.")
                     .structText(.body)
                     .foregroundStyle(StructTheme.inkSecondary)
                     .multilineTextAlignment(.center)

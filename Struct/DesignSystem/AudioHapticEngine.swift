@@ -1,6 +1,7 @@
 import AVFAudio
 import Foundation
 import Observation
+import SwiftUI
 import UIKit
 
 @MainActor
@@ -167,5 +168,14 @@ final class AudioHapticEngine {
             channelData[frame] = Float(sample * 0.14)
         }
         return buffer
+    }
+}
+
+extension View {
+    /// A system haptic that follows a value: it plays when `trigger` changes, if haptics are on in
+    /// Struct's settings (the system's own haptics switch also applies). For feedback that only
+    /// mirrors a state change; sounds and drag taps stay with AudioHapticEngine.
+    func structFeedback<T: Equatable>(_ feedback: SensoryFeedback = .selection, trigger: T) -> some View {
+        sensoryFeedback(feedback, trigger: trigger) { _, _ in AudioHapticEngine.shared.hapticsEnabled }
     }
 }

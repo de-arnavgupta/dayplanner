@@ -12,7 +12,6 @@ struct FreeTimeGapRow: View {
     var showsNowTime = true
     let onTapGap: () -> Void
 
-    @State private var isPressed = false
 
     private enum GapPhase { case past, current, upcoming }
 
@@ -33,20 +32,17 @@ struct FreeTimeGapRow: View {
                 .foregroundStyle(StructTheme.inkTertiary)
         case .current:
             let remaining = max(1, gap.endMinute - (nowMinute ?? gap.startMinute))
-            return Text("Next up in ")
-                .font(quiet)
-                .foregroundStyle(StructTheme.inkSecondary)
-            + Text(DayKeyFormatter.formatDuration(minutes: remaining))
+            let duration = Text(DayKeyFormatter.formatDuration(minutes: remaining))
                 .font(strong)
-                .foregroundStyle(accentColor)
-            + Text(remaining <= 30 ? ". Ready?" : ".")
+                .foregroundStyle(accentColor.readable())
+            return Text("Next up in \(duration).\(remaining <= 30 ? " Ready?" : "")")
                 .font(quiet)
                 .foregroundStyle(StructTheme.inkSecondary)
         case .upcoming:
-            return Text(DayKeyFormatter.formatDuration(minutes: gap.durationMinutes))
+            let duration = Text(DayKeyFormatter.formatDuration(minutes: gap.durationMinutes))
                 .font(strong)
-                .foregroundStyle(accentColor)
-            + Text("—What's free?")
+                .foregroundStyle(accentColor.readable())
+            return Text("\(duration) free")
                 .font(quiet)
                 .foregroundStyle(StructTheme.inkTertiary)
         }
@@ -91,6 +87,10 @@ struct FreeTimeGapRow: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 4) {
                             gapMessage
+                                // The row's height is the gap's length, so the line can't wrap;
+                                // shrink a little first (VoiceOver reads the full label).
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
                         // Knock out the now-line where it crosses the label (it runs beneath the rows).
                         .background {
@@ -102,7 +102,7 @@ struct FreeTimeGapRow: View {
                         if gap.height >= 54 {
                             Label("Add Task", systemImage: "plus.circle.fill")
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(accentColor)
+                                .foregroundStyle(accentColor.readable(against: StructTheme.secondarySurface))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(StructTheme.secondarySurface, in: .capsule)
@@ -110,14 +110,9 @@ struct FreeTimeGapRow: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
-                    .scaleEffect(isPressed ? 0.98 : 1.0)
+                    .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { _ in isPressed = true }
-                        .onEnded { _ in isPressed = false }
-                )
+                .buttonStyle(.pressScale)
                 .accessibilityLabel("\(gapPhase == .past ? "Break" : "Free time"), \(DayKeyFormatter.formatDuration(minutes: gap.durationMinutes)), from \(DayKeyFormatter.formatTime(minuteOfDay: gap.startMinute)). Tap to schedule a task.")
             } else {
                 Spacer()
@@ -148,10 +143,13 @@ struct NowMarker: View {
             if showsTime {
                 Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
                     .font(.caption2.weight(.heavy).monospacedDigit())
-                    .foregroundStyle(StructTheme.liveIndicator)
+                    .foregroundStyle(StructTheme.liveIndicator.readable())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .padding(.horizontal, 3)
                     .background(StructTheme.paperCanvas, in: .rect(cornerRadius: 4))
                     .frame(width: 46, alignment: .trailing)
+                    .railTextSize()
                     .padding(.trailing, 8)
             }
             if showsDot {

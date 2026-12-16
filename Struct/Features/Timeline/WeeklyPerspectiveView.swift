@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WeeklyPerspectiveView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let anchorDate: Date
     let allTasks: [PlannerTask]
     let onSelectDay: (Date) -> Void
@@ -24,31 +25,42 @@ struct WeeklyPerspectiveView: View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
         let scale = weekScale(days: days)
 
+        let items = weekItems(days: days)
+
         VStack(spacing: 0) {
             dayHeaderStrip(days: days, accent: accent)
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
                 .padding(.bottom, 8)
 
-            ScrollView(.vertical, showsIndicators: false) {
-                ZStack(alignment: .topLeading) {
-                    hourRail(scale)
-
-                    HStack(alignment: .top, spacing: 0) {
-                        Spacer().frame(width: leadingRailWidth)
-
-                        ForEach(days, id: \.self) { day in
-                            daySpineColumn(for: day, accent: accent, scale: scale)
-                        }
-                    }
-                    .padding(.horizontal, 12)
+            if items.isEmpty {
+                // An empty grid of hour lines says nothing; say what to do instead.
+                ContentUnavailableView {
+                    Label("Nothing planned this week", systemImage: "calendar")
+                } description: {
+                    Text("Tap + to plan a task, or drag one here from the Inbox.")
                 }
-                .padding(.top, 6)
-                .padding(.bottom, 120)
-            }
+                .frame(maxHeight: .infinity)
+                .padding(.bottom, floatingChromeClearance)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    ZStack(alignment: .topLeading) {
+                        hourRail(scale)
 
-            let items = weekItems(days: days)
-            if !items.isEmpty {
+                        HStack(alignment: .top, spacing: 0) {
+                            Spacer().frame(width: leadingRailWidth)
+
+                            ForEach(days, id: \.self) { day in
+                                daySpineColumn(for: day, accent: accent, scale: scale)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                    }
+                    .padding(.top, 6)
+                    // The preview card below already clears the tab bar.
+                    .padding(.bottom, 16)
+                }
+
                 previewPager(items: items)
                     .padding(.top, 8)
                     .padding(.bottom, 8 + floatingChromeClearance)
@@ -87,14 +99,14 @@ struct WeeklyPerspectiveView: View {
                     VStack(spacing: 4) {
                         Text(day.formatted(.dateTime.weekday(.abbreviated)))
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(isToday ? accent : StructTheme.inkSecondary)
+                            .foregroundStyle(isToday ? accent.readable() : StructTheme.inkSecondary)
 
                         Text(day.formatted(.dateTime.day()))
                             .font(.subheadline.weight(isSelected || isToday ? .bold : .semibold).monospacedDigit())
                             .foregroundStyle(
                                 isSelected
                                     ? StructTheme.paperCanvas
-                                    : (isToday ? accent : StructTheme.inkPrimary)
+                                    : (isToday ? accent.readable() : StructTheme.inkPrimary)
                             )
                             .frame(width: 28, height: 28)
                             .background {
@@ -142,6 +154,29 @@ struct WeeklyPerspectiveView: View {
                 .frame(width: 1.5, height: max(0, totalHeight - spineTop))
                 .offset(y: spineTop)
 
+            if calendar.isDateInToday(day) {
+                // Where today is now, under the nodes; redrawn once a minute.
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    let minute = calendar.component(.hour, from: context.date) * 60
+                        + calendar.component(.minute, from: context.date)
+                    if minute >= scale.startMinute && minute <= scale.endMinute {
+                        ZStack {
+                            Capsule()
+                                .fill(StructTheme.liveIndicator)
+                                .frame(height: 2)
+                            Circle()
+                                .fill(StructTheme.liveIndicator)
+                                .frame(width: 8, height: 8)
+                        }
+                        .padding(.horizontal, 4)
+                        .offset(y: scale.y(forMinute: minute) - 4)
+                        .accessibilityHidden(true)
+                    }
+                }
+                .frame(height: totalHeight, alignment: .top)
+                .allowsHitTesting(false)
+            }
+
             ForEach(blocks) { block in
                 let style = TaskColorStyle(token: block.colorToken)
                 let y = positions[block.id] ?? 0
@@ -149,7 +184,7 @@ struct WeeklyPerspectiveView: View {
                 let isSelectedNode = selectedItemID == itemID
 
                 Button {
-                    withAnimation(StructMotion.snappy) { selectedItemID = itemID }
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { selectedItemID = itemID }
                 } label: {
                     ZStack {
                         Circle()
@@ -157,7 +192,7 @@ struct WeeklyPerspectiveView: View {
                             .frame(width: nodeSize + 6, height: nodeSize + 6)
                             .scaleEffect(isSelectedNode ? 1 : 0.6)
                             .opacity(isSelectedNode ? 1 : 0)
-                            .animation(StructMotion.snappy, value: isSelectedNode)
+                            .animation(reduceMotion ? nil : StructMotion.snappy, value: isSelectedNode)
 
                         Circle()
                             .fill(style.badgeColor.opacity(block.isCompleted ? 0.55 : 1))
@@ -243,8 +278,9 @@ struct WeeklyPerspectiveView: View {
         // A horizontal scroll view is greedy vertically: without this it split the height with the
         // week above and left a blank band over the card.
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: selectedItemID) { old, new in
-            if old != nil, new != nil { AudioHapticEngine.shared.playSelectionTick() }
+        // A tick as each card snaps into place (not when the pager first appears).
+        .sensoryFeedback(.selection, trigger: selectedItemID) { old, new in
+            old != nil && new != nil && AudioHapticEngine.shared.hapticsEnabled
         }
     }
 

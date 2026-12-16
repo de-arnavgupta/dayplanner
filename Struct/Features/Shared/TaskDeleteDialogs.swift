@@ -66,6 +66,7 @@ private struct RecurringDeleteDialog: ViewModifier {
             if let task {
                 ForEach(RecurringDeleteScope.allCases, id: \.self) { scope in
                     Button(scope.title, role: .destructive) {
+                        UndoCenter.shared.record("Deleted \(task.title)", before: [task])
                         task.deleteRecurring(scope, on: date, in: modelContext)
                         AudioHapticEngine.shared.playDeleteFeedback()
                         onDeleted()

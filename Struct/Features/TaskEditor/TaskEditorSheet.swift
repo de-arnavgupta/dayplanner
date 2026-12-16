@@ -60,7 +60,8 @@ struct TaskEditorSheet: View {
     @State private var showColorTray = false
     @State private var showTimeEditor = false
     @State private var showAlertsTray = false
-    @State private var showPresetEditor = false
+    /// The slider's top end: 4 hours, or longer if the task already is, so loading doesn't clamp it.
+    @State private var durationSliderMax: Double = 240
     @State private var showRecurringDeleteDialog = false
     @State private var showDeleteConfirmation = false
     @State private var showFocusCover = false
@@ -161,28 +162,19 @@ struct TaskEditorSheet: View {
                 ),
                 accentColor: style.badgeColor
             )
+            .tint(style.badgeColor)
         }
         .fullScreenCover(isPresented: $showFocusCover) {
             if let existing = editingTask {
                 FocusTimerView(task: existing, dayKey: DayKeyFormatter.string(from: selectedDate))
             }
         }
-        .alert("Duration Presets", isPresented: $showPresetEditor) {
-            Button("Standard (15, 30, 45, 60, 90, 120)") {
-                preferences.durationPresets = [15, 30, 45, 60, 90, 120]
-            }
-            Button("Pomodoro (10, 25, 50, 75, 100)") {
-                preferences.durationPresets = [10, 25, 50, 75, 100]
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Choose quick duration chips shown inside the task editor.")
-        }
         .onAppear {
             loadInitialValuesIfNeeded()
             // Snapshot straight after loading, so only real edits count. The colour onChange can't
             // move it: loading sets customColor from the same token, so the hex already matches.
             initialDraftSignature = draftSignature
+            durationSliderMax = max(240, (durationMinutes / 5).rounded(.up) * 5)
             // New tasks start with the keyboard up on the title, like a quick-capture field.
             // Focusing here (not after a delay) means the first keystrokes land.
             if editingTask == nil { focusedField = .title }
@@ -204,6 +196,7 @@ struct TaskEditorSheet: View {
         ) {
             if let existing = editingTask {
                 Button("Delete Task", role: .destructive) {
+                    UndoCenter.shared.record("Deleted \(existing.title)", before: [existing])
                     modelContext.delete(existing)
                     try? modelContext.save()
                     AudioHapticEngine.shared.playDeleteFeedback()
@@ -211,8 +204,6 @@ struct TaskEditorSheet: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
-        } message: {
-            Text("This can't be undone.")
         }
         .recurringDeleteDialog(
             isPresented: $showRecurringDeleteDialog,
@@ -551,23 +542,28 @@ struct TaskEditorSheet: View {
                 if showTimeEditor {
                     VStack(spacing: 12) {
                         DatePicker("Start Time", selection: $startTime, displayedComponents: .hourAndMinute)
-                            .datePickerStyle(.wheel)
-                            .labelsHidden()
-                            .frame(maxHeight: 130)
-                            .clipped()
+                            .datePickerStyle(.compact)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(StructTheme.inkSecondary)
 
                         HStack {
                             Text("Duration")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(StructTheme.inkSecondary)
                             Spacer()
-                            Button {
-                                showPresetEditor = true
+                            Menu {
+                                Picker("Duration Chips", selection: durationPresetBinding) {
+                                    Text("Standard · 15 to 120 min").tag([15, 30, 45, 60, 90, 120])
+                                    Text("Pomodoro · 10 to 100 min").tag([10, 25, 50, 75, 100])
+                                }
+                                .pickerStyle(.inline)
                             } label: {
                                 Image(systemName: "ellipsis.circle")
                                     .foregroundStyle(StructTheme.inkSecondary)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(.rect)
                             }
-                            .buttonStyle(.plain)
+                            .accessibilityLabel("Duration chips")
                         }
 
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -583,6 +579,7 @@ struct TaskEditorSheet: View {
                                         .buttonBorderShape(.capsule)
                                         .tint(accent)
                                         .controlSize(.small)
+                                        .accessibilityAddTraits(.isSelected)
                                     } else {
                                         Button(DayKeyFormatter.formatDuration(minutes: preset)) {
                                             AudioHapticEngine.shared.playSelectionTick()
@@ -596,7 +593,10 @@ struct TaskEditorSheet: View {
                             }
                         }
 
-                        Slider(value: $durationMinutes, in: 5...240, step: 5)
+                        Slider(value: $durationMinutes, in: 5...durationSliderMax, step: 5) {
+                            Text("Duration")
+                        }
+                        .accessibilityValue(DayKeyFormatter.formatDuration(minutes: Int(durationMinutes)))
                             .tint(accent)
                     }
                     .padding(.horizontal, 14)
@@ -617,7 +617,7 @@ struct TaskEditorSheet: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(accent)
                             .frame(width: 24)
-                        Text(count == 1 ? "1 Alert" : "\(count) Alerts")
+                        Text("^[\(count) Alert](inflect: true)")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(StructTheme.inkPrimary)
                         Spacer()
@@ -653,21 +653,26 @@ struct TaskEditorSheet: View {
 
     // MARK: - Repeat & Energy Quick Option Pills
 
+    private var durationPresetBinding: Binding<[Int]> {
+        Binding(
+            get: { preferences.durationPresets },
+            set: { presets in
+                AudioHapticEngine.shared.playSelectionTick()
+                preferences.durationPresets = presets
+            }
+        )
+    }
+
     private func quickOptionPills(accent: Color) -> some View {
         HStack(spacing: 10) {
             if scheduleMode != .inbox {
                 Menu {
-                    ForEach(RecurrenceFrequency.allCases) { freq in
-                        Button {
-                            AudioHapticEngine.shared.playSelectionTick()
-                            recurrence = freq
-                        } label: {
-                            Label(
-                                Self.shortRepeatLabel(for: freq),
-                                systemImage: recurrence == freq ? "checkmark" : "repeat"
-                            )
+                    Picker("Repeat", selection: $recurrence) {
+                        ForEach(RecurrenceFrequency.allCases) { freq in
+                            Text(Self.shortRepeatLabel(for: freq)).tag(freq)
                         }
                     }
+                    .pickerStyle(.inline)
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "repeat")
@@ -683,17 +688,12 @@ struct TaskEditorSheet: View {
 
             if preferences.energyMonitorEnabled && scheduleMode == .timeline {
                 Menu {
-                    ForEach(EnergyImpact.allCases) { impact in
-                        Button {
-                            AudioHapticEngine.shared.playSelectionTick()
-                            energyImpact = impact
-                        } label: {
-                            Label(
-                                "\(impact.displayName) (\(impact.shortLabel))",
-                                systemImage: energyImpact == impact ? "checkmark" : "bolt.fill"
-                            )
+                    Picker("Energy", selection: $energyImpact) {
+                        ForEach(EnergyImpact.allCases) { impact in
+                            Text(impact.menuLabel).tag(impact)
                         }
                     }
+                    .pickerStyle(.inline)
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "bolt.fill")
@@ -707,6 +707,8 @@ struct TaskEditorSheet: View {
                 }
             }
         }
+        .structFeedback(trigger: recurrence)
+        .structFeedback(trigger: energyImpact)
     }
 
     // MARK: - Subtasks & Notes Card
@@ -772,21 +774,12 @@ struct TaskEditorSheet: View {
 
             Divider().overlay(StructTheme.spineLine.opacity(0.6))
 
-            ZStack(alignment: .topLeading) {
-                if notes.isEmpty {
-                    Text("Add notes, meeting links or phone numbers…")
-                        .font(.subheadline)
-                        .foregroundStyle(StructTheme.inkTertiary)
-                        .padding(.top, 8)
-                        .padding(.leading, 4)
-                        .allowsHitTesting(false)
-                }
-                TextEditor(text: $notes)
-                    .font(.subheadline)
-                    .focused($focusedField, equals: .notes)
-                    .frame(minHeight: 74)
-                    .scrollContentBackground(.hidden)
-            }
+            // A growing text field: it has a real placeholder (read by VoiceOver) and sizes to its text.
+            TextField("Notes, links or phone numbers", text: $notes, axis: .vertical)
+                .font(.subheadline)
+                .lineLimit(3...8)
+                .focused($focusedField, equals: .notes)
+                .padding(.vertical, 6)
 
             if !detectedLinks.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {

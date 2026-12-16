@@ -57,7 +57,7 @@ struct FocusTimerView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(StructTheme.inkPrimary)
-                            .frame(width: 38, height: 38)
+                            .frame(width: 44, height: 44)
                             .background(StructTheme.elevatedSurface, in: .circle)
                     }
                     .accessibilityLabel("Exit Focus Mode")
@@ -85,7 +85,7 @@ struct FocusTimerView: View {
                         Image(systemName: keepScreenAwake ? "sun.max.fill" : "moon.fill")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(keepScreenAwake ? activeColor : StructTheme.inkSecondary)
-                            .frame(width: 38, height: 38)
+                            .frame(width: 44, height: 44)
                             .background(StructTheme.elevatedSurface, in: .circle)
                     }
                     .accessibilityLabel(keepScreenAwake ? "Keeping screen awake" : "Auto-lock allowed")
@@ -107,11 +107,10 @@ struct FocusTimerView: View {
                             }
                         } label: {
                             VStack(spacing: 4) {
-                                Text(isBreakPhase ? "BREAK TIME" : "FOCUSING")
-                                    .font(.caption2.weight(.bold))
+                                Text(isBreakPhase ? "Break" : "Focusing")
+                                    .font(.subheadline.weight(.semibold))
                                     .fontDesign(.rounded)
-                                    .tracking(1.4)
-                                    .foregroundStyle(activeColor)
+                                    .foregroundStyle(activeColor.readable())
 
                                 Text(formattedCountdown(remainingSeconds))
                                     .font(.system(size: countdownSize, weight: .bold, design: .rounded))
@@ -128,23 +127,30 @@ struct FocusTimerView: View {
                         // Circular Progress Ring around Task Icon
                         ZStack {
                             Circle()
+                                .inset(by: 8)
                                 .stroke(activeColor.opacity(0.18), lineWidth: 16)
-                                .frame(width: 210, height: 210)
 
                             Circle()
+                                .inset(by: 8)
                                 .trim(from: 0, to: CGFloat(max(0, min(1, progress))))
                                 .stroke(activeColor, style: StrokeStyle(lineWidth: 16, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
-                                .frame(width: 210, height: 210)
-                                .animation(.linear(duration: 0.5), value: progress)
+                                // Ticks once a second; a one-second linear move makes the ring run smoothly between ticks.
+                                .animation(reduceMotion ? nil : .linear(duration: 1), value: progress)
 
                             Circle()
+                                .inset(by: 37)
                                 .fill(activeColor.opacity(0.14))
-                                .frame(width: 152, height: 152)
 
                             Image(systemName: isBreakPhase ? "cup.and.saucer.fill" : task.iconName)
                                 .font(.system(size: 46, weight: .semibold))
                                 .foregroundStyle(activeColor)
+                        }
+                        // Sized from the screen rather than a fixed 210pt: a bit over half the width,
+                        // at most 260pt, and no more than a quarter of the height so it fits in
+                        // landscape. Circles draw at the smaller side, so the ring stays round.
+                        .containerRelativeFrame([.horizontal, .vertical]) { length, axis in
+                            min(260, axis == .horizontal ? length * 0.56 : length * 0.27)
                         }
                     }
                 }

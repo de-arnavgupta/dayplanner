@@ -62,7 +62,8 @@ struct RootShellView: View {
     /// Bottom safe-area inset inside a tab (includes the system tab bar) and at the root (home indicator only).
     /// The floating + row sits just above the tab bar using the difference.
     @State private var rootBottomInset: CGFloat = 0
-    @State private var isPressingFAB = false
+    /// Set while a drag starts from the +, so lifting the finger doesn't also count as a tap.
+    @State private var fabDragStarted = false
     @State private var isInboxDragInFlight = false
     @Namespace private var chromeNamespace
     @State private var isKeyboardVisible = false
@@ -133,6 +134,7 @@ struct RootShellView: View {
             TaskEditorSheet(presentation: presentation) { dayKey in
                 savedTaskDayKey = dayKey
             }
+                .structSheetTint()
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
@@ -147,11 +149,13 @@ struct RootShellView: View {
         }
         .sheet(isPresented: $showReplanSheet) {
             ReplanSheetView(selectedTargetDate: selectedDate)
+                .structSheetTint()
                 .presentationDetents([.large])
                 .presentationCornerRadius(28)
         }
         .sheet(isPresented: $showEnergySheet) {
             EnergyMonitorSheet(date: selectedDate)
+                .structSheetTint()
                 .presentationDetents([.medium, .large])
                 .presentationCornerRadius(28)
         }
@@ -170,6 +174,7 @@ struct RootShellView: View {
                 perspective: $perspective,
                 allTasks: allTasks
             )
+            .structSheetTint()
             .presentationDetents([.medium, .large])
             .presentationCornerRadius(28)
         }
@@ -185,6 +190,7 @@ struct RootShellView: View {
             }
             Button("Delete Task", role: .destructive) {
                 if let task = pendingSingleDeleteTask {
+                    UndoCenter.shared.record("Deleted \(task.title)", before: [task])
                     modelContext.delete(task)
                     try? modelContext.save()
                     AudioHapticEngine.shared.playDeleteFeedback()
@@ -416,6 +422,7 @@ struct RootShellView: View {
                                 set: { if !$0 { selectedTab = .timeline } }
                             )) {
                                 SettingsView(onSync: { await refreshExternalAndNotifications() })
+                                    .structSheetTint()
                             }
                         }
                     }
@@ -452,6 +459,9 @@ struct RootShellView: View {
             Group {
                 switch perspective {
                 case .daily:
+                    // Two transitions: the day slides sideways inside this container when the date
+                    // changes, and the container itself zooms out when you switch to week or month.
+                    ZStack {
                     TimelineDayView(
                         date: selectedDate,
                         allTasks: allTasks,
@@ -487,6 +497,8 @@ struct RootShellView: View {
                                     .combined(with: .opacity)
                             )
                     )
+                    }
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
 
                 case .weekly:
                     WeeklyPerspectiveView(
@@ -500,6 +512,7 @@ struct RootShellView: View {
                             }
                         }
                     )
+                    .transition(.opacity)
 
                 case .monthly:
                     MonthlyPerspectiveView(
@@ -513,6 +526,7 @@ struct RootShellView: View {
                             }
                         }
                     )
+                    .transition(.opacity)
                 }
             }
         }
@@ -545,7 +559,7 @@ struct RootShellView: View {
                         selectedDate = today
                     }
                 }
-                .tint(accent)
+                .tint(accent.readable())
             }
             // Today is a text action: its own capsule, apart from the symbol buttons.
             if #available(iOS 26.0, *) {
@@ -579,37 +593,38 @@ struct RootShellView: View {
 
     /// The ••• menu: view perspective and density. A system Menu in the toolbar gets glass and 44pt for free.
     private var timelineOptionsMenu: some View {
-        Menu {
+        // Inline pickers: the system draws the checkmark and VoiceOver reads "selected".
+        let perspectiveBinding = Binding(
+            get: { perspective },
+            set: { mode in
+                AudioHapticEngine.shared.playSelectionTick()
+                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) { perspective = mode }
+            }
+        )
+        let densityBinding = Binding(
+            get: { preferences.densityMode },
+            set: { mode in
+                AudioHapticEngine.shared.playSelectionTick()
+                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) { preferences.densityMode = mode }
+            }
+        )
+        return Menu {
             Section("Perspective") {
-                ForEach(TimelinePerspective.allCases) { mode in
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                            perspective = mode
-                        }
-                    } label: {
-                        Label(
-                            mode.displayName,
-                            systemImage: mode == perspective ? "checkmark" : iconForPerspective(mode)
-                        )
+                Picker("Perspective", selection: perspectiveBinding) {
+                    ForEach(TimelinePerspective.allCases) { mode in
+                        Label(mode.displayName, systemImage: iconForPerspective(mode)).tag(mode)
                     }
                 }
+                .pickerStyle(.inline)
             }
 
             Section("Timeline Density") {
-                ForEach(TimelineDensityMode.allCases) { mode in
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                            preferences.densityMode = mode
-                        }
-                    } label: {
-                        Label(
-                            mode.displayName,
-                            systemImage: preferences.densityMode == mode ? "checkmark.circle.fill" : "circle"
-                        )
+                Picker("Timeline Density", selection: densityBinding) {
+                    ForEach(TimelineDensityMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
                     }
                 }
+                .pickerStyle(.inline)
             }
         } label: {
             Label("Options", systemImage: "ellipsis")
@@ -629,7 +644,7 @@ struct RootShellView: View {
                 let datePart = perspective == .daily
                     ? selectedDate.formatted(.dateTime.day().month(.abbreviated))
                     : selectedDate.formatted(.dateTime.month(.wide))
-                Text("\(Text(datePart).foregroundStyle(StructTheme.inkPrimary)) \(Text(selectedDate.formatted(.dateTime.year())).foregroundStyle(accent))")
+                Text("\(Text(datePart).foregroundStyle(StructTheme.inkPrimary)) \(Text(selectedDate.formatted(.dateTime.year())).foregroundStyle(accent.readable()))")
                     .font(.title3.weight(.bold))
                     .lineLimit(1)
                     // A toolbar title gets only the leftover width and would truncate to "…",
@@ -653,11 +668,35 @@ struct RootShellView: View {
         }
     }
 
+    /// "Moved to 08:00 · Undo" after a drop or delete, above the bar.
+    @ViewBuilder
+    private var undoToastView: some View {
+        if let entry = UndoCenter.shared.entry, !dragCoordinator.isDragging {
+            UndoToast(
+                entry: entry,
+                onUndo: {
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                        UndoCenter.shared.undo(in: modelContext)
+                    }
+                    AudioHapticEngine.shared.playSelectionTick()
+                },
+                onExpire: {
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                        UndoCenter.shared.dismiss(entry.id)
+                    }
+                }
+            )
+            .padding(.bottom, 10)
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
     private var floatingChromeOverlay: some View {
         Group {
             if horizontalSizeClass == .regular {
                 VStack {
                     Spacer()
+                    undoToastView
                     HStack {
                         Spacer(minLength: 0)
                         floatingActionFAB
@@ -670,6 +709,7 @@ struct RootShellView: View {
                 // while the keyboard is up (as system tab bars do) instead of riding on top of it.
                 VStack {
                     Spacer()
+                    undoToastView
                     if !isKeyboardVisible || dragCoordinator.isDragging {
                         AdaptiveGlassContainer(spacing: 10) {
                             HStack(spacing: 10) {
@@ -738,22 +778,25 @@ struct RootShellView: View {
         let fabColor = isTrash ? StructTheme.destructiveRed : accent
         // On iPhone the + is as tall as the bar beside it.
         let fabSize: CGFloat = horizontalSizeClass == .regular ? 56 : StructTabBar.height
-        return Group {
+        // Hovering the trash grows it by scale only, never by frame, so the bar beside it stays put.
+        let fabMotion: Animation? = reduceMotion ? nil : StructMotion.bouncy
+        return Button(action: createTaskFromPlus) {
             if #available(iOS 26.0, *) {
                 Image(systemName: isTrash ? "trash.fill" : "plus")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(.white)
                     .contentTransition(.symbolEffect(.replace))
-                    .scaleEffect(hoveringTrash ? 1.16 : 1.0)
-                    .frame(width: fabSize + (hoveringTrash ? 8 : 0), height: fabSize + (hoveringTrash ? 8 : 0))
+                    .frame(width: fabSize, height: fabSize)
+                    // Interactive glass gives the press response.
                     .glassEffect(.regular.tint(fabColor).interactive(), in: .circle)
+                    .scaleEffect(hoveringTrash ? 1.14 : 1.0)
                     // Inside the bar's glass container, coming and going melts into the tab capsule.
                     .glassEffectID("fab", in: chromeNamespace)
             } else {
                 ZStack {
                     Circle()
                         .fill(isTrash ? (hoveringTrash ? StructTheme.destructiveRed : StructTheme.destructiveRed.opacity(0.85)) : accent)
-                        .frame(width: fabSize + (hoveringTrash ? 8 : 0), height: fabSize + (hoveringTrash ? 8 : 0))
+                        .frame(width: fabSize, height: fabSize)
                         .shadow(
                             color: fabColor.opacity(0.32),
                             radius: hoveringTrash ? 16 : 10,
@@ -764,14 +807,13 @@ struct RootShellView: View {
                         .font(.title2.weight(.bold))
                         .foregroundStyle(.white)
                         .contentTransition(.symbolEffect(.replace))
-                        .scaleEffect(hoveringTrash ? 1.16 : 1.0)
                 }
+                .scaleEffect(hoveringTrash ? 1.14 : 1.0)
             }
         }
-        .scaleEffect(isPressingFAB ? 0.92 : 1.0)
-        .animation(StructMotion.bouncy, value: isTrash)
-        .animation(StructMotion.bouncy, value: hoveringTrash)
-        .animation(StructMotion.crispTap, value: isPressingFAB)
+        .buttonStyle(.pressScale(0.92))
+        .animation(fabMotion, value: isTrash)
+        .animation(fabMotion, value: hoveringTrash)
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
         } action: { newFrame in
@@ -781,12 +823,10 @@ struct RootShellView: View {
             // No + on screen, so no trash to drop on.
             dragCoordinator.fabTrashFrame = .zero
         }
-        .onTapGesture {
-            createTaskFromPlus()
-        }
-        .gesture(
+        .simultaneousGesture(
             DragGesture(minimumDistance: 10, coordinateSpace: .global)
                 .onChanged { drag in
+                    fabDragStarted = true
                     if !dragCoordinator.isDragging {
                         plusFABTip.invalidate(reason: .actionPerformed)
                         dragCoordinator.beginFABDrag(at: drag.location)
@@ -804,13 +844,20 @@ struct RootShellView: View {
                     } else {
                         dragCoordinator.cancelDrag()
                     }
+                    // The button may report its tap just after this; let it see the flag first.
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        fabDragStarted = false
+                    }
                 }
         )
-        .accessibilityLabel("Add task. Tap to create, or press and drag onto your timeline.")
+        .accessibilityLabel("Add task")
+        .accessibilityHint("Or press and drag onto your timeline.")
     }
 
 
     private func createTaskFromPlus() {
+        guard !fabDragStarted, !dragCoordinator.isDragging else { return }
         plusFABTip.invalidate(reason: .actionPerformed)
         AudioHapticEngine.shared.playSelectionTick()
         if selectedTab == .inbox {
@@ -857,6 +904,7 @@ struct RootShellView: View {
             case .trash:
                 // Hovering the trash already warned; the delete feedback comes from the confirmation.
                 if task.isExternal {
+                    UndoCenter.shared.record("Hid \(task.title)", before: [task])
                     task.isHiddenLocally = true
                     try? modelContext.save()
                     AudioHapticEngine.shared.playDeleteFeedback()
@@ -867,6 +915,7 @@ struct RootShellView: View {
                 }
 
             case .timeline(let minute):
+                UndoCenter.shared.record("Moved to \(DayKeyFormatter.formatTime(minuteOfDay: minute))", before: [task])
                 task.dayKey = targetDayKey
                 task.isAllDay = false
                 task.startMinuteOfDay = minute
@@ -874,6 +923,7 @@ struct RootShellView: View {
                 AudioHapticEngine.shared.playSelectionTick()
 
             case .allDay:
+                UndoCenter.shared.record("Moved to all-day", before: [task])
                 task.dayKey = targetDayKey
                 task.isAllDay = true
                 task.startMinuteOfDay = nil
@@ -881,6 +931,7 @@ struct RootShellView: View {
                 AudioHapticEngine.shared.playSelectionTick()
 
             case .inbox:
+                UndoCenter.shared.record("Moved to Inbox", before: [task])
                 task.dayKey = nil
                 task.isAllDay = false
                 task.startMinuteOfDay = nil
@@ -890,6 +941,8 @@ struct RootShellView: View {
                 selectedTab = .inbox
 
             case .dayChip(let dayKey):
+                let dayName = DayKeyFormatter.date(from: dayKey)?.formatted(.dateTime.weekday(.wide)) ?? dayKey
+                UndoCenter.shared.record("Moved to \(dayName)", before: [task])
                 task.dayKey = dayKey
                 // An unscheduled (Inbox) task has no time yet; make it an all-day item so it stays visible.
                 if task.startMinuteOfDay == nil && !task.isAllDay {
@@ -910,6 +963,7 @@ struct RootShellView: View {
                 } else {
                     label = task.title
                 }
+                UndoCenter.shared.record("Added to \(parentTask.title)", before: [task, parentTask])
                 let subtask = TaskSubtask(
                     title: label,
                     isCompleted: task.isCompleted,

@@ -43,16 +43,22 @@ struct TimelineTaskCardView: View {
                 VStack(alignment: .trailing, spacing: 0) {
                     Text(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))
                         .structText(.caption2, weight: isActiveNow ? .bold : .medium, monospacedDigits: true)
-                        .foregroundStyle(isActiveNow ? StructTheme.liveIndicator : StructTheme.inkTertiary)
+                        // "11:30 PM" in 12-hour regions is wider than the column; shrink, don't wrap.
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .foregroundStyle(isActiveNow ? StructTheme.liveIndicator.readable() : StructTheme.inkTertiary)
 
                     if block.durationMinutes >= 45 && !block.isBookendAnchor {
                         Spacer(minLength: 4)
                         Text(DayKeyFormatter.formatTime(minuteOfDay: block.endMinute))
                             .structText(.caption2, weight: .medium, monospacedDigits: true)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                             .foregroundStyle(StructTheme.inkTertiary)
                     }
                 }
                 .frame(width: 46, height: pillHeight, alignment: .topTrailing)
+                .railTextSize()
                 .padding(.vertical, 4)
                 .padding(.trailing, 8)
             }
@@ -77,7 +83,7 @@ struct TimelineTaskCardView: View {
                     if block.isOverlapping && !block.isCompleted {
                         Label("Tasks are overlapping", systemImage: "exclamationmark.circle.fill")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(StructTheme.liveIndicator)
+                            .foregroundStyle(StructTheme.liveIndicator.readable())
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(StructTheme.liveIndicator.opacity(0.14), in: .capsule)
@@ -103,23 +109,21 @@ struct TimelineTaskCardView: View {
                                             .imageScale(.small)
                                     }
                                     .font(.caption2.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(block.energyPoints > 0 ? StructTheme.liveIndicator : StructTheme.energyRecharge)
+                                    .foregroundStyle((block.energyPoints > 0 ? StructTheme.liveIndicator : StructTheme.energyRecharge).readable())
+                                    // "+10" and a bolt read as noise; say what it means.
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel(block.energyPoints > 0
+                                        ? "Uses \(block.energyPoints) energy"
+                                        : "Recharges \(abs(block.energyPoints)) energy")
                                 }
                             }
 
                             Text(block.title)
                                 .structText(.body, weight: .semibold)
                                 .foregroundStyle(block.isCompleted ? StructTheme.inkSecondary : StructTheme.inkPrimary)
-                                .overlay(alignment: .leading) {
-                                    GeometryReader { geo in
-                                        Rectangle()
-                                            .fill(StructTheme.inkSecondary)
-                                            .frame(height: 1.5)
-                                            .frame(width: block.isCompleted ? geo.size.width : 0)
-                                            .offset(y: geo.size.height * 0.52)
-                                            .animation(reduceMotion ? .none : StructMotion.snappy, value: block.isCompleted)
-                                    }
-                                }
+                                // Text's own strikethrough crosses every line of a two-line title; the drawn
+                                // line it replaces crossed only the middle of the block.
+                                .strikethrough(block.isCompleted, color: StructTheme.inkSecondary)
                                 .lineLimit(2)
                         }
 
@@ -127,9 +131,60 @@ struct TimelineTaskCardView: View {
                     }
                     .padding(.vertical, 8)
 
-                    // Collapsible Inline Subtasks placeholder spacing for height sync
+                    // Subtasks sit in the card's own column, so the card grows to fit them and the
+                    // measured height (which the timeline layout uses) is the real one.
                     if !subtasks.isEmpty && density != .minimal {
-                        Color.clear.frame(height: areSubtasksExpanded ? CGFloat(subtasks.count) * 26 + 34 : 30)
+                        let completedCount = subtasks.filter(\.isCompleted).count
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button {
+                                AudioHapticEngine.shared.playSelectionTick()
+                                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                                    areSubtasksExpanded.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "checklist")
+                                        .font(.caption2.weight(.semibold))
+                                    Text("\(completedCount)/\(subtasks.count)")
+                                        .structText(.caption2, weight: .semibold, monospacedDigits: true)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.bold))
+                                        .imageScale(.small)
+                                        .rotationEffect(.degrees(areSubtasksExpanded ? 90 : 0))
+                                }
+                                .foregroundStyle(StructTheme.inkSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(StructTheme.secondarySurface.opacity(0.85), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(subtaskToggleLabel(count: subtasks.count, completed: completedCount))
+
+                            if areSubtasksExpanded {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ForEach(subtasks) { sub in
+                                        Button {
+                                            AudioHapticEngine.shared.playSubtaskToggleFeedback()
+                                            onToggleSubtask(sub)
+                                        } label: {
+                                            HStack(spacing: 7) {
+                                                Image(systemName: sub.isCompleted ? "checkmark.circle.fill" : "circle")
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(sub.isCompleted ? style.badgeColor : StructTheme.inkTertiary)
+                                                Text(sub.title)
+                                                    .structText(.caption, weight: .medium)
+                                                    .foregroundStyle(sub.isCompleted ? StructTheme.inkTertiary : StructTheme.inkPrimary)
+                                                    .strikethrough(sub.isCompleted, color: StructTheme.inkTertiary)
+                                                    .lineLimit(2)
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
+                        }
+                        .padding(.bottom, 6)
                     }
                 }
                 .padding(.leading, 6)
@@ -145,7 +200,8 @@ struct TimelineTaskCardView: View {
             .contentShape(Rectangle())
             // Trailing Completion & Focus Buttons + Expandable Subtasks (buttons win over the card's tap/drag)
             .overlay(alignment: .topTrailing) {
-                HStack(spacing: 8) {
+                // Both buttons carry 44pt touch areas, which already space them apart.
+                HStack(spacing: 0) {
                     if !block.isCompleted && !block.isBookendAnchor && isActiveNow {
                         Button {
                             AudioHapticEngine.shared.playSelectionTick()
@@ -156,6 +212,8 @@ struct TimelineTaskCardView: View {
                                 .foregroundStyle(style.badgeColor)
                                 .frame(width: 26, height: 26)
                                 .background(style.badgeColor.opacity(0.14), in: .circle)
+                                .frame(width: 44, height: 44)
+                                .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Focus on \(block.title)")
@@ -194,62 +252,6 @@ struct TimelineTaskCardView: View {
                 .padding(.top, 4)
                 .padding(.trailing, -4)
             }
-            .overlay(alignment: .bottomLeading) {
-                if !subtasks.isEmpty && density != .minimal {
-                    let completedCount = subtasks.filter(\.isCompleted).count
-                    VStack(alignment: .leading, spacing: 6) {
-                        Button {
-                            AudioHapticEngine.shared.playSelectionTick()
-                            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                                areSubtasksExpanded.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "checklist")
-                                    .font(.caption2.weight(.semibold))
-                                Text("\(completedCount)/\(subtasks.count)")
-                                    .structText(.caption2, weight: .semibold, monospacedDigits: true)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2.weight(.bold))
-                                    .imageScale(.small)
-                                    .rotationEffect(.degrees(areSubtasksExpanded ? 90 : 0))
-                            }
-                            .foregroundStyle(StructTheme.inkSecondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(StructTheme.secondarySurface.opacity(0.85), in: .capsule)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(areSubtasksExpanded ? "Collapse \(subtasks.count) subtasks" : "Expand \(subtasks.count) subtasks, \(completedCount) completed")
-
-                        if areSubtasksExpanded {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(subtasks) { sub in
-                                    Button {
-                                        AudioHapticEngine.shared.playSubtaskToggleFeedback()
-                                        onToggleSubtask(sub)
-                                    } label: {
-                                        HStack(spacing: 7) {
-                                            Image(systemName: sub.isCompleted ? "checkmark.circle.fill" : "circle")
-                                                .font(.subheadline.weight(.semibold))
-                                                .foregroundStyle(sub.isCompleted ? style.badgeColor : StructTheme.inkTertiary)
-                                            Text(sub.title)
-                                                .structText(.caption, weight: .medium)
-                                                .foregroundStyle(sub.isCompleted ? StructTheme.inkTertiary : StructTheme.inkPrimary)
-                                                .strikethrough(sub.isCompleted, color: StructTheme.inkTertiary)
-                                                .lineLimit(2)
-                                        }
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
-                    }
-                    .padding(.leading, 60)
-                    .padding(.bottom, 6)
-                }
-            }
             .background {
                 if isSubtaskDropTargeted {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -286,7 +288,7 @@ struct TimelineTaskCardView: View {
                     )
                     .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
                     .scaleEffect(isSubtaskDropTargeted ? 1.06 : 1.0)
-                    .animation(StructMotion.snappy, value: isSubtaskDropTargeted)
+                    .animation(reduceMotion ? nil : StructMotion.snappy, value: isSubtaskDropTargeted)
                     .padding(10)
                     .onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .global)
@@ -308,27 +310,8 @@ struct TimelineTaskCardView: View {
             // (not fully 0, so the in-flight drag gesture on it keeps tracking).
             .opacity(isBeingDragged ? 0.001 : (block.isCompleted ? 0.65 : 1.0))
             .scaleEffect(isBeingDragged ? 0.96 : 1.0)
-            .animation(StructMotion.snappy, value: isBeingDragged)
-            .accessibilityElement(children: .contain)
-            .accessibilityHint("Tap to edit, or long-press and drag to reschedule or delete.")
-            .accessibilityAction(named: block.isCompleted ? "Mark Incomplete" : "Toggle Complete") {
-                onToggleComplete()
-            }
-            .accessibilityAction(named: "Start Focus") {
-                onStartFocus()
-            }
-            .accessibilityAction(named: "Move +15m") {
-                onShiftMinutes(15)
-            }
-            .accessibilityAction(named: "Move -15m") {
-                onShiftMinutes(-15)
-            }
-            .accessibilityAction(named: "Move to Inbox") {
-                onMoveToInbox()
-            }
-            .accessibilityAction(named: "Delete") {
-                onDeleteTask()
-            }
+            .animation(reduceMotion ? nil : StructMotion.snappy, value: isBeingDragged)
+            .modifier(CardAccessibility(card: self, subtasks: subtasks, progress: clampedProgress))
         }
         .overlay(alignment: .topLeading) {
             // While this task is running, the bold current time sits in the time column at the fill line.
@@ -350,6 +333,44 @@ struct TimelineTaskCardView: View {
         }
         .offset(y: isNudgedByDrop && !reduceMotion ? 10 : 0)
         .animation(reduceMotion ? nil : StructMotion.bouncy, value: isNudgedByDrop)
+    }
+
+    private func subtaskToggleLabel(count: Int, completed: Int) -> String {
+        let noun = count == 1 ? "1 subtask" : "\(count) subtasks"
+        return areSubtasksExpanded ? "Collapse \(noun)" : "Expand \(noun), \(completed) completed"
+    }
+
+    /// What VoiceOver reads for the card: "gym, 8:00 to 9:00, in progress, 25 minutes left,
+    /// 1 of 3 subtasks done".
+    fileprivate func spokenSummary(subtasks: [TaskSubtask], progress: Double) -> String {
+        var parts = [block.title]
+        if block.isBookendAnchor {
+            parts.append(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))
+        } else {
+            parts.append("\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute)) to \(DayKeyFormatter.formatTime(minuteOfDay: block.endMinute))")
+        }
+        if block.isCompleted {
+            parts.append("completed")
+        } else if isActiveNow {
+            let left = max(1, Int((Double(block.durationMinutes) * (1 - progress)).rounded()))
+            parts.append("in progress, \(left == 1 ? "1 minute" : "\(left) minutes") left")
+        }
+        if block.isOverlapping && !block.isCompleted {
+            parts.append("overlaps another task")
+        }
+        if block.energyImpact != .neutral {
+            parts.append(block.energyPoints > 0
+                ? "uses \(block.energyPoints) energy"
+                : "recharges \(abs(block.energyPoints)) energy")
+        }
+        if !subtasks.isEmpty {
+            let done = subtasks.filter(\.isCompleted).count
+            parts.append("\(done) of \(subtasks.count == 1 ? "1 subtask" : "\(subtasks.count) subtasks") done")
+        }
+        if block.isExternal {
+            parts.append("from your calendar")
+        }
+        return parts.joined(separator: ", ")
     }
 
     private func captionLine(clampedProgress: Double) -> String {
@@ -458,5 +479,49 @@ struct SpineJoinLine: View {
         .frame(width: 2, height: length)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// The card's VoiceOver element: one stop, read as a sentence, with every button's job as an action.
+/// Kept out of the card's body, whose modifier chain is already long for the type checker.
+private struct CardAccessibility: ViewModifier {
+    let card: TimelineTaskCardView
+    let subtasks: [TaskSubtask]
+    let progress: Double
+
+    func body(content: Content) -> some View {
+        content
+            // One VoiceOver stop per task, read as a sentence, instead of a stop for each time,
+            // caption, badge and button. Everything the buttons did is an action here.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(card.spokenSummary(subtasks: subtasks, progress: progress))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Opens the task.")
+            .accessibilityAction { card.onTapCard() }
+            .accessibilityAction(named: card.block.isCompleted ? "Mark Incomplete" : "Mark Complete") {
+                card.onToggleComplete()
+            }
+            .accessibilityActions {
+                ForEach(subtasks) { sub in
+                    Button(sub.isCompleted ? "Uncheck \(sub.title)" : "Check \(sub.title)") {
+                        card.onToggleSubtask(sub)
+                    }
+                }
+            }
+            .accessibilityAction(named: "Start Focus") {
+                card.onStartFocus()
+            }
+            .accessibilityAction(named: "Move 15 Minutes Later") {
+                card.onShiftMinutes(15)
+            }
+            .accessibilityAction(named: "Move 15 Minutes Earlier") {
+                card.onShiftMinutes(-15)
+            }
+            .accessibilityAction(named: "Move to Inbox") {
+                card.onMoveToInbox()
+            }
+            .accessibilityAction(named: "Delete") {
+                card.onDeleteTask()
+            }
     }
 }

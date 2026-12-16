@@ -205,6 +205,7 @@ struct TimelineDayView: View {
                                                 },
                                                 onDeleteTask: {
                                                     guard let modelTask, !modelTask.isExternal else { return }
+                                                    UndoCenter.shared.record("Deleted \(modelTask.title)", before: [modelTask])
                                                     if modelTask.recurrence != .none {
                                                         if !modelTask.excludedDayKeys.contains(dayKey) {
                                                             modelTask.excludedDayKeys.append(dayKey)
@@ -369,10 +370,10 @@ struct TimelineDayView: View {
             Image(systemName: "sun.haze.fill")
                 .font(.system(size: 36))
                 .foregroundStyle(accent)
-            Text("A clean, calm day")
+            Text("Nothing planned yet")
                 .structText(.headline, weight: .bold)
                 .foregroundStyle(StructTheme.inkPrimary)
-            Text("Tap or drag the + button below directly into this space to add your first block.")
+            Text("Tap + to add a task, or drag + onto the timeline to choose its time.")
                 .structText(.subheadline)
                 .foregroundStyle(StructTheme.inkSecondary)
                 .multilineTextAlignment(.center)
@@ -412,7 +413,7 @@ private struct JumpToNowButton: View {
                     Text("Now")
                         .structText(.caption, weight: .bold)
                 }
-                .foregroundStyle(StructTheme.liveIndicator)
+                .foregroundStyle(StructTheme.liveIndicator.readable())
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .adaptiveGlass(in: Capsule(), interactive: true)
