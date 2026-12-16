@@ -106,3 +106,24 @@ extension View {
         modifier(NativeSecondaryButtonModifier())
     }
 }
+
+/// The confirming button of every sheet (Add, Done): one look everywhere, ink with the page colour
+/// on it, so it reads the same on a plain sheet and on a task-coloured bar.
+struct SheetConfirmButton: View {
+    let title: String
+    var ink: Color = StructTheme.inkPrimary
+    var onInk: Color = StructTheme.paperCanvas
+    var isDisabled = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            // Set on the label: the prominent style otherwise picks its own text colour per mode.
+            Text(title)
+                .foregroundStyle(isDisabled ? onInk.opacity(0.5) : onInk)
+        }
+        .confirmationToolbarButton()
+        .tint(ink)
+        .disabled(isDisabled)
+    }
+}

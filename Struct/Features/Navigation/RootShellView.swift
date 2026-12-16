@@ -135,7 +135,7 @@ struct RootShellView: View {
                 savedTaskDayKey = dayKey
             }
                 .structSheetTint()
-                .presentationDetents([.medium, .large])
+                // The editor sets its own height from its content.
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
@@ -751,7 +751,7 @@ struct RootShellView: View {
                                 // Glass ignores .opacity), and the bar widens into the space it leaves.
                                 if showsFAB {
                                     floatingActionFAB
-                                        .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                                        .transition(fabTransition)
                                 }
                             }
                         }
@@ -808,6 +808,15 @@ struct RootShellView: View {
 
     /// Whether the + is on the bar: everywhere but Settings, and always while something is dragged
     /// (it turns into the trash).
+    /// On iOS 26 the + and the tab capsule share a glass container, so with no transition of its
+    /// own the + flows into the capsule as the capsule widens. A scale here would shrink it to a
+    /// dot beside the bar instead. Earlier systems have no glass to merge and keep the scale.
+    private var fabTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        if #available(iOS 26.0, *) { return .opacity }
+        return .scale(scale: 0.6).combined(with: .opacity)
+    }
+
     private var showsFAB: Bool {
         selectedTab != .settings || dragCoordinator.isDragging
     }
