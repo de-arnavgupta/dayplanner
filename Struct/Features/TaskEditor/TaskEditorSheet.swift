@@ -83,6 +83,17 @@ struct TaskEditorSheet: View {
     @State private var initialDraftSignature = ""
     @State private var showDiscardConfirmation = false
 
+    @State private var bannerHeight: CGFloat = 0
+    @State private var contentHeight: CGFloat = 0
+
+    /// Room for the sheet's own bar and grabber above the banner, and the home indicator below.
+    private static let sheetChromeHeight: CGFloat = 96
+
+    private var fittedDetents: Set<PresentationDetent> {
+        guard bannerHeight > 0, contentHeight > 0 else { return [.medium, .large] }
+        return [.height(bannerHeight + contentHeight + Self.sheetChromeHeight), .large]
+    }
+
     private var preferences: AppPreferences { .shared }
 
     private var editingTask: PlannerTask? {
@@ -105,6 +116,22 @@ struct TaskEditorSheet: View {
 
                     if showColorTray {
                         colorTrayCard(accent: style.badgeColor)
+                    }
+
+                    // Only for a block on today: a future day's block can't be focused on now.
+                    if editingTask != nil && scheduleMode == .timeline && Calendar.current.isDateInToday(selectedDate) {
+                        Button {
+                            AudioHapticEngine.shared.playSelectionTick()
+                            showFocusCover = true
+                        } label: {
+                            Label("Focus Now", systemImage: "scope")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(style.badgeColor.readable(against: StructTheme.elevatedSurface))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     scheduleGroupCard(accent: style.badgeColor)
@@ -134,6 +161,7 @@ struct TaskEditorSheet: View {
                 .padding(.top, 14)
                 .padding(.bottom, 24)
                 .animation(reduceMotion ? .easeInOut(duration: 0.16) : StructMotion.snappy, value: pendingParse)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
             // Swipe the content down to put the keyboard away, as in Mail and Notes.
             .scrollDismissesKeyboard(.interactively)
@@ -144,6 +172,9 @@ struct TaskEditorSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar { editorToolbar }
+        // The sheet opens as tall as the task needs, not at a fixed half screen that cut the form
+        // off; pull up for the full screen. (With the keyboard up the system uses the full height.)
+        .presentationDetents(fittedDetents)
         }
         .interactiveDismissDisabled(hasUnsavedChanges)
         .confirmationDialog(
@@ -226,20 +257,25 @@ struct TaskEditorSheet: View {
         let headerTextColor: Color = colorScheme == .dark ? Color(red: 0.08, green: 0.07, blue: 0.07) : Color(red: 0.12, green: 0.10, blue: 0.10)
         let captionTextColor = headerTextColor.opacity(0.68)
 
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
+        // One row: icon, title, colour, done. The second row of buttons it used to carry took a
+        // fifth of the sheet.
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
                     showIconPicker = true
                 } label: {
                     Capsule()
                         .fill(Color.black.opacity(0.18))
-                        .frame(width: 44, height: 56)
+                        .frame(width: 40, height: 50)
                         .overlay {
                             Image(systemName: iconName)
-                                .font(.system(size: 20, weight: .semibold))
+                                .font(.system(size: 19, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .contentTransition(.symbolEffect(.replace))
+                                // The replace effect only runs inside an animation; typing a title
+                                // that changes the icon isn't one on its own.
+                                .animation(reduceMotion ? nil : StructMotion.snappy, value: iconName)
                         }
                 }
                 .buttonStyle(.plain)
@@ -262,6 +298,25 @@ struct TaskEditorSheet: View {
                     // Ink cursor on the task-colour band, not system blue.
                     .tint(headerTextColor)
                 }
+
+                // The task's colour: opens the swatches under the banner.
+                Button {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                        showColorTray.toggle()
+                    }
+                } label: {
+                    Image(systemName: "paintpalette.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(Color.black.opacity(showColorTray ? 0.45 : 0.22), in: .circle)
+                        .frame(minWidth: 40, minHeight: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Choose task color")
+                .accessibilityAddTraits(showColorTray ? .isSelected : [])
 
                 if editingTask != nil {
                     let completed = isCompletedDraft
@@ -291,46 +346,12 @@ struct TaskEditorSheet: View {
                     .accessibilityLabel(completed ? "Mark incomplete" : "Mark complete")
                 }
             }
-
-            HStack(spacing: 10) {
-                Button {
-                    AudioHapticEngine.shared.playSelectionTick()
-                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                        showColorTray.toggle()
-                    }
-                } label: {
-                    Image(systemName: "paintpalette.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Color.black.opacity(showColorTray ? 0.45 : 0.25), in: .circle)
-                        .padding(4)
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Choose task color")
-
-                // Only for a block on today: a future day's block can't be focused on now.
-                if editingTask != nil && scheduleMode == .timeline && Calendar.current.isDateInToday(selectedDate) {
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        showFocusCover = true
-                    } label: {
-                        Label("Focus Now", systemImage: "scope")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(Color.black.opacity(0.28), in: .capsule)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
         }
         .padding(.horizontal, 18)
-        .padding(.top, 4)
-        .padding(.bottom, 16)
+        .padding(.top, 2)
+        .padding(.bottom, 12)
         .background(accent.opacity(colorScheme == .dark ? 0.90 : 0.95), ignoresSafeAreaEdges: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bannerHeight = $0 }
     }
 
     private var headerScheduleSubtitle: String {

@@ -135,7 +135,7 @@ struct RootShellView: View {
                 savedTaskDayKey = dayKey
             }
                 .structSheetTint()
-                .presentationDetents([.medium, .large])
+                // The editor sets its own height from its content.
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
