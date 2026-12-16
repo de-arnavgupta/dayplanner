@@ -773,21 +773,12 @@ struct TaskEditorSheet: View {
 
             Divider().overlay(StructTheme.spineLine.opacity(0.6))
 
-            ZStack(alignment: .topLeading) {
-                if notes.isEmpty {
-                    Text("Add notes, meeting links or phone numbers…")
-                        .font(.subheadline)
-                        .foregroundStyle(StructTheme.inkTertiary)
-                        .padding(.top, 8)
-                        .padding(.leading, 4)
-                        .allowsHitTesting(false)
-                }
-                TextEditor(text: $notes)
-                    .font(.subheadline)
-                    .focused($focusedField, equals: .notes)
-                    .frame(minHeight: 74)
-                    .scrollContentBackground(.hidden)
-            }
+            // A growing text field: it has a real placeholder (read by VoiceOver) and sizes to its text.
+            TextField("Notes, links or phone numbers", text: $notes, axis: .vertical)
+                .font(.subheadline)
+                .lineLimit(3...8)
+                .focused($focusedField, equals: .notes)
+                .padding(.vertical, 6)
 
             if !detectedLinks.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
