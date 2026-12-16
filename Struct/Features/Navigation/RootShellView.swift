@@ -459,6 +459,9 @@ struct RootShellView: View {
             Group {
                 switch perspective {
                 case .daily:
+                    // Two transitions: the day slides sideways inside this container when the date
+                    // changes, and the container itself zooms out when you switch to week or month.
+                    ZStack {
                     TimelineDayView(
                         date: selectedDate,
                         allTasks: allTasks,
@@ -494,6 +497,8 @@ struct RootShellView: View {
                                     .combined(with: .opacity)
                             )
                     )
+                    }
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
 
                 case .weekly:
                     WeeklyPerspectiveView(
@@ -507,6 +512,7 @@ struct RootShellView: View {
                             }
                         }
                     )
+                    .transition(.opacity)
 
                 case .monthly:
                     MonthlyPerspectiveView(
@@ -520,6 +526,7 @@ struct RootShellView: View {
                             }
                         }
                     )
+                    .transition(.opacity)
                 }
             }
         }
