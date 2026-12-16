@@ -213,9 +213,10 @@ struct TimelineDayView: View {
                             let snappedY = TimelineLayoutEngine.yOffset(forMinute: snappedMinute, in: slots).map {
                                 $0 + dragCoordinator.timelineContentTopPadding
                             } ?? dragCoordinator.timelineContentTopPadding
-                            let previewY = dragCoordinator.continuousTimelineY ?? snappedY
+                            // Draw the marker exactly where the task will land (the snapped minute),
+                            // so what the user sees is what they get on release.
                             dropPreviewIndicator(
-                                yOffset: previewY,
+                                yOffset: snappedY,
                                 minute: snappedMinute,
                                 accent: accent
                             )

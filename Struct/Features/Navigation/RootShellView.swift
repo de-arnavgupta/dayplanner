@@ -779,6 +779,11 @@ struct RootShellView: View {
         .accessibilityLabel("Add task. Tap to create, or press and drag onto your timeline.")
     }
 
+    private var isOverTimeline: Bool {
+        if case .timeline = dragCoordinator.currentTarget { return true }
+        return false
+    }
+
     @ViewBuilder
     private var dragGhostOverlay: some View {
         if let payload = dragCoordinator.payload {
@@ -860,8 +865,11 @@ struct RootShellView: View {
             }
             .position(
                 x: dragCoordinator.dragLocation.x - dragCoordinator.rootGlobalFrame.minX,
-                y: max(60, (dragCoordinator.dragLocation.y - dragCoordinator.rootGlobalFrame.minY) - 46)
+                y: max(60, (dragCoordinator.dragLocation.y - dragCoordinator.rootGlobalFrame.minY) - SpatialDragCoordinator.ghostLift)
             )
+            // Over the timeline the inline drop marker already shows the icon at the landing time;
+            // hiding the floating copy avoids two competing targets.
+            .opacity(isOverTimeline ? 0 : 1)
             .allowsHitTesting(false)
             .animation(StructMotion.snappy, value: dragCoordinator.isHoveringTrash)
         }

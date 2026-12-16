@@ -74,6 +74,10 @@ final class SpatialDragCoordinator {
 
     var isDragging: Bool { payload != nil }
 
+    /// The drag ghost is drawn this far above the finger so the finger never hides it.
+    /// Timeline placement is measured at the ghost (what the user is aiming with), not the fingertip.
+    static let ghostLift: CGFloat = 46
+
     var isDraggingExistingTask: Bool {
         if case .movingTask = payload { return true }
         return false
@@ -229,7 +233,8 @@ final class SpatialDragCoordinator {
         }
 
         if timelineViewportFrame.contains(dragLocation) {
-            let contentY = (dragLocation.y - timelineViewportFrame.minY) + timelineScrollOffsetY
+            let aimY = max(timelineViewportFrame.minY, dragLocation.y - Self.ghostLift)
+            let contentY = (aimY - timelineViewportFrame.minY) + timelineScrollOffsetY
             let localY = contentY - timelineContentTopPadding
             continuousTimelineY = max(timelineContentTopPadding, contentY)
             let snapped = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 5)
