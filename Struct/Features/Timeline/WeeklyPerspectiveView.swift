@@ -25,31 +25,42 @@ struct WeeklyPerspectiveView: View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
         let scale = weekScale(days: days)
 
+        let items = weekItems(days: days)
+
         VStack(spacing: 0) {
             dayHeaderStrip(days: days, accent: accent)
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
                 .padding(.bottom, 8)
 
-            ScrollView(.vertical, showsIndicators: false) {
-                ZStack(alignment: .topLeading) {
-                    hourRail(scale)
-
-                    HStack(alignment: .top, spacing: 0) {
-                        Spacer().frame(width: leadingRailWidth)
-
-                        ForEach(days, id: \.self) { day in
-                            daySpineColumn(for: day, accent: accent, scale: scale)
-                        }
-                    }
-                    .padding(.horizontal, 12)
+            if items.isEmpty {
+                // An empty grid of hour lines says nothing; say what to do instead.
+                ContentUnavailableView {
+                    Label("Nothing planned this week", systemImage: "calendar")
+                } description: {
+                    Text("Tap + to plan a task, or drag one here from the Inbox.")
                 }
-                .padding(.top, 6)
-                .padding(.bottom, 120)
-            }
+                .frame(maxHeight: .infinity)
+                .padding(.bottom, floatingChromeClearance)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    ZStack(alignment: .topLeading) {
+                        hourRail(scale)
 
-            let items = weekItems(days: days)
-            if !items.isEmpty {
+                        HStack(alignment: .top, spacing: 0) {
+                            Spacer().frame(width: leadingRailWidth)
+
+                            ForEach(days, id: \.self) { day in
+                                daySpineColumn(for: day, accent: accent, scale: scale)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                    }
+                    .padding(.top, 6)
+                    // The preview card below already clears the tab bar.
+                    .padding(.bottom, 16)
+                }
+
                 previewPager(items: items)
                     .padding(.top, 8)
                     .padding(.bottom, 8 + floatingChromeClearance)
@@ -142,6 +153,29 @@ struct WeeklyPerspectiveView: View {
                 .fill(StructTheme.spineLine)
                 .frame(width: 1.5, height: max(0, totalHeight - spineTop))
                 .offset(y: spineTop)
+
+            if calendar.isDateInToday(day) {
+                // Where today is now, under the nodes; redrawn once a minute.
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    let minute = calendar.component(.hour, from: context.date) * 60
+                        + calendar.component(.minute, from: context.date)
+                    if minute >= scale.startMinute && minute <= scale.endMinute {
+                        ZStack {
+                            Capsule()
+                                .fill(StructTheme.liveIndicator)
+                                .frame(height: 2)
+                            Circle()
+                                .fill(StructTheme.liveIndicator)
+                                .frame(width: 8, height: 8)
+                        }
+                        .padding(.horizontal, 4)
+                        .offset(y: scale.y(forMinute: minute) - 4)
+                        .accessibilityHidden(true)
+                    }
+                }
+                .frame(height: totalHeight, alignment: .top)
+                .allowsHitTesting(false)
+            }
 
             ForEach(blocks) { block in
                 let style = TaskColorStyle(token: block.colorToken)
