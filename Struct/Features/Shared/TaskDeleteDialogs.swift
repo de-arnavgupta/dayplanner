@@ -67,7 +67,7 @@ private struct RecurringDeleteDialog: ViewModifier {
                 ForEach(RecurringDeleteScope.allCases, id: \.self) { scope in
                     Button(scope.title, role: .destructive) {
                         task.deleteRecurring(scope, on: date, in: modelContext)
-                        AudioHapticEngine.shared.playCompletionFeedback()
+                        AudioHapticEngine.shared.playDeleteFeedback()
                         onDeleted()
                     }
                 }

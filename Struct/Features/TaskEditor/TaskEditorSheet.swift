@@ -196,7 +196,7 @@ struct TaskEditorSheet: View {
                 Button("Delete Task", role: .destructive) {
                     modelContext.delete(existing)
                     try? modelContext.save()
-                    AudioHapticEngine.shared.playCompletionFeedback()
+                    AudioHapticEngine.shared.playDeleteFeedback()
                     dismiss()
                 }
                 Button("Cancel", role: .cancel) {}
@@ -1074,7 +1074,7 @@ struct TaskEditorSheet: View {
         if existing.isExternal {
             existing.isHiddenLocally = true
             try? modelContext.save()
-            AudioHapticEngine.shared.playCompletionFeedback()
+            AudioHapticEngine.shared.playDeleteFeedback()
             dismiss()
         } else if existing.recurrence != .none {
             showRecurringDeleteDialog = true

@@ -256,6 +256,6 @@ struct ReplanSheetView: View {
             try? modelContext.save()
             cardOffset = .zero
         }
-        AudioHapticEngine.shared.playSelectionTick()
+        AudioHapticEngine.shared.playDeleteFeedback()
     }
 }

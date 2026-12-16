@@ -18,6 +18,7 @@ final class AudioHapticEngine {
 
     private let lightImpact = UIImpactFeedbackGenerator(style: .light)
     private let mediumImpact = UIImpactFeedbackGenerator(style: .medium)
+    private let rigidImpact = UIImpactFeedbackGenerator(style: .rigid)
     private let selectionGenerator = UISelectionFeedbackGenerator()
     private let notificationGenerator = UINotificationFeedbackGenerator()
 
@@ -56,6 +57,14 @@ final class AudioHapticEngine {
         }
         if soundEffectsEnabled {
             playBuffer(makeChimeBuffer(frequencies: [987.77], duration: 0.11, isCompletion: true))
+        }
+    }
+
+    /// A short, firm tap and no sound: removing something shouldn't sound like finishing it.
+    func playDeleteFeedback() {
+        if hapticsEnabled {
+            rigidImpact.impactOccurred(intensity: 0.6)
+            rigidImpact.prepare()
         }
     }
 

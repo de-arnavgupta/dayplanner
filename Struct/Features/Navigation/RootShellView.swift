@@ -175,7 +175,7 @@ struct RootShellView: View {
                 if let task = pendingSingleDeleteTask {
                     modelContext.delete(task)
                     try? modelContext.save()
-                    AudioHapticEngine.shared.playCompletionFeedback()
+                    AudioHapticEngine.shared.playDeleteFeedback()
                 }
                 pendingSingleDeleteTask = nil
             }
@@ -850,15 +850,16 @@ struct RootShellView: View {
             guard let task = allTasks.first(where: { $0.id == taskID }) else { return }
             switch target {
             case .trash:
+                // Hovering the trash already warned; the delete feedback comes from the confirmation.
                 if task.isExternal {
                     task.isHiddenLocally = true
                     try? modelContext.save()
+                    AudioHapticEngine.shared.playDeleteFeedback()
                 } else if task.recurrence != .none {
                     pendingRecurringDeleteTask = task
                 } else {
                     pendingSingleDeleteTask = task
                 }
-                AudioHapticEngine.shared.playCompletionFeedback()
 
             case .timeline(let minute):
                 task.dayKey = targetDayKey
