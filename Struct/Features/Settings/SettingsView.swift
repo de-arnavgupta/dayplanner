@@ -130,7 +130,7 @@ struct SettingsView: View {
                         Stepper("Daily Energy Limit: \(preferences.dailyEnergyLimit) pts", value: $preferences.dailyEnergyLimit, in: 30...250, step: 10)
                     }
                     Toggle("Morning Planning Reminder", isOn: $preferences.morningPlanningEnabled)
-                    Toggle("Overdue Nudge (>3 unfinished)", isOn: $preferences.overdueNudgeEnabled)
+                    Toggle("Remind Me About 4+ Overdue Tasks", isOn: $preferences.overdueNudgeEnabled)
                 }
 
                 Section {
@@ -190,14 +190,14 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Button("Export Data as JSON") {
+                    Button("Export My Data") {
                         if let data = try? BackupExportService.makeExportData(from: fetchAllTasks()) {
                             exportDocument = PlannerBackupDocument(data: data)
                             showExporter = true
                         }
                     }
 
-                    Button("Create Local Backup Now") {
+                    Button("Back Up Now") {
                         createBackupNow()
                     }
 
@@ -206,7 +206,15 @@ struct SettingsView: View {
                             Button {
                                 pendingRestoreURL = url
                             } label: {
-                                Label(BackupExportService.displayName(for: url), systemImage: "clock.arrow.circlepath")
+                                // Restoring replaces every task, so these rows don't look like the plain
+                                // actions above them: ink text, with what a tap does spelled out.
+                                HStack {
+                                    Label(BackupExportService.displayName(for: url), systemImage: "clock.arrow.circlepath")
+                                        .foregroundStyle(StructTheme.inkPrimary)
+                                    Spacer()
+                                    Text("Restore")
+                                        .foregroundStyle(StructTheme.destructiveRed)
+                                }
                             }
                             .accessibilityHint("Restores this backup after asking for confirmation")
                             .confirmationDialog(
@@ -232,12 +240,12 @@ struct SettingsView: View {
                     if let backupStatus {
                         Text(backupStatus)
                     } else if !backups.isEmpty {
-                        Text("Tap a backup to restore it.")
+                        Text("Restoring replaces your current tasks. Struct asks first and keeps a copy.")
                     }
                 }
 
                 Section("Setup") {
-                    Button("Replay Onboarding Flow") {
+                    Button("Show the Welcome Tour Again") {
                         preferences.hasCompletedOnboarding = false
                     }
                 }
