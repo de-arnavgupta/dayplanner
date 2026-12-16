@@ -111,7 +111,16 @@ struct MyApp: App {
             energyImpact: .rechargingHigh
         )
 
-        for t in [allDay, rise, deepWork, walk, windDown] {
+        let inboxIdea = PlannerTask(
+            title: "Call the dentist",
+            iconName: "phone.fill",
+            colorToken: TaskPaletteColor.sky.rawValue,
+            dayKey: nil,
+            startMinuteOfDay: nil,
+            durationMinutes: 30
+        )
+
+        for t in [allDay, rise, deepWork, walk, windDown, inboxIdea] {
             context.insert(t)
         }
         try? context.save()

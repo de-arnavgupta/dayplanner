@@ -282,6 +282,13 @@ nonisolated enum TimelineLayoutEngine {
         }
     }
 
+    /// Default start for a new task created "now": the next quarter hour, never a time already past.
+    nonisolated static func nextStartMinute(after date: Date, step: Int = 15, calendar: Calendar = .current) -> Int {
+        let minute = DayKeyFormatter.minuteOfDay(from: date, calendar: calendar)
+        let roundedUp = ((minute + step - 1) / step) * step
+        return max(0, min(1440 - step, roundedUp))
+    }
+
     nonisolated static func snap(minute: Int, step: Int = 15) -> Int {
         let clamped = max(0, min(1425, minute))
         let remainder = clamped % step

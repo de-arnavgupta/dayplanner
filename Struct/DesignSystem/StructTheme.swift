@@ -2,17 +2,19 @@ import SwiftUI
 import UIKit
 
 enum StructTheme {
-    static let paperCanvas = dynamicColor(lightHex: "FAF7F3", darkHex: "000000")
-    static let elevatedSurface = dynamicColor(lightHex: "FFFFFF", darkHex: "1C1C1E")
-    static let secondarySurface = dynamicColor(lightHex: "F1ECE5", darkHex: "2C2C2E")
-    static let inkPrimary = dynamicColor(lightHex: "1C1B19", darkHex: "F5F5F7")
-    static let inkSecondary = dynamicColor(lightHex: "6E6963", darkHex: "8E8E93")
-    static let inkTertiary = dynamicColor(lightHex: "9F988F", darkHex: "5C5C60")
-    static let spineLine = dynamicColor(lightHex: "E4DDD4", darkHex: "2C2C2E")
-    static let liveIndicator = dynamicColor(lightHex: "E66F5C", darkHex: "F07C6A")
-    static let energyRecharge = dynamicColor(lightHex: "5BA37A", darkHex: "6EC090")
-    static let energyNeutral = dynamicColor(lightHex: "8B8379", darkHex: "8E8E93")
-    static let destructiveRed = dynamicColor(lightHex: "D9534F", darkHex: "FF453A")
+    // Dark values follow the HIG: dimmer, slightly warm base backgrounds with brighter "elevated"
+    // surfaces on top, and label colors that stay legible (>= 4.5:1) without glaring white-on-black.
+    static let paperCanvas = dynamicColor(lightHex: "FAF7F3", darkHex: "121110")
+    static let elevatedSurface = dynamicColor(lightHex: "FFFFFF", darkHex: "1E1D1B")
+    static let secondarySurface = dynamicColor(lightHex: "F1ECE5", darkHex: "2A2826")
+    static let inkPrimary = dynamicColor(lightHex: "1C1B19", darkHex: "ECE9E4")
+    static let inkSecondary = dynamicColor(lightHex: "6E6963", darkHex: "A29D96")
+    static let inkTertiary = dynamicColor(lightHex: "9F988F", darkHex: "726D66")
+    static let spineLine = dynamicColor(lightHex: "E4DDD4", darkHex: "34312D")
+    static let liveIndicator = dynamicColor(lightHex: "E66F5C", darkHex: "E9806F")
+    static let energyRecharge = dynamicColor(lightHex: "5BA37A", darkHex: "6AB389")
+    static let energyNeutral = dynamicColor(lightHex: "8B8379", darkHex: "8F8A83")
+    static let destructiveRed = dynamicColor(lightHex: "D9534F", darkHex: "FF5F57")
 
     static let cardCornerRadius: CGFloat = 20
     static let pillCornerRadius: CGFloat = 14
@@ -79,8 +81,18 @@ struct TaskColorStyle: Sendable {
         }
     }
 
+    /// Task color. In Dark Mode the pastel is dimmed and slightly desaturated so large color
+    /// blocks (spine pills, the editor banner) don't glow against the dark canvas.
     var badgeColor: Color {
-        Color(hex: hex)
+        let base = UIColor(hex: hex)
+        return Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? base.dimmedForDarkMode() : base
+        })
+    }
+
+    /// Foreground for symbols drawn on top of `badgeColor`.
+    func onBadgeColor(colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? Color(red: 0.10, green: 0.09, blue: 0.09) : .white
     }
 
     func spineRemainingOpacity(colorScheme: ColorScheme) -> Double {
@@ -126,6 +138,12 @@ extension Color {
 }
 
 private extension UIColor {
+    func dimmedForDarkMode() -> UIColor {
+        var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard getHue(&h, saturation: &sat, brightness: &b, alpha: &a) else { return self }
+        return UIColor(hue: h, saturation: sat * 0.88, brightness: b * 0.80, alpha: a)
+    }
+
     convenience init(hex: String) {
         let clean = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
         var int: UInt64 = 0
