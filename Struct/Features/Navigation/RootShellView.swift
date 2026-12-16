@@ -61,6 +61,7 @@ struct RootShellView: View {
     @State private var showMonthCalendarSheet = false
     @State private var showPerspectiveSheet = false
     @State private var isPressingFAB = false
+    @State private var isInboxDragInFlight = false
 
     private var preferences: AppPreferences { .shared }
     private var plusFABTip: DragPlusFABTip { DragPlusFABTip() }
@@ -283,47 +284,85 @@ struct RootShellView: View {
 
     @ViewBuilder
     private var compactContent: some View {
-        switch selectedTab {
-        case .inbox:
-            InboxView(
-                dragCoordinator: dragCoordinator,
-                onCreateInboxTask: {
-                    editorPresentation = TaskEditorPresentation(prefilledInbox: true)
-                },
-                onEditTask: { task in
-                    editorPresentation = TaskEditorPresentation(taskID: task.id)
-                },
-                onDropComplete: handleDropResult
-            )
-            .environment(\.floatingChromeClearance, Self.floatingChromeHeight)
-
-        case .timeline:
-            NavigationStack {
-                timelineWorkspace
+        // While a task is being dragged out of the Inbox, the Inbox stays mounted (invisible) under the
+        // timeline so its long-press recognizer keeps tracking the finger after the tab switches.
+        ZStack {
+            if selectedTab == .inbox || isInboxDragInFlight {
+                inboxScreen
+                    .environment(\.floatingChromeClearance, Self.floatingChromeHeight)
+                    .opacity(isInboxDragInFlight ? 0 : 1)
             }
-            .safeAreaPadding(.bottom, Self.floatingChromeHeight)
 
-        case .settings:
-            SettingsView(onSyncTriggered: {
-                Task { await refreshExternalAndNotifications() }
-            })
-            .environment(\.floatingChromeClearance, Self.floatingChromeHeight)
+            if selectedTab == .timeline {
+                NavigationStack {
+                    timelineWorkspace
+                }
+                .safeAreaPadding(.bottom, Self.floatingChromeHeight)
+            }
+
+            if selectedTab == .settings {
+                SettingsView(onSyncTriggered: {
+                    Task { await refreshExternalAndNotifications() }
+                })
+                .environment(\.floatingChromeClearance, Self.floatingChromeHeight)
+            }
+        }
+    }
+
+    private var inboxScreen: some View {
+        InboxView(
+            onCreateInboxTask: {
+                editorPresentation = TaskEditorPresentation(prefilledInbox: true)
+            },
+            onEditTask: { task in
+                editorPresentation = TaskEditorPresentation(taskID: task.id)
+            },
+            onDragTask: handleInboxDrag,
+            onDragTaskEnded: endInboxDrag
+        )
+    }
+
+    private func handleInboxDrag(task: PlannerTask, location: CGPoint) {
+        if !dragCoordinator.isDragging {
+            dragCoordinator.beginTaskDrag(task: task, at: location)
+            isInboxDragInFlight = true
+            // Reveal today's (or the selected) day timeline under the finger, like lifting a card off a stack.
+            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                selectedTab = .timeline
+                perspective = .daily
+            }
+        } else {
+            dragCoordinator.updateDrag(to: location, onSwitchDay: switchDayDuringDrag, onOpenInbox: {})
+        }
+    }
+
+    private func endInboxDrag() {
+        let result = dragCoordinator.endDrag()
+        isInboxDragInFlight = false
+        guard let result, result.1 != .none else {
+            // Released nowhere useful: put the user back where they started.
+            dragCoordinator.cancelDrag()
+            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { selectedTab = .inbox }
+            return
+        }
+        handleDropResult(result)
+        if result.1 == .inbox {
+            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { selectedTab = .inbox }
+        }
+    }
+
+    private func switchDayDuringDrag(_ key: String) {
+        guard let d = DayKeyFormatter.date(from: key) else { return }
+        dateTransitionForward = d >= selectedDate
+        StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+            selectedDate = d
         }
     }
 
     private var regularSplitContent: some View {
         NavigationSplitView {
-            InboxView(
-                dragCoordinator: dragCoordinator,
-                onCreateInboxTask: {
-                    editorPresentation = TaskEditorPresentation(prefilledInbox: true)
-                },
-                onEditTask: { task in
-                    editorPresentation = TaskEditorPresentation(taskID: task.id)
-                },
-                onDropComplete: handleDropResult
-            )
-            .navigationTitle("Inbox")
+            inboxScreen
+                .navigationTitle("Inbox")
         } detail: {
             NavigationStack {
                 timelineWorkspace
@@ -754,14 +793,7 @@ struct RootShellView: View {
                     } else {
                         dragCoordinator.updateDrag(
                             to: drag.location,
-                            onSwitchDay: { key in
-                                if let d = DayKeyFormatter.date(from: key) {
-                                    dateTransitionForward = d >= selectedDate
-                                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                                        selectedDate = d
-                                    }
-                                }
-                            },
+                            onSwitchDay: switchDayDuringDrag,
                             onOpenInbox: {
                                 selectedTab = .inbox
                             }
@@ -939,6 +971,10 @@ struct RootShellView: View {
 
             case .dayChip(let dayKey):
                 task.dayKey = dayKey
+                // An unscheduled (Inbox) task has no time yet; make it an all-day item so it stays visible.
+                if task.startMinuteOfDay == nil && !task.isAllDay {
+                    task.isAllDay = true
+                }
                 if let d = DayKeyFormatter.date(from: dayKey) {
                     selectedDate = d
                 }

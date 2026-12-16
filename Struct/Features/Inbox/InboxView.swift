@@ -2,10 +2,12 @@ import SwiftData
 import SwiftUI
 
 struct InboxView: View {
-    let dragCoordinator: SpatialDragCoordinator
     let onCreateInboxTask: () -> Void
     let onEditTask: (PlannerTask) -> Void
-    let onDropComplete: ((ActiveDragPayload, DragDropTarget)) -> Void
+    /// Long-press + drag on a row: reports the finger in global coordinates so the shell can
+    /// reveal the timeline underneath and schedule the task where it is dropped.
+    let onDragTask: (PlannerTask, CGPoint) -> Void
+    let onDragTaskEnded: () -> Void
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -125,9 +127,11 @@ struct InboxView: View {
                                     .buttonStyle(.plain)
                                 }
                                 .contentShape(Rectangle())
-                                .onTapGesture {
-                                    onEditTask(task)
-                                }
+                                .tapAndLongPressDrag(
+                                    onTap: { onEditTask(task) },
+                                    onDragChanged: { location in onDragTask(task, location) },
+                                    onDragEnded: onDragTaskEnded
+                                )
                                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                     Button {
                                         StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
