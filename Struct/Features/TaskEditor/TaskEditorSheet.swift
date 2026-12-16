@@ -162,17 +162,12 @@ struct TaskEditorSheet: View {
         }
         .onAppear {
             loadInitialValuesIfNeeded()
-        }
-        .task {
-            // Snapshot after the load has settled (colour sync runs in onChange), so only real edits count.
-            try? await Task.sleep(for: .milliseconds(150))
+            // Snapshot straight after loading, so only real edits count. The colour onChange can't
+            // move it: loading sets customColor from the same token, so the hex already matches.
             initialDraftSignature = draftSignature
-        }
-        .task {
             // New tasks start with the keyboard up on the title, like a quick-capture field.
-            guard editingTask == nil else { return }
-            try? await Task.sleep(for: .milliseconds(350))
-            focusedField = .title
+            // Focusing here (not after a delay) means the first keystrokes land.
+            if editingTask == nil { focusedField = .title }
         }
         .onChange(of: title) { _, newValue in
             if !userManuallyPickedIcon && editingTask == nil {
@@ -274,6 +269,8 @@ struct TaskEditorSheet: View {
                     .foregroundStyle(headerTextColor)
                     .submitLabel(.done)
                     .focused($focusedField, equals: .title)
+                    // Ink cursor on the task-colour band, not system blue.
+                    .tint(headerTextColor)
                 }
 
                 if let existing = editingTask {
