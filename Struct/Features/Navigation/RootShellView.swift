@@ -559,7 +559,7 @@ struct RootShellView: View {
                         selectedDate = today
                     }
                 }
-                .tint(accent)
+                .tint(accent.readable())
             }
             // Today is a text action: its own capsule, apart from the symbol buttons.
             if #available(iOS 26.0, *) {
@@ -644,7 +644,7 @@ struct RootShellView: View {
                 let datePart = perspective == .daily
                     ? selectedDate.formatted(.dateTime.day().month(.abbreviated))
                     : selectedDate.formatted(.dateTime.month(.wide))
-                Text("\(Text(datePart).foregroundStyle(StructTheme.inkPrimary)) \(Text(selectedDate.formatted(.dateTime.year())).foregroundStyle(accent))")
+                Text("\(Text(datePart).foregroundStyle(StructTheme.inkPrimary)) \(Text(selectedDate.formatted(.dateTime.year())).foregroundStyle(accent.readable()))")
                     .font(.title3.weight(.bold))
                     .lineLimit(1)
                     // A toolbar title gets only the leftover width and would truncate to "…",

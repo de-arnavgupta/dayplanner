@@ -43,7 +43,7 @@ struct TimelineTaskCardView: View {
                 VStack(alignment: .trailing, spacing: 0) {
                     Text(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))
                         .structText(.caption2, weight: isActiveNow ? .bold : .medium, monospacedDigits: true)
-                        .foregroundStyle(isActiveNow ? StructTheme.liveIndicator : StructTheme.inkTertiary)
+                        .foregroundStyle(isActiveNow ? StructTheme.liveIndicator.readable() : StructTheme.inkTertiary)
 
                     if block.durationMinutes >= 45 && !block.isBookendAnchor {
                         Spacer(minLength: 4)
@@ -78,7 +78,7 @@ struct TimelineTaskCardView: View {
                     if block.isOverlapping && !block.isCompleted {
                         Label("Tasks are overlapping", systemImage: "exclamationmark.circle.fill")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(StructTheme.liveIndicator)
+                            .foregroundStyle(StructTheme.liveIndicator.readable())
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(StructTheme.liveIndicator.opacity(0.14), in: .capsule)

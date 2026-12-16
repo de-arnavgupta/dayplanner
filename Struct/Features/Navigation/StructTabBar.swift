@@ -54,7 +54,7 @@ struct StructTabBar: View {
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 }
             }
-            .foregroundStyle(isSelected || isDragHover ? accent : StructTheme.inkPrimary)
+            .foregroundStyle(isSelected || isDragHover ? accent.readable() : StructTheme.inkPrimary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 if isSelected || isDragHover {

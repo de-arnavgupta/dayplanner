@@ -218,7 +218,8 @@ struct ReplanSheetView: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 13)
-                .background(color, in: .rect(cornerRadius: 14, style: .continuous))
+                // Deepened just enough for the white label to read on sage, sky and the rest.
+                .background(color.readable(against: .white), in: .rect(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
     }

@@ -413,7 +413,7 @@ private struct JumpToNowButton: View {
                     Text("Now")
                         .structText(.caption, weight: .bold)
                 }
-                .foregroundStyle(StructTheme.liveIndicator)
+                .foregroundStyle(StructTheme.liveIndicator.readable())
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .adaptiveGlass(in: Capsule(), interactive: true)

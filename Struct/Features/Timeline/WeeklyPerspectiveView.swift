@@ -99,14 +99,14 @@ struct WeeklyPerspectiveView: View {
                     VStack(spacing: 4) {
                         Text(day.formatted(.dateTime.weekday(.abbreviated)))
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(isToday ? accent : StructTheme.inkSecondary)
+                            .foregroundStyle(isToday ? accent.readable() : StructTheme.inkSecondary)
 
                         Text(day.formatted(.dateTime.day()))
                             .font(.subheadline.weight(isSelected || isToday ? .bold : .semibold).monospacedDigit())
                             .foregroundStyle(
                                 isSelected
                                     ? StructTheme.paperCanvas
-                                    : (isToday ? accent : StructTheme.inkPrimary)
+                                    : (isToday ? accent.readable() : StructTheme.inkPrimary)
                             )
                             .frame(width: 28, height: 28)
                             .background {

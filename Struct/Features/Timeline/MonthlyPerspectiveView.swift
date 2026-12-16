@@ -23,7 +23,7 @@ struct MonthlyPerspectiveView: View {
         ScrollView {
             VStack(spacing: 16) {
                 HStack {
-                    let year = Text(firstOfMonth.formatted(.dateTime.year())).foregroundStyle(accent)
+                    let year = Text(firstOfMonth.formatted(.dateTime.year())).foregroundStyle(accent.readable())
                     Text("\(firstOfMonth.formatted(.dateTime.month(.wide))) \(year)")
                         .foregroundStyle(StructTheme.inkPrimary)
                         .font(.title3.weight(.bold))
@@ -87,7 +87,7 @@ struct MonthlyPerspectiveView: View {
                                         .foregroundStyle(
                                             isSelected
                                                 ? StructTheme.paperCanvas
-                                                : (isToday ? accent : StructTheme.inkPrimary)
+                                                : (isToday ? accent.readable() : StructTheme.inkPrimary)
                                         )
                                         .frame(width: 28, height: 28)
                                         .background {

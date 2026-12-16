@@ -931,3 +931,19 @@ private extension JSONDecoder {
         return decoder
     }
 }
+
+@Test("Readable accents reach 4.5:1 on the canvas in both appearances, and white reads on deepened fills")
+func readableAccentsMeetContrast() {
+    let light = UITraitCollection(userInterfaceStyle: .light)
+    let dark = UITraitCollection(userInterfaceStyle: .dark)
+    for palette in TaskPaletteColor.allCases {
+        let accent = TaskColorStyle(token: palette.rawValue).badgeColor
+        for traits in [light, dark] {
+            let text = UIColor(accent.readable()).resolvedColor(with: traits)
+            let canvas = UIColor(StructTheme.paperCanvas).resolvedColor(with: traits)
+            #expect(text.contrastRatio(with: canvas) >= 4.5, "\(palette) text in \(traits.userInterfaceStyle == .dark ? "dark" : "light")")
+        }
+        let fill = UIColor(palette.baseColor.readable(against: .white)).resolvedColor(with: light)
+        #expect(fill.contrastRatio(with: .white) >= 4.5, "white on \(palette)")
+    }
+}

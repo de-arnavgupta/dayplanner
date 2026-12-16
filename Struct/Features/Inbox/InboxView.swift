@@ -192,7 +192,7 @@ struct InboxView: View {
                     Button("Clear") { isConfirmingClearCompleted = true }
                         .font(.subheadline.weight(.semibold))
                         .textCase(nil)
-                        .tint(accent)
+                        .tint(accent.readable())
                         .accessibilityLabel("Clear completed tasks")
                         // Attached here so on iPad and iOS 26 the dialog points at Clear.
                         .confirmationDialog(

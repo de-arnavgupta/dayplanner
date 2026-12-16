@@ -96,7 +96,7 @@ struct AllDayStripView: View {
                                 Text("Drop for All-Day")
                                     .structText(.caption, weight: .semibold)
                             }
-                            .foregroundStyle(accent)
+                            .foregroundStyle(accent.readable())
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
                             .background(accent.opacity(0.14), in: .capsule)
