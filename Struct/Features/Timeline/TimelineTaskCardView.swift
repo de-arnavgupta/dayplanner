@@ -89,7 +89,7 @@ struct TimelineTaskCardView: View {
                                     HStack(spacing: 2) {
                                         Text(block.energyPoints > 0 ? "-\(block.energyPoints)" : "+\(abs(block.energyPoints))")
                                         Image(systemName: "bolt.fill")
-                                            .font(.system(size: 8, weight: .bold))
+                                            .imageScale(.small)
                                     }
                                     .font(.caption2.weight(.bold).monospacedDigit())
                                     .foregroundStyle(block.energyPoints > 0 ? StructTheme.liveIndicator : StructTheme.energyRecharge)
@@ -195,11 +195,12 @@ struct TimelineTaskCardView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "checklist")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.caption2.weight(.semibold))
                                 Text("\(completedCount)/\(subtasks.count)")
                                     .structText(.caption2, weight: .semibold, monospacedDigits: true)
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 9, weight: .bold))
+                                    .font(.caption2.weight(.bold))
+                                    .imageScale(.small)
                                     .rotationEffect(.degrees(areSubtasksExpanded ? 90 : 0))
                             }
                             .foregroundStyle(StructTheme.inkSecondary)
@@ -219,7 +220,7 @@ struct TimelineTaskCardView: View {
                                     } label: {
                                         HStack(spacing: 7) {
                                             Image(systemName: sub.isCompleted ? "checkmark.circle.fill" : "circle")
-                                                .font(.system(size: 14, weight: .semibold))
+                                                .font(.subheadline.weight(.semibold))
                                                 .foregroundStyle(sub.isCompleted ? style.badgeColor : StructTheme.inkTertiary)
                                             Text(sub.title)
                                                 .structText(.caption, weight: .medium)
