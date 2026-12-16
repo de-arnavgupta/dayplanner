@@ -31,26 +31,30 @@ struct MonthlyPerspectiveView: View {
 
                     Spacer()
 
-                    HStack(spacing: 10) {
+                    HStack(spacing: 0) {
                         Button {
                             AudioHapticEngine.shared.playSelectionTick()
                             displayedMonthOffset -= 1
                         } label: {
                             Image(systemName: "chevron.left")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.body.weight(.semibold))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
-                        .nativeSecondaryButton()
-                        .controlSize(.small)
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Previous month")
 
                         Button {
                             AudioHapticEngine.shared.playSelectionTick()
                             displayedMonthOffset += 1
                         } label: {
                             Image(systemName: "chevron.right")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.body.weight(.semibold))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
-                        .nativeSecondaryButton()
-                        .controlSize(.small)
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Next month")
                     }
                 }
                 .padding(.horizontal, 4)
@@ -183,10 +187,8 @@ struct MonthCalendarSheet: View {
                         dismiss()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.subheadline.weight(.semibold))
                     }
-                    .nativeSecondaryButton()
-                    .controlSize(.small)
+                    .accessibilityLabel("Close")
                 }
             }
         }

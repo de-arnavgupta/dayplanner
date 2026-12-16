@@ -566,7 +566,9 @@ struct TaskEditorSheet: View {
                                             AudioHapticEngine.shared.playSelectionTick()
                                             durationMinutes = Double(preset)
                                         }
-                                        .nativeProminentButton(tint: accent)
+                                        .buttonStyle(.borderedProminent)
+                                        .buttonBorderShape(.capsule)
+                                        .tint(accent)
                                         .controlSize(.small)
                                     } else {
                                         Button(DayKeyFormatter.formatDuration(minutes: preset)) {
