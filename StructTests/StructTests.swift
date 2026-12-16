@@ -856,6 +856,26 @@ struct StructDomainTests {
         #expect(Array(schedule.entries(from: base + 900, mode: .normal).prefix(5)) == [base + 900])
     }
 
+    @Test("Calendar dots show each day's task colours once, leaving out bookends")
+    func dotColorTokensPerDay() {
+        let calendar = Calendar(identifier: .gregorian)
+        let monday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 12))!
+        let tuesday = calendar.date(byAdding: .day, value: 1, to: monday)!
+        let mondayKey = DayKeyFormatter.string(from: monday, calendar: calendar)
+        let tuesdayKey = DayKeyFormatter.string(from: tuesday, calendar: calendar)
+
+        let tasks = [
+            PlannerTask(title: "a", colorToken: "coral", dayKey: mondayKey, startMinuteOfDay: 540),
+            PlannerTask(title: "b", colorToken: "coral", dayKey: mondayKey, startMinuteOfDay: 600),
+            PlannerTask(title: "c", colorToken: "sky", dayKey: tuesdayKey, startMinuteOfDay: 600),
+            PlannerTask(title: "daily", colorToken: "sage", dayKey: mondayKey, startMinuteOfDay: 480, recurrence: .daily),
+            PlannerTask(title: "wake", colorToken: "butter", dayKey: mondayKey, startMinuteOfDay: 420, isBookendAnchor: true, recurrence: .daily)
+        ]
+        let dots = TimelineLayoutEngine.dotColorTokens(for: [monday, tuesday], tasks: tasks, calendar: calendar)
+        #expect(dots[mondayKey] == ["coral", "sage"])
+        #expect(dots[tuesdayKey] == ["sky", "sage"])
+    }
+
     @Test("New tasks default to the next quarter hour, never a time already past")
     func nextStartMinuteRoundsUp() {
         var calendar = Calendar(identifier: .gregorian)

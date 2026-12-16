@@ -56,6 +56,7 @@ struct WeekHeaderStripView: View {
     private func weekRow(forOffset offset: Int) -> some View {
         let baseWeekStart = calendar.date(byAdding: .weekOfYear, value: offset, to: weekStart(for: Date())) ?? Date()
         let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: baseWeekStart) }
+        let dotTokens = TimelineLayoutEngine.dotColorTokens(for: days, tasks: allTasks, calendar: calendar)
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         return HStack(spacing: 4) {
@@ -64,7 +65,7 @@ struct WeekHeaderStripView: View {
                 let isSelected = calendar.isDate(day, inSameDayAs: selectedDate)
                 let isToday = calendar.isDateInToday(day)
                 let isHoveredForDrop = dragCoordinator.hoveredDayKey == dayKey
-                let dotColors = dayDotColors(for: day)
+                let dotColors = (dotTokens[dayKey] ?? []).map { TaskColorStyle(token: $0).badgeColor }
 
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
@@ -164,12 +165,4 @@ struct WeekHeaderStripView: View {
         calendar.dateInterval(of: .weekOfYear, for: date)?.start ?? calendar.startOfDay(for: date)
     }
 
-    private func dayDotColors(for date: Date) -> [Color] {
-        let matches = allTasks.filter { !$0.isBookendAnchor && $0.occurs(on: date, calendar: calendar) }
-        var seen: [String] = []
-        for task in matches where !seen.contains(task.colorToken) {
-            seen.append(task.colorToken)
-        }
-        return seen.map { TaskColorStyle(token: $0).badgeColor }
-    }
 }
