@@ -15,6 +15,9 @@ struct SettingsView: View {
     @State private var showExporter = false
     @State private var backups: [URL] = BackupExportService.listLocalBackups()
     @State private var statusBanner: String?
+    @State private var pendingRestoreURL: URL?
+    @State private var backupStatus: String?
+    @Environment(\.floatingChromeClearance) private var floatingChromeClearance
     @State private var selectedAppIcon: String? = UIApplication.shared.alternateIconName
 
     var body: some View {
@@ -134,7 +137,7 @@ struct SettingsView: View {
                     Text("One-way import only: external events appear on your timeline and can be hidden locally without changing your source calendars.")
                 }
 
-                Section("Backups & Data") {
+                Section {
                     Button("Export Data as JSON") {
                         if let data = try? BackupExportService.makeExportData(from: allTasks) {
                             exportDocument = PlannerBackupDocument(data: data)
@@ -143,18 +146,41 @@ struct SettingsView: View {
                     }
 
                     Button("Create Local Backup Now") {
-                        BackupExportService.writeDailyBackupIfNeeded(tasks: allTasks, retentionCount: preferences.backupRetentionCount)
-                        backups = BackupExportService.listLocalBackups()
-                        statusBanner = "Saved daily backup snapshot."
+                        createBackupNow()
                     }
 
                     if !backups.isEmpty {
                         ForEach(backups, id: \.self) { url in
-                            Button("Restore \(url.lastPathComponent)") {
-                                try? BackupExportService.restoreBackup(from: url, into: modelContext)
-                                statusBanner = "Restored backup."
+                            Button {
+                                pendingRestoreURL = url
+                            } label: {
+                                Label(BackupExportService.displayName(for: url), systemImage: "clock.arrow.circlepath")
+                            }
+                            .accessibilityHint("Restores this backup after asking for confirmation")
+                            .confirmationDialog(
+                                "Restore this backup?",
+                                isPresented: Binding(
+                                    get: { pendingRestoreURL == url },
+                                    set: { if !$0 { pendingRestoreURL = nil } }
+                                ),
+                                titleVisibility: .visible
+                            ) {
+                                Button("Replace My Tasks", role: .destructive) {
+                                    restore(from: url)
+                                }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("Your current tasks will be replaced by \"\(BackupExportService.displayName(for: url))\". Calendar and Reminders items are kept. A copy of your current tasks is saved first, so you can switch back from this list.")
                             }
                         }
+                    }
+                } header: {
+                    Text("Backups & Data")
+                } footer: {
+                    if let backupStatus {
+                        Text(backupStatus)
+                    } else if !backups.isEmpty {
+                        Text("Tap a backup to restore it.")
                     }
                 }
 
@@ -172,6 +198,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            .contentMargins(.bottom, floatingChromeClearance, for: .scrollContent)
             .navigationTitle("Settings")
             .fileExporter(
                 isPresented: $showExporter,
@@ -180,6 +207,41 @@ struct SettingsView: View {
                 defaultFilename: "struct-backup-\(DayKeyFormatter.string(from: Date()))"
             ) { _ in }
         }
+    }
+
+    private func restore(from url: URL) {
+        do {
+            try BackupExportService.restoreBackupSafely(
+                from: url,
+                into: modelContext,
+                retentionCount: preferences.backupRetentionCount
+            )
+            backupStatus = "Restored \"\(BackupExportService.displayName(for: url))\". Your previous tasks were saved to the list above."
+            AudioHapticEngine.shared.playCompletionFeedback()
+        } catch {
+            backupStatus = "Couldn't restore backup: \(error.localizedDescription)"
+        }
+        backups = BackupExportService.listLocalBackups()
+        pendingRestoreURL = nil
+    }
+
+    private func createBackupNow() {
+        guard let directory = BackupExportService.backupsDirectory else {
+            backupStatus = "Couldn't find the backups folder."
+            return
+        }
+        do {
+            // Always writes (overwriting today's file) so the message below is true.
+            try BackupExportService.writeSnapshot(
+                tasks: allTasks,
+                name: "\(BackupExportService.dailyBackupPrefix)\(DayKeyFormatter.string(from: Date()))",
+                in: directory
+            )
+            backupStatus = "Saved a backup of your current tasks."
+        } catch {
+            backupStatus = "Couldn't save backup: \(error.localizedDescription)"
+        }
+        backups = BackupExportService.listLocalBackups()
     }
 
     private func applyAlternateIcon(_ option: AlternateAppIcon) {
