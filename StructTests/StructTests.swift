@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
 @testable import Struct
 
@@ -833,6 +834,17 @@ struct StructDomainTests {
 
         task.deleteRecurring(.entireSeries, on: monday, in: context, calendar: calendar)
         #expect(try context.fetch(FetchDescriptor<PlannerTask>()).isEmpty)
+    }
+
+    @Test("A timeline row ticks only while now is inside it")
+    func rowScheduleTicksOnlyInsideItsSpan() {
+        let base = Date(timeIntervalSinceReferenceDate: 0)
+        let schedule = RowSpanSchedule(start: base + 600, end: base + 660)
+        // Before it starts: now, then the start, then every 15s to the end, then nothing.
+        let entries = Array(schedule.entries(from: base, mode: .normal).prefix(20))
+        #expect(entries == [base, base + 600, base + 615, base + 630, base + 645, base + 660])
+        // Already over: a single entry and no more ticks.
+        #expect(Array(schedule.entries(from: base + 900, mode: .normal).prefix(5)) == [base + 900])
     }
 
     @Test("New tasks default to the next quarter hour, never a time already past")
