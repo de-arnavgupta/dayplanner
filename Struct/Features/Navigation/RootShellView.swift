@@ -171,7 +171,6 @@ struct RootShellView: View {
                         }
                     }
                 ),
-                perspective: $perspective,
                 allTasks: allTasks
             )
             .structSheetTint()
@@ -441,6 +440,23 @@ struct RootShellView: View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         return VStack(spacing: 0) {
+            // The one place to switch between day, week and month, always in view. (Pulling the day
+            // down still zooms out to the week.)
+            Picker("View", selection: Binding(
+                get: { perspective },
+                set: { mode in
+                    AudioHapticEngine.shared.playSelectionTick()
+                    StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) { perspective = mode }
+                }
+            )) {
+                ForEach(TimelinePerspective.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 8)
 
             if perspective == .daily {
                 WeekHeaderStripView(
@@ -617,20 +633,18 @@ struct RootShellView: View {
                 }
             }
 
-            timelineOptionsMenu
+            // Density only changes the day timeline, so the menu leaves with it. That also leaves
+            // room for Today and energy beside the longer month title.
+            if perspective == .daily {
+                timelineOptionsMenu
+            }
         }
     }
 
-    /// The ••• menu: view perspective and density. A system Menu in the toolbar gets glass and 44pt for free.
+    /// The ••• menu: how much each card on the day timeline shows. A system Menu in the toolbar gets
+    /// glass and 44pt for free.
     private var timelineOptionsMenu: some View {
-        // Inline pickers: the system draws the checkmark and VoiceOver reads "selected".
-        let perspectiveBinding = Binding(
-            get: { perspective },
-            set: { mode in
-                AudioHapticEngine.shared.playSelectionTick()
-                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) { perspective = mode }
-            }
-        )
+        // An inline picker: the system draws the checkmark and VoiceOver reads "selected".
         let densityBinding = Binding(
             get: { preferences.densityMode },
             set: { mode in
@@ -639,15 +653,6 @@ struct RootShellView: View {
             }
         )
         return Menu {
-            Section("Perspective") {
-                Picker("Perspective", selection: perspectiveBinding) {
-                    ForEach(TimelinePerspective.allCases) { mode in
-                        Label(mode.displayName, systemImage: iconForPerspective(mode)).tag(mode)
-                    }
-                }
-                .pickerStyle(.inline)
-            }
-
             Section("Timeline Density") {
                 Picker("Timeline Density", selection: densityBinding) {
                     ForEach(TimelineDensityMode.allCases) { mode in
@@ -657,10 +662,10 @@ struct RootShellView: View {
                 .pickerStyle(.inline)
             }
         } label: {
-            Label("Options", systemImage: "ellipsis")
+            Label("Timeline Density", systemImage: "ellipsis")
         }
         .tint(StructTheme.inkPrimary)
-        .accessibilityLabel("Timeline view and layout options")
+        .accessibilityLabel("Timeline density")
     }
 
     private func dateTitleButton(accent: Color) -> some View {
@@ -690,13 +695,6 @@ struct RootShellView: View {
         .accessibilityLabel("Choose date, currently \(selectedDate.formatted(.dateTime.day().month(.wide).year()))")
     }
 
-    private func iconForPerspective(_ mode: TimelinePerspective) -> String {
-        switch mode {
-        case .daily: "calendar.day.timeline.left"
-        case .weekly: "calendar"
-        case .monthly: "calendar.circle"
-        }
-    }
 
     /// "Moved to 08:00 · Undo" after a drop or delete, above the bar.
     @ViewBuilder
