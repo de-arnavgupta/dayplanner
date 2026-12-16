@@ -54,6 +54,8 @@ struct TaskEditorSheet: View {
     @State private var showDeleteConfirmation = false
     @State private var showFocusCover = false
     @State private var hasLoaded = false
+    /// Done-ness is part of the draft like every other field: Cancel undoes it, Done saves it.
+    @State private var isCompletedDraft = false
     @State private var detectedParse: ParsedTaskDetails?
     /// The parse the person waved away with ×. A different parse (after more typing) shows again.
     @State private var dismissedParse: ParsedTaskDetails?
@@ -254,12 +256,15 @@ struct TaskEditorSheet: View {
                     .tint(headerTextColor)
                 }
 
-                if let existing = editingTask {
-                    let completed = existing.isCompleted(on: DayKeyFormatter.string(from: selectedDate))
+                if editingTask != nil {
+                    let completed = isCompletedDraft
                     Button {
-                        existing.toggleCompleted(on: DayKeyFormatter.string(from: selectedDate))
-                        try? modelContext.save()
-                        AudioHapticEngine.shared.playCompletionFeedback()
+                        isCompletedDraft.toggle()
+                        if isCompletedDraft {
+                            AudioHapticEngine.shared.playCompletionFeedback()
+                        } else {
+                            AudioHapticEngine.shared.playSelectionTick()
+                        }
                     } label: {
                         Circle()
                             .strokeBorder(headerTextColor.opacity(0.65), lineWidth: 1.8)
@@ -272,8 +277,11 @@ struct TaskEditorSheet: View {
                                         .foregroundStyle(accent)
                                 }
                             }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(.circle)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(completed ? "Mark incomplete" : "Mark complete")
                 }
             }
 
@@ -854,7 +862,7 @@ struct TaskEditorSheet: View {
             "\(Calendar.current.component(.hour, from: startTime)):\(Calendar.current.component(.minute, from: startTime))",
             "\(Int(durationMinutes))", subtasks, newSubtaskTitle,
             "\(alertAtStart)\(alertAtEnd)\(alert5MinBefore)\(alert15MinBefore)",
-            "\(recurrence)", "\(energyImpact)"
+            "\(recurrence)", "\(energyImpact)", "\(isCompletedDraft)"
         ].joined(separator: "\u{1F}")
     }
 
@@ -945,6 +953,10 @@ struct TaskEditorSheet: View {
                 durationMinutes = Double(max(5, presentation.prefilledDuration))
             }
         }
+
+        if let existing = editingTask {
+            isCompletedDraft = existing.isCompleted(on: DayKeyFormatter.string(from: selectedDate))
+        }
     }
 
     private func appendNewSubtask() {
@@ -990,6 +1002,12 @@ struct TaskEditorSheet: View {
         task.energyImpact = scheduleMode == .timeline ? energyImpact : .neutral
         task.alertOffsets = offsets
         task.alertAtEnd = scheduleMode == .timeline ? alertAtEnd : false
+        if editingTask != nil {
+            let completionKey = DayKeyFormatter.string(from: selectedDate)
+            if task.isCompleted(on: completionKey) != isCompletedDraft {
+                task.toggleCompleted(on: completionKey)
+            }
+        }
 
         for existingSub in task.subtasks {
             modelContext.delete(existingSub)
