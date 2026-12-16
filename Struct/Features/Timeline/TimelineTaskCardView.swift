@@ -8,6 +8,8 @@ struct TimelineTaskCardView: View {
     let isActiveNow: Bool
     let progress: Double
     let isBeingDragged: Bool
+    /// A drag is hovering over this task's time: it shifts aside (or highlights, with Reduce Motion).
+    var isNudgedByDrop: Bool = false
     var isSubtaskDropEligible: Bool = false
     var isSubtaskDropTargeted: Bool = false
     var onSubtaskDropFrameChanged: (CGRect?) -> Void = { _ in }
@@ -328,6 +330,15 @@ struct TimelineTaskCardView: View {
         }
         .padding(.trailing, 16)
         .padding(.leading, density == .minimal ? 10 : 8)
+        .background {
+            if isNudgedByDrop && reduceMotion {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(style.badgeColor.opacity(0.14))
+                    .padding(.horizontal, 4)
+            }
+        }
+        .offset(y: isNudgedByDrop && !reduceMotion ? 10 : 0)
+        .animation(reduceMotion ? nil : StructMotion.bouncy, value: isNudgedByDrop)
     }
 
     private func captionLine(clampedProgress: Double) -> String {
