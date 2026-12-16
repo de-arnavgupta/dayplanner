@@ -312,9 +312,10 @@ struct WeekTimeScale: Equatable {
 
     init(blocks: [(startMinute: Int, durationMinutes: Int)], wakeMinute: Int, sleepMinute: Int) {
         let earliest = blocks.map(\.startMinute).min() ?? wakeMinute
-        let latest = blocks.map(\.startMinute).max() ?? sleepMinute
+        let bedtime = DayWindow.sleepMinuteAfterWake(wake: wakeMinute, sleep: sleepMinute)
+        let latest = blocks.map(\.startMinute).max() ?? bedtime
         startMinute = max(0, min(wakeMinute, earliest))
-        endMinute = min(24 * 60, max(sleepMinute, latest) + 30)
+        endMinute = min(24 * 60, max(bedtime, latest) + 30)
         var busy = Set<Int>()
         for block in blocks {
             let end = block.startMinute + max(1, block.durationMinutes)

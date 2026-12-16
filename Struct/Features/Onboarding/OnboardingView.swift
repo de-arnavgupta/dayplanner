@@ -115,7 +115,7 @@ struct OnboardingView: View {
 
     private var bookendsStep: some View {
         let wakeMinute = DayKeyFormatter.minuteOfDay(from: wakeDate)
-        let sleepMinute = max(wakeMinute + 120, DayKeyFormatter.minuteOfDay(from: sleepDate))
+        let sleepMinute = DayWindow.normalizedSleepMinute(wake: wakeMinute, sleep: DayKeyFormatter.minuteOfDay(from: sleepDate))
 
         return VStack(spacing: 0) {
             ScrollView {
@@ -432,7 +432,7 @@ struct OnboardingView: View {
 
     private func completeOnboarding() {
         let wakeMinute = DayKeyFormatter.minuteOfDay(from: wakeDate)
-        let sleepMinute = max(wakeMinute + 120, DayKeyFormatter.minuteOfDay(from: sleepDate))
+        let sleepMinute = DayWindow.normalizedSleepMinute(wake: wakeMinute, sleep: DayKeyFormatter.minuteOfDay(from: sleepDate))
 
         preferences.wakeMinuteOfDay = wakeMinute
         preferences.sleepMinuteOfDay = sleepMinute
@@ -462,7 +462,7 @@ struct OnboardingView: View {
                 iconName: "moon.stars.fill",
                 colorToken: TaskPaletteColor.lavender.rawValue,
                 dayKey: todayKey,
-                startMinuteOfDay: sleepMinute,
+                startMinuteOfDay: DayWindow.windDownStartMinute(wake: wakeMinute, sleep: sleepMinute),
                 durationMinutes: 30,
                 isBookendAnchor: true,
                 recurrence: .daily,

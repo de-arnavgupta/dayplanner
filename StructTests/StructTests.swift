@@ -682,9 +682,20 @@ struct StructDomainTests {
         let exactlyFits = SpatialDragCoordinator.clampToDayWindow(minute: 1320, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
         #expect(exactlyFits.minute == 1320 && exactlyFits.edge == nil)
 
-        // An overnight window (bed before wake) is left alone.
-        let overnight = SpatialDragCoordinator.clampToDayWindow(minute: 120, durationMinutes: 30, wakeMinute: 600, sleepMinute: 120)
-        #expect(overnight.minute == 120 && overnight.edge == nil)
+        // A bedtime after midnight (0:30) holds drops at the end of the day, and still at wake-up.
+        let lateNight = SpatialDragCoordinator.clampToDayWindow(minute: 1430, durationMinutes: 30, wakeMinute: 420, sleepMinute: 30)
+        #expect(lateNight.minute == 1410 && lateNight.edge == .sleep)
+        let beforeWake = SpatialDragCoordinator.clampToDayWindow(minute: 120, durationMinutes: 30, wakeMinute: 420, sleepMinute: 30)
+        #expect(beforeWake.minute == 420 && beforeWake.edge == .wake)
+        let evening = SpatialDragCoordinator.clampToDayWindow(minute: 1320, durationMinutes: 60, wakeMinute: 420, sleepMinute: 30)
+        #expect(evening.minute == 1320 && evening.edge == nil)
+
+        // Onboarding keeps a bedtime after midnight as chosen, and Wind Down closes the day.
+        #expect(DayWindow.normalizedSleepMinute(wake: 420, sleep: 30) == 30)
+        #expect(DayWindow.normalizedSleepMinute(wake: 420, sleep: 480) == 540)
+        #expect(DayWindow.windDownStartMinute(wake: 420, sleep: 30) == 1410)
+        #expect(DayWindow.windDownStartMinute(wake: 420, sleep: 1380) == 1380)
+        #expect(WeekTimeScale(blocks: [], wakeMinute: 420, sleepMinute: 30).endMinute == 1440)
     }
 
     @Test("A drop flags the task whose time it would overlap, ignoring the dragged task")

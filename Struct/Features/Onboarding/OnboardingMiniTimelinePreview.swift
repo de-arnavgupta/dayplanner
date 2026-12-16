@@ -9,7 +9,8 @@ struct OnboardingMiniTimelinePreview: View {
 
     var body: some View {
         let accentStyle = TaskColorStyle(token: accentToken)
-        let freeMinutes = max(60, sleepMinute - wakeMinute - 60)
+        let bedtime = DayWindow.sleepMinuteAfterWake(wake: wakeMinute, sleep: sleepMinute)
+        let freeMinutes = max(60, bedtime - wakeMinute - 60)
 
         VStack(alignment: .leading, spacing: 10) {
             previewAnchorRow(

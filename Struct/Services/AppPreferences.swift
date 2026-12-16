@@ -116,3 +116,25 @@ final class AppPreferences {
         self.sleepMinuteOfDay = defaults.object(forKey: "sleepMinuteOfDay") as? Int ?? 1380
     }
 }
+
+/// Wake-up and bedtime as minutes of the day. A bedtime at or before wake-up is after midnight
+/// (wake 7:00, bed 0:30), not a day two hours long.
+nonisolated enum DayWindow {
+    static let minimumAwakeMinutes = 120
+
+    /// Bedtime counted from the start of the wake-up day: past 1440 when it's after midnight.
+    static func sleepMinuteAfterWake(wake: Int, sleep: Int) -> Int {
+        sleep <= wake ? sleep + 1440 : sleep
+    }
+
+    /// The bedtime to store: as chosen, but at least two hours after wake-up, counting past midnight.
+    static func normalizedSleepMinute(wake: Int, sleep: Int) -> Int {
+        max(wake + minimumAwakeMinutes, sleepMinuteAfterWake(wake: wake, sleep: sleep)) % 1440
+    }
+
+    /// Where the Wind Down block starts: at bedtime, kept inside the day, so a bedtime after
+    /// midnight gives the day's last half hour rather than 0:30 at the start of the day.
+    static func windDownStartMinute(wake: Int, sleep: Int, durationMinutes: Int = 30) -> Int {
+        min(sleepMinuteAfterWake(wake: wake, sleep: sleep), 1440 - durationMinutes)
+    }
+}
