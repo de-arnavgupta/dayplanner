@@ -161,13 +161,21 @@ nonisolated enum TimelineLayoutEngine {
         return base + subtaskBonus
     }
 
-    nonisolated static func gapHeight(durationMinutes: Int) -> CGFloat {
-        max(46, min(116, 32 + CGFloat(durationMinutes) * 0.35))
+    /// While dragging, free time opens up to true scale so each point is about a minute: a 10-hour
+    /// gap drawn 116pt tall would otherwise move a dragged task by ~5 minutes per point.
+    static let dragGapPointsPerMinute: CGFloat = 1.0
+    static let dragGapMaxHeight: CGFloat = 720
+
+    nonisolated static func gapHeight(durationMinutes: Int, expandedForDrag: Bool = false) -> CGFloat {
+        let resting = max(46, min(116, 32 + CGFloat(durationMinutes) * 0.35))
+        guard expandedForDrag else { return resting }
+        return max(resting, min(dragGapMaxHeight, CGFloat(durationMinutes) * dragGapPointsPerMinute))
     }
 
     nonisolated static func buildSlots(
         blocks: [TimelineRenderBlock],
-        includeGaps: Bool = true
+        includeGaps: Bool = true,
+        expandedForDrag: Bool = false
     ) -> [TimelineSlot] {
         let sorted = blocks.sorted {
             if $0.startMinute == $1.startMinute {
@@ -187,7 +195,7 @@ nonisolated enum TimelineLayoutEngine {
                         id: "\(previousEnd)-\(block.startMinute)",
                         startMinute: previousEnd,
                         durationMinutes: gapDuration,
-                        height: gapHeight(durationMinutes: gapDuration)
+                        height: gapHeight(durationMinutes: gapDuration, expandedForDrag: expandedForDrag)
                     )
                     result.append(.gap(gap))
                 }
@@ -206,8 +214,15 @@ nonisolated enum TimelineLayoutEngine {
     /// Slots carrying the heights their rows were really drawn at (a card grows past its estimate when
     /// its title wraps or it shows subtasks), so minute <-> position conversions match the screen.
     /// Rows not measured yet (off screen) keep their estimate.
-    nonisolated static func applyingMeasuredHeights(_ slots: [TimelineSlot], _ heights: [String: CGFloat]) -> [TimelineSlot] {
+    /// Gaps can skip measurement (`measuringGaps: false`) while they're changing size for a drag:
+    /// their computed height is exact, and a measurement taken mid-animation would be stale.
+    nonisolated static func applyingMeasuredHeights(
+        _ slots: [TimelineSlot],
+        _ heights: [String: CGFloat],
+        measuringGaps: Bool = true
+    ) -> [TimelineSlot] {
         slots.map { slot in
+            if !measuringGaps, case .gap = slot { return slot }
             guard let measured = heights[slot.id], abs(measured - slot.height) > 0.5 else { return slot }
             return slot.withHeight(measured)
         }

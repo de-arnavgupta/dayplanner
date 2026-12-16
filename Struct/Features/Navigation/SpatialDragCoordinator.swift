@@ -125,12 +125,16 @@ final class SpatialDragCoordinator {
     var hoveredOccupiedTaskID: UUID?
 
     private var lastSnappedMinute: Int?
-    /// For a task picked up off the timeline: how far below its start the finger grabbed it, so the
+    /// For a task picked up off the timeline: how many minutes into it the finger grabbed it, so the
     /// task keeps its place under the finger and a drop without moving lands back at its own time.
-    private var grabOffsetY: CGFloat?
+    /// Kept in minutes, not points, because free time opens up to true scale once the drag starts.
+    private var grabOffsetMinutes: Int?
     /// The picked-up task's own start: a drop within a couple of minutes of it sticks to it exactly,
     /// even when that time isn't on the 5-minute grid (21:02 stays 21:02).
     private var originalStartMinute: Int?
+    /// The minute last under the finger over the timeline, kept after the drop so the timeline can
+    /// hold that spot still while free time closes up again.
+    @ObservationIgnored private(set) var lastFingerMinute: Double?
     private var dayHoverTask: Task<Void, Never>?
     private var inboxTabHoverTask: Task<Void, Never>?
     private var timelineTabHoverTask: Task<Void, Never>?
@@ -203,16 +207,27 @@ final class SpatialDragCoordinator {
         )
         dragLocation = location
         lastSnappedMinute = nil
-        grabOffsetY = nil
+        grabOffsetMinutes = nil
         originalStartMinute = nil
         if !task.isInbox, !task.isAllDay, let start = task.startMinuteOfDay,
-           timelineViewportFrame.contains(location),
-           let startY = TimelineLayoutEngine.yOffset(forStartMinute: start, in: currentSlots) {
-            grabOffsetY = timelineLocalY(forGlobalY: location.y) - startY
+           timelineViewportFrame.contains(location), !currentSlots.isEmpty {
+            let minuteUnderFinger = TimelineLayoutEngine.snappedMinuteOfDay(
+                forLocalY: timelineLocalY(forGlobalY: location.y), in: currentSlots, stepMinutes: 1
+            )
+            grabOffsetMinutes = minuteUnderFinger - start
             originalStartMinute = start
         }
         AudioHapticEngine.shared.playPickupFeedback()
         evaluateTarget(onSwitchDay: { _ in }, onOpenInbox: {})
+    }
+
+    /// The minute under the finger in the given layout, to keep it under the finger when the layout
+    /// changes size around a drag (free time opening up or closing again).
+    func minuteUnderFinger(in slots: [TimelineSlot]) -> Double? {
+        guard timelineViewportFrame.contains(dragLocation), !slots.isEmpty else { return nil }
+        return Double(TimelineLayoutEngine.snappedMinuteOfDay(
+            forLocalY: timelineLocalY(forGlobalY: dragLocation.y), in: slots, stepMinutes: 1
+        ))
     }
 
     /// A global y converted to the timeline's content coordinates (0 = top of the first row).
@@ -391,14 +406,19 @@ final class SpatialDragCoordinator {
             // A task picked up off the timeline aims with its own start (where it was grabbed);
             // anything else (+, Inbox, All-Day) aims at the ghost floating above the finger.
             let localY: CGFloat
-            if let grabOffsetY {
-                localY = timelineLocalY(forGlobalY: dragLocation.y) - grabOffsetY
+            let rawMinute: Int
+            if let grabOffsetMinutes {
+                let fingerY = timelineLocalY(forGlobalY: dragLocation.y)
+                let minuteUnderFinger = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: fingerY, in: currentSlots, stepMinutes: 1)
+                rawMinute = minuteUnderFinger - grabOffsetMinutes
+                localY = TimelineLayoutEngine.yOffset(forStartMinute: rawMinute, in: currentSlots) ?? fingerY
             } else {
                 let aimY = max(timelineViewportFrame.minY, dragLocation.y - Self.ghostLift)
                 localY = timelineLocalY(forGlobalY: aimY)
+                rawMinute = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 1)
             }
             continuousTimelineY = max(timelineContentTopPadding, localY + timelineContentTopPadding)
-            let rawMinute = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 1)
+            lastFingerMinute = minuteUnderFinger(in: currentSlots)
             let rawSnapped = Self.dropMinute(rawMinute: rawMinute, originalStartMinute: originalStartMinute)
             // A soft limit: the drop stops at wake-up and at bedtime minus the task's length, rather
             // than letting a task land while you sleep. A firmer tap marks the moment it stops.
@@ -512,7 +532,7 @@ final class SpatialDragCoordinator {
         currentTarget = .none
         setIfChanged(\.isHoveringTrash, false)
         lastSnappedMinute = nil
-        grabOffsetY = nil
+        grabOffsetMinutes = nil
         originalStartMinute = nil
         continuousTimelineY = nil
         autoScrollVelocity = 0
