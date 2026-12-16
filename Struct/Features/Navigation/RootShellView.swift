@@ -61,7 +61,6 @@ struct RootShellView: View {
     @State private var showMonthCalendarSheet = false
     /// Bottom safe-area inset inside a tab (includes the system tab bar) and at the root (home indicator only).
     /// The floating + row sits just above the tab bar using the difference.
-    @State private var tabContentBottomInset: CGFloat = 0
     @State private var rootBottomInset: CGFloat = 0
     @State private var isPressingFAB = false
     @State private var isInboxDragInFlight = false
@@ -284,8 +283,8 @@ struct RootShellView: View {
         }
     }
 
-    /// Height reserved under scrolling content for the floating + button row above the tab bar.
-    static let floatingChromeHeight: CGFloat = 72
+    /// Room kept under scrolling content on iPhone for the bottom bar (tabs and +), over the safe area.
+    static let tabBarClearance: CGFloat = 58
 
     private var compactContent: some View {
         TabView(selection: $selectedTab) {
@@ -297,35 +296,51 @@ struct RootShellView: View {
                         .opacity(isInboxDragInFlight ? 0 : 1)
                     if isInboxDragInFlight {
                         NavigationStack { timelineWorkspace }
-                            .safeAreaPadding(.bottom, Self.floatingChromeHeight)
                             .transition(.opacity)
                     }
                 }
-                .environment(\.floatingChromeClearance, Self.floatingChromeHeight)
-                .background { tabInsetReader }
+                .compactTabContent()
             }
 
             Tab(RootTab.timeline.title, systemImage: RootTab.timeline.iconName, value: RootTab.timeline) {
-                NavigationStack {
-                    timelineWorkspace
+                // The reverse: while a timeline task (or the +) has opened the Inbox from the tab bar,
+                // the Inbox is shown over the timeline in this tab, so the row's drag keeps tracking.
+                let showsInbox = dragCoordinator.isInboxRevealedForTimelineDrag && selectedTab == .timeline
+                ZStack {
+                    NavigationStack {
+                        timelineWorkspace
+                    }
+                    .opacity(showsInbox ? 0 : 1)
+                    if showsInbox {
+                        InboxView(
+                            onCreateInboxTask: {},
+                            onEditTask: { _ in },
+                            onDragTask: { _, _ in },
+                            onDragTaskEnded: {}
+                        )
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                    }
                 }
-                .safeAreaPadding(.bottom, Self.floatingChromeHeight)
-                .environment(\.floatingChromeClearance, Self.floatingChromeHeight)
-                .background { tabInsetReader }
+                .animation(reduceMotion ? nil : StructMotion.snappy, value: showsInbox)
+                .compactTabContent()
             }
 
             Tab(RootTab.settings.title, systemImage: RootTab.settings.iconName, value: RootTab.settings) {
                 SettingsView(onSyncTriggered: {
                     Task { await refreshExternalAndNotifications() }
                 })
+                .compactTabContent()
             }
         }
     }
 
-    /// Reads a tab's bottom safe-area inset, which on iPhone includes the system tab bar.
-    private var tabInsetReader: some View {
-        Color.clear
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { tabContentBottomInset = $0 }
+    /// The tab drawn as selected in the bottom bar: the screen actually showing, which a drag can
+    /// switch without changing tabs (see `compactContent`).
+    private var displayedTab: RootTab {
+        if isInboxDragInFlight { return .timeline }
+        if dragCoordinator.isInboxRevealedForTimelineDrag && selectedTab == .timeline { return .inbox }
+        return selectedTab
     }
 
     private var inboxScreen: some View {
@@ -347,7 +362,6 @@ struct RootShellView: View {
     /// row's drag keeps tracking) and drop it at a time there.
     private func handleInboxDrag(task: PlannerTask, location: CGPoint) {
         if !dragCoordinator.isDragging {
-            dragCoordinator.timelineTabFrame = timelineTabFrameEstimate
             dragCoordinator.beginTaskDrag(task: task, at: location)
         } else {
             dragCoordinator.updateDrag(
@@ -378,22 +392,6 @@ struct RootShellView: View {
             // Scheduled from the timeline: follow the task to the Timeline tab.
             selectedTab = .timeline
         }
-    }
-
-    /// The system tab bar doesn't report its items' frames. With three tabs, the Timeline tab is the
-    /// middle one: centred, just above the bottom safe area.
-    private var timelineTabFrameEstimate: CGRect {
-        guard horizontalSizeClass != .regular else { return .zero }
-        let root = dragCoordinator.rootGlobalFrame
-        let barHeight = max(0, tabContentBottomInset - rootBottomInset)
-        guard root.width > 0, barHeight > 0 else { return .zero }
-        let width = root.width * 0.26
-        return CGRect(
-            x: root.midX - width / 2,
-            y: root.maxY - rootBottomInset - barHeight,
-            width: width,
-            height: barHeight + rootBottomInset
-        )
     }
 
     private func switchDayDuringDrag(_ key: String) {
@@ -674,25 +672,43 @@ struct RootShellView: View {
     }
 
     private var floatingChromeOverlay: some View {
-        let showsFAB = selectedTab != .settings || horizontalSizeClass == .regular || dragCoordinator.isDragging
-        return VStack {
-            Spacer()
-            AdaptiveGlassContainer(spacing: 12) {
-                HStack(spacing: 12) {
-                    if dragCoordinator.isDragging && !dragCoordinator.isDraggingFromInbox {
-                        InboxDropChip(dragCoordinator: dragCoordinator)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                    Spacer(minLength: 0)
-                    if showsFAB {
+        Group {
+            if horizontalSizeClass == .regular {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer(minLength: 0)
                         floatingActionFAB
-                            .transition(.scale.combined(with: .opacity))
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
                 }
+            } else {
+                // Tabs and + on one row at the bottom, where the system tab bar sat.
+                VStack {
+                    Spacer()
+                    AdaptiveGlassContainer(spacing: 10) {
+                        HStack(spacing: 10) {
+                            StructTabBar(
+                                selection: $selectedTab,
+                                displayedTab: displayedTab,
+                                dragCoordinator: dragCoordinator,
+                                accent: TaskColorStyle(token: preferences.defaultColorToken).badgeColor
+                            )
+                            // Settings has nothing to add to; the + keeps its place so the bar doesn't jump.
+                            let showsFAB = selectedTab != .settings || dragCoordinator.isDragging
+                            floatingActionFAB
+                                .opacity(showsFAB ? 1 : 0)
+                                .allowsHitTesting(showsFAB)
+                                .accessibilityHidden(!showsFAB)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, rootBottomInset > 0 ? max(8, rootBottomInset - 13) : 12)
+                }
+                .ignoresSafeArea(.container, edges: .bottom)
+                .ignoresSafeArea(.keyboard)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, max(0, tabContentBottomInset - rootBottomInset) + 8)
-            .animation(reduceMotion ? nil : StructMotion.snappy, value: dragCoordinator.isDragging)
         }
     }
 
@@ -702,6 +718,8 @@ struct RootShellView: View {
         let hoveringTrash = dragCoordinator.isHoveringTrash
 
         let fabColor = isTrash ? StructTheme.destructiveRed : accent
+        // On iPhone the + is as tall as the bar beside it.
+        let fabSize: CGFloat = horizontalSizeClass == .regular ? 56 : StructTabBar.height
         return Group {
             if #available(iOS 26.0, *) {
                 Image(systemName: isTrash ? "trash.fill" : "plus")
@@ -709,13 +727,13 @@ struct RootShellView: View {
                     .foregroundStyle(.white)
                     .contentTransition(.symbolEffect(.replace))
                     .scaleEffect(hoveringTrash ? 1.16 : 1.0)
-                    .frame(width: hoveringTrash ? 64 : 56, height: hoveringTrash ? 64 : 56)
+                    .frame(width: fabSize + (hoveringTrash ? 8 : 0), height: fabSize + (hoveringTrash ? 8 : 0))
                     .glassEffect(.regular.tint(fabColor).interactive(), in: .circle)
             } else {
                 ZStack {
                     Circle()
                         .fill(isTrash ? (hoveringTrash ? StructTheme.destructiveRed : StructTheme.destructiveRed.opacity(0.85)) : accent)
-                        .frame(width: hoveringTrash ? 64 : 56, height: hoveringTrash ? 64 : 56)
+                        .frame(width: fabSize + (hoveringTrash ? 8 : 0), height: fabSize + (hoveringTrash ? 8 : 0))
                         .shadow(
                             color: fabColor.opacity(0.32),
                             radius: hoveringTrash ? 16 : 10,
@@ -740,16 +758,7 @@ struct RootShellView: View {
             dragCoordinator.fabTrashFrame = newFrame
         }
         .onTapGesture {
-            plusFABTip.invalidate(reason: .actionPerformed)
-            AudioHapticEngine.shared.playSelectionTick()
-            if selectedTab == .inbox {
-                editorPresentation = TaskEditorPresentation(prefilledInbox: true)
-            } else {
-                editorPresentation = TaskEditorPresentation(
-                    prefilledDayKey: DayKeyFormatter.string(from: selectedDate),
-                    prefilledStartMinute: TimelineLayoutEngine.nextStartMinute(after: Date())
-                )
-            }
+            createTaskFromPlus()
         }
         .gesture(
             DragGesture(minimumDistance: 10, coordinateSpace: .global)
@@ -761,9 +770,7 @@ struct RootShellView: View {
                         dragCoordinator.updateDrag(
                             to: drag.location,
                             onSwitchDay: switchDayDuringDrag,
-                            onOpenInbox: {
-                                selectedTab = .inbox
-                            }
+                            onOpenInbox: {}
                         )
                     }
                 }
@@ -778,6 +785,19 @@ struct RootShellView: View {
         .accessibilityLabel("Add task. Tap to create, or press and drag onto your timeline.")
     }
 
+
+    private func createTaskFromPlus() {
+        plusFABTip.invalidate(reason: .actionPerformed)
+        AudioHapticEngine.shared.playSelectionTick()
+        if selectedTab == .inbox {
+            editorPresentation = TaskEditorPresentation(prefilledInbox: true)
+        } else {
+            editorPresentation = TaskEditorPresentation(
+                prefilledDayKey: DayKeyFormatter.string(from: selectedDate),
+                prefilledStartMinute: TimelineLayoutEngine.nextStartMinute(after: Date())
+            )
+        }
+    }
 
     private func handleDropResult(_ result: (ActiveDragPayload, DragDropTarget)) {
         let (payload, target) = result
@@ -801,6 +821,7 @@ struct RootShellView: View {
                     prefilledAllDay: true
                 )
             case .inbox:
+                selectedTab = .inbox
                 editorPresentation = TaskEditorPresentation(prefilledInbox: true)
             default:
                 break
@@ -840,6 +861,8 @@ struct RootShellView: View {
                 task.startMinuteOfDay = nil
                 try? modelContext.save()
                 AudioHapticEngine.shared.playSelectionTick()
+                // Dropped on the Inbox opened from the tab bar: follow the task there.
+                selectedTab = .inbox
 
             case .dayChip(let dayKey):
                 task.dayKey = dayKey
@@ -1049,4 +1072,15 @@ extension EnvironmentValues {
     /// Extra bottom margin scrolling lists add so their last rows can scroll clear of
     /// the floating tab capsule. Zero wherever the capsule isn't shown (e.g. iPad sheets).
     @Entry var floatingChromeClearance: CGFloat = 0
+}
+
+private extension View {
+    /// A tab's content on iPhone: the system tab bar is hidden (StructTabBar replaces it), and the
+    /// content keeps clear of that bar.
+    func compactTabContent() -> some View {
+        self
+            .toolbarVisibility(.hidden, for: .tabBar)
+            .safeAreaPadding(.bottom, RootShellView.tabBarClearance)
+            .environment(\.floatingChromeClearance, RootShellView.tabBarClearance)
+    }
 }

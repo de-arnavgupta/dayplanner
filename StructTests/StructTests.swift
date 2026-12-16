@@ -559,6 +559,58 @@ struct StructDomainTests {
         coordinator.cancelDrag()
     }
 
+    @Test("A timeline task goes to the Inbox only after resting on the Inbox tab has opened it")
+    @MainActor
+    func timelineTaskToInboxViaTab() {
+        let coordinator = SpatialDragCoordinator()
+        coordinator.timelineViewportFrame = CGRect(x: 0, y: 100, width: 393, height: 600)
+        coordinator.inboxTabFrame = CGRect(x: 20, y: 780, width: 90, height: 54)
+        let task = PlannerTask(title: "Reading", dayKey: "2026-12-16", startMinuteOfDay: 1200, durationMinutes: 60)
+        coordinator.beginTaskDrag(task: task, at: CGPoint(x: 200, y: 400))
+        #expect(!coordinator.isDraggingFromInbox)
+
+        // Over the tab: it's being held, not dropped there.
+        coordinator.updateDrag(to: CGPoint(x: 60, y: 800), onSwitchDay: { _ in }, onOpenInbox: {})
+        #expect(coordinator.isHoveringInboxTab)
+        #expect(coordinator.currentTarget == .none)
+
+        // Once the Inbox is open, anywhere over it is a drop into the Inbox.
+        coordinator.isInboxRevealedForTimelineDrag = true
+        coordinator.updateDrag(to: CGPoint(x: 200, y: 400), onSwitchDay: { _ in }, onOpenInbox: {})
+        #expect(coordinator.currentTarget == .inbox)
+
+        coordinator.cancelDrag()
+        #expect(!coordinator.isInboxRevealedForTimelineDrag)
+        #expect(!coordinator.isHoveringInboxTab)
+    }
+
+    @Test("The week axis starts at wake-up and compresses empty hours")
+    func weekTimeScaleStartsAtWake() {
+        // Wake 7:30 with its bookend, a 9:00–10:30 task, Wind Down at 22:30; bedtime 22:30.
+        let scale = WeekTimeScale(
+            blocks: [(450, 5), (540, 90), (1350, 5)],
+            wakeMinute: 450,
+            sleepMinute: 1350
+        )
+        #expect(scale.startMinute == 450)
+        #expect(scale.endMinute == 1380)
+        // Nothing before wake-up: the first minute sits right under the top inset.
+        #expect(scale.y(forMinute: 450) == WeekTimeScale.topInset)
+        #expect(scale.y(forMinute: 300) == WeekTimeScale.topInset)
+        #expect(scale.hourMarks.first == 8)
+        // 9:00 and 10:00 hold the task, 12:00 holds nothing.
+        #expect(scale.hourHeight(9) == WeekTimeScale.busyHourHeight)
+        #expect(scale.hourHeight(10) == WeekTimeScale.busyHourHeight)
+        #expect(scale.hourHeight(12) == WeekTimeScale.quietHourHeight)
+        // Monotonic, and far shorter than the old 06:00–23:00 at 48pt an hour.
+        #expect(scale.y(forMinute: 600) > scale.y(forMinute: 540))
+        #expect(scale.totalHeight < 17 * 48)
+
+        // An early task pulls the start earlier than wake-up.
+        let early = WeekTimeScale(blocks: [(360, 30), (450, 5)], wakeMinute: 450, sleepMinute: 1350)
+        #expect(early.startMinute == 360)
+    }
+
     @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")
     @MainActor
     func duplicateCleanupRemovesRepeatedAnchorsAndImports() throws {

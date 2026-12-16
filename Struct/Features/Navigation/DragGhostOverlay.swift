@@ -35,8 +35,8 @@ struct DragGhostOverlay: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(StructTheme.energyRecharge, in: .capsule)
-                } else if dragCoordinator.isHoveringTimelineTab {
-                    Text("Opening Timeline…")
+                } else if dragCoordinator.isHoveringTimelineTab || dragCoordinator.isHoveringInboxTab {
+                    Text(dragCoordinator.isHoveringInboxTab ? "Opening Inbox…" : "Opening Timeline…")
                         .structText(.caption, weight: .bold)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
