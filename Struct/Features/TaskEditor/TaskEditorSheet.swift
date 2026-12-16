@@ -65,7 +65,6 @@ struct TaskEditorSheet: View {
     @State private var showTimeEditor = false
     @State private var showAlertsTray = false
     /// The slider's top end: 4 hours, or longer if the task already is, so loading doesn't clamp it.
-    @State private var durationSliderMax: Double = 240
     @State private var showRecurringDeleteDialog = false
     @State private var showDeleteConfirmation = false
     @State private var showFocusCover = false
@@ -179,7 +178,6 @@ struct TaskEditorSheet: View {
             // Snapshot straight after loading, so only real edits count. The colour onChange can't
             // move it: loading sets customColor from the same token, so the hex already matches.
             initialDraftSignature = draftSignature
-            durationSliderMax = max(240, (durationMinutes / 5).rounded(.up) * 5)
             // New tasks start with the keyboard up on the title, like a quick-capture field.
             // Focusing here (not after a delay) means the first keystrokes land.
             if editingTask == nil { focusedField = .title }
@@ -603,11 +601,14 @@ struct TaskEditorSheet: View {
                             }
                         }
 
-                        Slider(value: $durationMinutes, in: 5...durationSliderMax, step: 5) {
-                            Text("Duration")
+                        // The chips cover the common lengths; this sets any other, 5 minutes at a time.
+                        Stepper(value: $durationMinutes, in: 5...720, step: 5) {
+                            Text("Custom: \(DayKeyFormatter.formatDuration(minutes: Int(durationMinutes)))")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(StructTheme.inkPrimary)
+                                .monospacedDigit()
                         }
-                        .accessibilityValue(DayKeyFormatter.formatDuration(minutes: Int(durationMinutes)))
-                            .tint(accent)
+                        .structFeedback(trigger: durationMinutes)
                     }
                     .padding(.horizontal, 14)
                     .padding(.bottom, 12)
@@ -686,7 +687,8 @@ struct TaskEditorSheet: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "repeat")
-                        Text(recurrence == .none ? "Repeat" : Self.shortRepeatLabel(for: recurrence))
+                        // Always say the current choice, so you can tell without opening the menu.
+                        Text(recurrence == .none ? "Repeat: Never" : Self.shortRepeatLabel(for: recurrence))
                     }
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(recurrence == .none ? StructTheme.inkSecondary : accent)
@@ -707,7 +709,7 @@ struct TaskEditorSheet: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "bolt.fill")
-                        Text(energyImpact == .neutral ? "Energy" : energyImpact.shortLabel)
+                        Text(energyImpact == .neutral ? "Energy: Neutral" : "Energy \(energyImpact.shortLabel)")
                     }
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(energyImpact == .neutral ? StructTheme.inkSecondary : accent)
@@ -756,7 +758,7 @@ struct TaskEditorSheet: View {
             }
 
             HStack(spacing: 10) {
-                Image(systemName: "square")
+                Image(systemName: "circle")
                     .font(.subheadline)
                     .foregroundStyle(StructTheme.inkTertiary)
 
@@ -819,12 +821,6 @@ struct TaskEditorSheet: View {
         let isEmptyTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         // Ink on the coloured bar reads in both modes; the band is always a mid-tone task colour.
         let barInk = Color(red: 0.12, green: 0.10, blue: 0.10)
-
-        ToolbarItemGroup(placement: .keyboard) {
-            Spacer()
-            Button("Done") { focusedField = nil }
-                .fontWeight(.semibold)
-        }
 
         ToolbarItem(placement: .cancellationAction) {
             Button("Cancel") {
