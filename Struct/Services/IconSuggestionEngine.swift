@@ -58,6 +58,7 @@ nonisolated enum IconSuggestionEngine {
         CuratedIcon(symbol: "figure.run", label: "Run", category: .wellness, keywords: ["run", "jog", "cardio", "marathon"]),
         CuratedIcon(symbol: "figure.walk", label: "Walk", category: .wellness, keywords: ["walk", "stroll", "steps", "outside"]),
         CuratedIcon(symbol: "dumbbell.fill", label: "Workout", category: .wellness, keywords: ["gym", "workout", "lift", "weights", "exercise", "fitness"]),
+        CuratedIcon(symbol: "figure.pool.swim", label: "Swim", category: .wellness, keywords: ["swim", "swimming", "pool", "laps"]),
         CuratedIcon(symbol: "figure.mind.and.body", label: "Yoga / Meditate", category: .wellness, keywords: ["yoga", "meditate", "breathe", "mindfulness", "stretch"]),
         CuratedIcon(symbol: "pills.fill", label: "Meds / Doctor", category: .wellness, keywords: ["meds", "medicine", "pill", "vitamin", "doctor", "dentist", "therapy"]),
         CuratedIcon(symbol: "drop.fill", label: "Hydrate", category: .wellness, keywords: ["water", "hydrate", "drink"]),
