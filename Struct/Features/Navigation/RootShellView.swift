@@ -65,6 +65,7 @@ struct RootShellView: View {
     @State private var isPressingFAB = false
     @State private var isInboxDragInFlight = false
     @Namespace private var chromeNamespace
+    @State private var isKeyboardVisible = false
 
     private var preferences: AppPreferences { .shared }
     private var plusFABTip: DragPlusFABTip { DragPlusFABTip() }
@@ -685,35 +686,45 @@ struct RootShellView: View {
                     .padding(.bottom, 8)
                 }
             } else {
-                // Tabs and + on one row at the bottom, where the system tab bar sat.
+                // Tabs and + on one row at the bottom, where the system tab bar sat. It steps aside
+                // while the keyboard is up (as system tab bars do) instead of riding on top of it.
                 VStack {
                     Spacer()
-                    AdaptiveGlassContainer(spacing: 10) {
-                        HStack(spacing: 10) {
-                            StructTabBar(
-                                selection: $selectedTab,
-                                displayedTab: displayedTab,
-                                dragCoordinator: dragCoordinator,
-                                accent: TaskColorStyle(token: preferences.defaultColorToken).badgeColor
-                            )
-                            // Settings has nothing to add to. The + is removed rather than faded (Liquid
-                            // Glass ignores .opacity), and an empty slot keeps its place so the bar doesn't jump.
-                            if showsFAB {
-                                floatingActionFAB
-                                    .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
-                            } else {
-                                Color.clear
-                                    .frame(width: StructTabBar.height, height: StructTabBar.height)
-                                    .accessibilityHidden(true)
+                    if !isKeyboardVisible || dragCoordinator.isDragging {
+                        AdaptiveGlassContainer(spacing: 10) {
+                            HStack(spacing: 10) {
+                                StructTabBar(
+                                    selection: $selectedTab,
+                                    displayedTab: displayedTab,
+                                    dragCoordinator: dragCoordinator,
+                                    accent: TaskColorStyle(token: preferences.defaultColorToken).badgeColor
+                                )
+                                // Settings has nothing to add to. The + is removed rather than faded (Liquid
+                                // Glass ignores .opacity), and an empty slot keeps its place so the bar doesn't jump.
+                                if showsFAB {
+                                    floatingActionFAB
+                                        .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                                } else {
+                                    Color.clear
+                                        .frame(width: StructTabBar.height, height: StructTabBar.height)
+                                        .accessibilityHidden(true)
+                                }
                             }
                         }
+                        .animation(reduceMotion ? .easeInOut(duration: 0.16) : StructMotion.snappy, value: showsFAB)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, rootBottomInset > 0 ? max(8, rootBottomInset - 13) : 12)
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     }
-                    .animation(reduceMotion ? .easeInOut(duration: 0.16) : StructMotion.snappy, value: showsFAB)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, rootBottomInset > 0 ? max(8, rootBottomInset - 13) : 12)
                 }
                 .ignoresSafeArea(.container, edges: .bottom)
                 .ignoresSafeArea(.keyboard)
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { isKeyboardVisible = true }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { isKeyboardVisible = false }
+                }
             }
         }
     }
