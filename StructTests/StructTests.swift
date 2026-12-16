@@ -109,6 +109,15 @@ struct StructDomainTests {
         #expect(IconSuggestionEngine.suggestSymbol(for: "Team video meeting") == "video.fill")
     }
 
+    @Test("A plain call is a phone call, and ties go to what the task is about")
+    func iconCallsAndTies() {
+        #expect(IconSuggestionEngine.suggestSymbol(for: "call mom") == "phone.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "Call the bank") == "dollarsign.circle.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "Call the dentist") == "pills.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "zoom video call with team") == "video.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "FaceTime grandma") == "video.fill")
+    }
+
     @Test("Recurring tasks track per-day completion and exclusions independently")
     @MainActor
     func recurringTaskLifecycle() throws {
