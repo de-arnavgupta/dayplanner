@@ -579,37 +579,38 @@ struct RootShellView: View {
 
     /// The ••• menu: view perspective and density. A system Menu in the toolbar gets glass and 44pt for free.
     private var timelineOptionsMenu: some View {
-        Menu {
+        // Inline pickers: the system draws the checkmark and VoiceOver reads "selected".
+        let perspectiveBinding = Binding(
+            get: { perspective },
+            set: { mode in
+                AudioHapticEngine.shared.playSelectionTick()
+                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) { perspective = mode }
+            }
+        )
+        let densityBinding = Binding(
+            get: { preferences.densityMode },
+            set: { mode in
+                AudioHapticEngine.shared.playSelectionTick()
+                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) { preferences.densityMode = mode }
+            }
+        )
+        return Menu {
             Section("Perspective") {
-                ForEach(TimelinePerspective.allCases) { mode in
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                            perspective = mode
-                        }
-                    } label: {
-                        Label(
-                            mode.displayName,
-                            systemImage: mode == perspective ? "checkmark" : iconForPerspective(mode)
-                        )
+                Picker("Perspective", selection: perspectiveBinding) {
+                    ForEach(TimelinePerspective.allCases) { mode in
+                        Label(mode.displayName, systemImage: iconForPerspective(mode)).tag(mode)
                     }
                 }
+                .pickerStyle(.inline)
             }
 
             Section("Timeline Density") {
-                ForEach(TimelineDensityMode.allCases) { mode in
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                            preferences.densityMode = mode
-                        }
-                    } label: {
-                        Label(
-                            mode.displayName,
-                            systemImage: preferences.densityMode == mode ? "checkmark.circle.fill" : "circle"
-                        )
+                Picker("Timeline Density", selection: densityBinding) {
+                    ForEach(TimelineDensityMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
                     }
                 }
+                .pickerStyle(.inline)
             }
         } label: {
             Label("Options", systemImage: "ellipsis")
