@@ -56,7 +56,23 @@ enum DayWindowEdge: Equatable, Sendable {
 final class SpatialDragCoordinator {
     var payload: ActiveDragPayload?
     var dragLocation: CGPoint = .zero
-    var currentTarget: DragDropTarget = .none
+    // These three are re-evaluated on every touch move. @Observable notifies on every assignment,
+    // equal values included, which re-rendered the timeline and the Inbox on each move; they now
+    // notify only when the value really changes.
+    @ObservationIgnored private var _currentTarget: DragDropTarget = .none
+    var currentTarget: DragDropTarget {
+        get { access(keyPath: \.currentTarget); return _currentTarget }
+        set {
+            guard newValue != _currentTarget else { return }
+            withMutation(keyPath: \.currentTarget) { _currentTarget = newValue }
+            var nestID: UUID?
+            if case .nestAsSubtask(let parentID, _) = newValue { nestID = parentID }
+            if nestID != nestTargetTaskID { nestTargetTaskID = nestID }
+        }
+    }
+    /// The task a drop would nest under as a subtask. Separate from `currentTarget` so the timeline's
+    /// rows only update when this changes, not on every 5-minute step of a drag.
+    private(set) var nestTargetTaskID: UUID?
     var isHoveringTrash = false
     var hoveredDayKey: String?
 
@@ -81,8 +97,22 @@ final class SpatialDragCoordinator {
     var timelineScrollOffsetY: CGFloat = 0
     var timelineContentTopPadding: CGFloat = 12
     var currentSlots: [TimelineSlot] = []
-    var continuousTimelineY: CGFloat?
-    var autoScrollVelocity: CGFloat = 0
+    @ObservationIgnored private var _continuousTimelineY: CGFloat?
+    var continuousTimelineY: CGFloat? {
+        get { access(keyPath: \.continuousTimelineY); return _continuousTimelineY }
+        set {
+            guard newValue != _continuousTimelineY else { return }
+            withMutation(keyPath: \.continuousTimelineY) { _continuousTimelineY = newValue }
+        }
+    }
+    @ObservationIgnored private var _autoScrollVelocity: CGFloat = 0
+    var autoScrollVelocity: CGFloat {
+        get { access(keyPath: \.autoScrollVelocity); return _autoScrollVelocity }
+        set {
+            guard newValue != _autoScrollVelocity else { return }
+            withMutation(keyPath: \.autoScrollVelocity) { _autoScrollVelocity = newValue }
+        }
+    }
     /// Set while the drop is being held at wake-up or bedtime, so the marker can say why it stopped.
     var dayWindowEdge: DayWindowEdge?
     /// A task whose time the drop would overlap. It's nudged aside on the timeline as a heads-up;
@@ -130,6 +160,12 @@ final class SpatialDragCoordinator {
     var draggedTaskDurationMinutes: Int? {
         if case .movingTask(_, _, _, _, let duration, _, _) = payload { return duration }
         return nil
+    }
+
+    /// @Observable notifies on every assignment, even of an equal value. Drag state is re-evaluated on
+    /// each touch move, so set it only when it changes, or every view reading it re-renders each move.
+    private func setIfChanged<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<SpatialDragCoordinator, Value>, _ value: Value) {
+        if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
     }
 
     func canNestIntoTask(id: UUID, durationMinutes: Int, isBookendAnchor: Bool) -> Bool {
@@ -215,14 +251,14 @@ final class SpatialDragCoordinator {
         // The bedtime tag and the nudged task only make sense while aiming at the timeline.
         defer {
             if case .timeline = currentTarget {} else {
-                dayWindowEdge = nil
-                hoveredOccupiedTaskID = nil
+                setIfChanged(\.dayWindowEdge, nil)
+                setIfChanged(\.hoveredOccupiedTaskID, nil)
             }
         }
         let expandedTrash = fabTrashFrame.insetBy(dx: -16, dy: -16)
         if isDraggingExistingTask && expandedTrash.contains(dragLocation) {
             if !isHoveringTrash {
-                isHoveringTrash = true
+                setIfChanged(\.isHoveringTrash, true)
                 AudioHapticEngine.shared.playTrashHoverWarning()
             }
             currentTarget = .trash
@@ -232,7 +268,7 @@ final class SpatialDragCoordinator {
             clearInboxHover()
             return
         } else {
-            isHoveringTrash = false
+            setIfChanged(\.isHoveringTrash, false)
         }
 
         // Dragging inside the Inbox: the task doesn't drop onto the timeline from here. It can go to
@@ -243,13 +279,13 @@ final class SpatialDragCoordinator {
             autoScrollVelocity = 0
             if timelineTabFrame.insetBy(dx: -6, dy: -6).contains(dragLocation) {
                 if !isHoveringTimelineTab {
-                    isHoveringTimelineTab = true
+                    setIfChanged(\.isHoveringTimelineTab, true)
                     AudioHapticEngine.shared.playSelectionTick()
                     timelineTabHoverTask?.cancel()
                     timelineTabHoverTask = Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(600))
                         guard !Task.isCancelled else { return }
-                        self.isHoveringTimelineTab = false
+                        self.setIfChanged(\.isHoveringTimelineTab, false)
                         self.isTimelineRevealedForInboxDrag = true
                         AudioHapticEngine.shared.playPickupFeedback()
                         onOpenTimeline()
@@ -277,7 +313,7 @@ final class SpatialDragCoordinator {
             autoScrollVelocity = 0
             clearInboxHover()
             if hoveredDayKey != dayKey {
-                hoveredDayKey = dayKey
+                setIfChanged(\.hoveredDayKey, dayKey)
                 dayHoverTask?.cancel()
                 dayHoverTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(550))
@@ -355,7 +391,7 @@ final class SpatialDragCoordinator {
                 sleepMinute: preferences.sleepMinuteOfDay
             )
             if edge != dayWindowEdge {
-                dayWindowEdge = edge
+                setIfChanged(\.dayWindowEdge, edge)
                 if edge != nil { AudioHapticEngine.shared.playPickupFeedback() }
             }
             if lastSnappedMinute != snapped {
@@ -369,7 +405,7 @@ final class SpatialDragCoordinator {
                 excluding: draggedTaskID
             )
             if occupied != hoveredOccupiedTaskID {
-                hoveredOccupiedTaskID = occupied
+                setIfChanged(\.hoveredOccupiedTaskID, occupied)
                 if occupied != nil { AudioHapticEngine.shared.playNudgeFeedback() }
             }
             currentTarget = .timeline(minuteOfDay: snapped)
@@ -389,8 +425,8 @@ final class SpatialDragCoordinator {
         currentTarget = .none
         continuousTimelineY = nil
         autoScrollVelocity = 0
-        dayWindowEdge = nil
-        hoveredOccupiedTaskID = nil
+        setIfChanged(\.dayWindowEdge, nil)
+        setIfChanged(\.hoveredOccupiedTaskID, nil)
     }
 
     /// The first timed task (other than the one being dragged) that a drop at `startMinute` lasting
@@ -429,13 +465,13 @@ final class SpatialDragCoordinator {
     }
 
     private func clearDayHover() {
-        hoveredDayKey = nil
+        setIfChanged(\.hoveredDayKey, nil)
         dayHoverTask?.cancel()
         dayHoverTask = nil
     }
 
     private func clearTimelineTabHover() {
-        isHoveringTimelineTab = false
+        setIfChanged(\.isHoveringTimelineTab, false)
         timelineTabHoverTask?.cancel()
         timelineTabHoverTask = nil
     }
@@ -453,14 +489,14 @@ final class SpatialDragCoordinator {
         payload = nil
         dragLocation = .zero
         currentTarget = .none
-        isHoveringTrash = false
+        setIfChanged(\.isHoveringTrash, false)
         lastSnappedMinute = nil
         grabOffsetY = nil
         originalStartMinute = nil
         continuousTimelineY = nil
         autoScrollVelocity = 0
-        dayWindowEdge = nil
-        hoveredOccupiedTaskID = nil
+        setIfChanged(\.dayWindowEdge, nil)
+        setIfChanged(\.hoveredOccupiedTaskID, nil)
         subtaskDropFrames.removeAll()
     }
 }
