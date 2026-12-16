@@ -366,11 +366,9 @@ struct TimelineTaskCardView: View {
         let remainingOpacity = style.spineRemainingOpacity(colorScheme: colorScheme)
         let symbolSize: CGFloat = height >= 96 ? 18 : 16
 
+        // No spine line behind the pill: the pill covers that span, and a completed card is dimmed with
+        // .opacity, which SwiftUI applies to each layer, so a line underneath showed through the pill.
         ZStack {
-            Rectangle()
-                .fill(StructTheme.spineLine)
-                .frame(width: 1.5, height: height)
-
             GeometryReader { geo in
                 let remainingColor = style.badgeColor.opacity(remainingOpacity)
                 // Soft blend band (in points) between elapsed and remaining time instead of a hard line.
