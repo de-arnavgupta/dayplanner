@@ -23,10 +23,39 @@ struct SettingsView: View {
     @State private var backupStatus: String?
     @Environment(\.floatingChromeClearance) private var floatingChromeClearance
     @State private var selectedAppIcon: String? = UIApplication.shared.alternateIconName
+    @State private var isConfirmingRecolor = false
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Picker("App Color", selection: $preferences.defaultColorToken) {
+                        ForEach(TaskPaletteColor.appColorChoices) { palette in
+                            Text(palette.displayName).tag(palette.rawValue)
+                        }
+                    }
+                    Toggle("Color Tasks by Type", isOn: $preferences.taskColorsByType)
+                    if preferences.taskColorsByType {
+                        Button("Recolor Existing Tasks") { isConfirmingRecolor = true }
+                            .confirmationDialog(
+                                "Recolor your tasks by type?",
+                                isPresented: $isConfirmingRecolor,
+                                titleVisibility: .visible
+                            ) {
+                                Button("Recolor Tasks") { recolorTasksByType() }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("Colors you picked yourself are replaced. Calendar items and your wake-up and bedtime keep theirs. You can undo this right after.")
+                            }
+                    }
+                } header: {
+                    Text("Colors")
+                } footer: {
+                    Text(preferences.taskColorsByType
+                        ? "The app color is used for buttons and today. New tasks take their type's color, such as green for exercise and blue for work; you can still pick one in the task."
+                        : "New tasks use the app color.")
+                }
+
                 Section("Customization") {
                     Picker("Timeline Layout", selection: $preferences.densityMode) {
                         ForEach(TimelineDensityMode.allCases) { mode in
@@ -37,12 +66,6 @@ struct SettingsView: View {
                     Picker("Typography", selection: $preferences.fontStyle) {
                         ForEach(AppFontStyle.allCases) { style in
                             Text(style.displayName).tag(style)
-                        }
-                    }
-
-                    Picker("Default Accent", selection: $preferences.defaultColorToken) {
-                        ForEach(TaskPaletteColor.allCases) { palette in
-                            Text(palette.displayName).tag(palette.rawValue)
                         }
                     }
 
@@ -253,6 +276,22 @@ struct SettingsView: View {
 
     /// Settings only needs every task to export or back up, so it reads them then instead of
     /// keeping a live query of the whole store open (and redrawing on every change).
+    private func recolorTasksByType() {
+        let tasks = fetchAllTasks().filter { !$0.isExternal && !$0.isBookendAnchor }
+        let changes = tasks.compactMap { task -> (PlannerTask, String)? in
+            let token = IconSuggestionEngine.suggestColorToken(for: task.title)
+            return token == task.colorToken ? nil : (task, token)
+        }
+        guard !changes.isEmpty else { return }
+        UndoCenter.shared.record(
+            changes.count == 1 ? "Recolored 1 task" : "Recolored \(changes.count) tasks",
+            before: changes.map(\.0)
+        )
+        for (task, token) in changes { task.colorToken = token }
+        try? modelContext.save()
+        AudioHapticEngine.shared.playSelectionTick()
+    }
+
     private func fetchAllTasks() -> [PlannerTask] {
         (try? modelContext.fetch(FetchDescriptor<PlannerTask>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
     }

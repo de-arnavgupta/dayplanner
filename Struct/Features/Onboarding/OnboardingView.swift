@@ -314,7 +314,7 @@ struct OnboardingView: View {
                             .foregroundStyle(StructTheme.inkSecondary)
 
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
-                            ForEach(TaskPaletteColor.allCases) { palette in
+                            ForEach(TaskPaletteColor.appColorChoices) { palette in
                                 Button {
                                     AudioHapticEngine.shared.playSelectionTick()
                                     StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
