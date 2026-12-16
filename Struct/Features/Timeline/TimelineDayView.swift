@@ -16,6 +16,8 @@ struct TimelineDayView: View {
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var hasTriggeredPullToWeek = false
     @State private var didAutoScrollToNow = false
+    /// How far the timeline can scroll. Zero when the whole day fits on screen.
+    @State private var maxScrollOffsetY: CGFloat = 0
     /// Each row's drawn height, by slot id (see `slots`).
     @State private var measuredRowHeights: [String: CGFloat] = [:]
 
@@ -35,10 +37,18 @@ struct TimelineDayView: View {
         // the minute (see TimelineLayoutEngine.gapHeight).
         let includeGaps = preferences.densityMode != .minimal
         let isExpandedForDrag = dragCoordinator.isDragging && includeGaps
+        // Open only as far as the screen is tall: at full scale a quiet day grew to twice the
+        // screen and a drop needed scrolling to reach.
+        let dragRate = TimelineLayoutEngine.dragPointsPerMinute(
+            blocks: blocks,
+            availableHeight: dragCoordinator.timelineViewportFrame.height
+                - dragCoordinator.timelineContentTopPadding - 120
+        )
         let layoutSlots = TimelineLayoutEngine.buildSlots(
             blocks: blocks,
             includeGaps: includeGaps,
-            expandedForDrag: isExpandedForDrag
+            expandedForDrag: isExpandedForDrag,
+            dragPointsPerMinute: dragRate
         )
         let slots = TimelineLayoutEngine.applyingMeasuredHeights(
             layoutSlots, measuredRowHeights, measuringGaps: !isExpandedForDrag
@@ -297,6 +307,12 @@ struct TimelineDayView: View {
                         hasTriggeredPullToWeek = false
                     }
                 }
+                .onScrollGeometryChange(for: CGFloat.self) { geo in
+                    (max(0, geo.contentSize.height + geo.contentInsets.top + geo.contentInsets.bottom
+                        - geo.containerSize.height)).rounded()
+                } action: { _, newMax in
+                    maxScrollOffsetY = newMax
+                }
                 .onGeometryChange(for: CGRect.self) { proxy in
                     proxy.frame(in: .global)
                 } action: { newFrame in
@@ -312,7 +328,9 @@ struct TimelineDayView: View {
                         TimelineLayoutEngine.buildSlots(blocks: blocks, includeGaps: true, expandedForDrag: false),
                         measuredRowHeights, measuringGaps: false
                     )
-                    let open = TimelineLayoutEngine.buildSlots(blocks: blocks, includeGaps: true, expandedForDrag: true)
+                    let open = TimelineLayoutEngine.buildSlots(
+                        blocks: blocks, includeGaps: true, expandedForDrag: true, dragPointsPerMinute: dragRate
+                    )
                     let (from, to) = expanded ? (resting, open) : (open, resting)
                     if !expanded {
                         // The gap measurements were taken while open; let them be measured afresh.
@@ -350,7 +368,8 @@ struct TimelineDayView: View {
                                 JumpToNowButton(
                                     dragCoordinator: dragCoordinator,
                                     liveY: liveY,
-                                    targetNowY: targetNowY
+                                    targetNowY: targetNowY,
+                                    maxScrollY: maxScrollOffsetY
                                 ) {
                                     AudioHapticEngine.shared.playSelectionTick()
                                     StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
@@ -449,6 +468,8 @@ private struct JumpToNowButton: View {
     let dragCoordinator: SpatialDragCoordinator
     let liveY: CGFloat
     let targetNowY: CGFloat
+    /// The furthest the timeline scrolls; the button is no use when it can't move towards "now".
+    let maxScrollY: CGFloat
     let action: () -> Void
 
     var body: some View {
@@ -457,7 +478,10 @@ private struct JumpToNowButton: View {
         let viewportHeight = dragCoordinator.timelineViewportFrame.height
         let isVisible = viewportHeight <= 0
             || (lineY >= scrollY + 24 && lineY <= scrollY + viewportHeight - 120)
-        if !isVisible {
+        // Late at night "now" sits at the very end, behind the tab bar's clearance, on a day short
+        // enough to fit the screen: there is nowhere to scroll to, so don't offer it.
+        let canScrollToIt = lineY < scrollY + 24 ? scrollY > 1 : scrollY < maxScrollY - 1
+        if !isVisible && canScrollToIt {
             Button(action: action) {
                 HStack(spacing: 6) {
                     Image(systemName: scrollY > targetNowY ? "arrow.up" : "arrow.down")

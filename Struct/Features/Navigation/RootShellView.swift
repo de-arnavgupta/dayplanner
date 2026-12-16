@@ -49,6 +49,8 @@ struct RootShellView: View {
     @State private var selectedTab: RootTab = .timeline
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: Date())
     @State private var dateTransitionForward: Bool = true
+    /// Set while a sideways drag on the day turned out to be a task being moved.
+    @State private var daySwipeBlocked = false
     @State private var perspective: TimelinePerspective = .daily
     @State private var dragCoordinator = SpatialDragCoordinator()
     @State private var editorPresentation: TaskEditorPresentation?
@@ -518,6 +520,7 @@ struct RootShellView: View {
                         }
                     )
                     .id(DayKeyFormatter.string(from: selectedDate))
+                    .simultaneousGesture(daySwipe)
                     .transition(
                         reduceMotion
                             ? .opacity
@@ -644,6 +647,29 @@ struct RootShellView: View {
                 timelineOptionsMenu
             }
         }
+    }
+
+    /// A sideways swipe on the day moves to the next or previous day, the way the week and the
+    /// date strip already do. A task being dragged is not a swipe.
+    private var daySwipe: some Gesture {
+        DragGesture(minimumDistance: 30)
+            .onChanged { _ in
+                if dragCoordinator.isDragging { daySwipeBlocked = true }
+            }
+            .onEnded { value in
+                defer { daySwipeBlocked = false }
+                let dx = value.translation.width, dy = value.translation.height
+                guard !daySwipeBlocked, !dragCoordinator.isDragging,
+                      abs(dx) > abs(dy) * 2,
+                      abs(dx) > 70 || abs(value.predictedEndTranslation.width) > 220,
+                      let target = Calendar.current.date(byAdding: .day, value: dx < 0 ? 1 : -1, to: selectedDate)
+                else { return }
+                dateTransitionForward = dx < 0
+                AudioHapticEngine.shared.playSelectionTick()
+                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                    selectedDate = target
+                }
+            }
     }
 
     /// Tasks made before colours followed a task's type are all still the app colour. This offers,

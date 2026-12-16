@@ -22,7 +22,11 @@ struct WeeklyPerspectiveView: View {
 
     private let leadingRailWidth: CGFloat = 40
     /// A 5-minute task still has to be seen and tapped.
-    private let minBlockHeight: CGFloat = 14
+    /// Tall enough for the task's icon, so every block shows one.
+    private let minBlockHeight: CGFloat = 18
+    /// What a short task shrinks to when the next one starts right after it, so the two stay in
+    /// one column on the day's line instead of stepping aside for each other.
+    private let tightBlockHeight: CGFloat = 12
 
     var body: some View {
         let weekStart = calendar.dateInterval(of: .weekOfYear, for: anchorDate)?.start ?? calendar.startOfDay(for: anchorDate)
@@ -244,7 +248,7 @@ struct WeeklyPerspectiveView: View {
         let anchors = blocks.filter(\.isBookendAnchor)
         // Lanes are worked out on what is drawn, so two short tasks back to back sit side by side
         // instead of one covering the other.
-        let minVisibleMinutes = Int((minBlockHeight / scale.hourHeight * 60).rounded(.up))
+        let minVisibleMinutes = Int((tightBlockHeight / scale.hourHeight * 60).rounded(.up))
         let lanes = WeekTimeScale.lanes(for: timed.map {
             ($0.startMinute, $0.startMinute + max($0.durationMinutes, minVisibleMinutes))
         })
@@ -268,10 +272,15 @@ struct WeeklyPerspectiveView: View {
 
             ForEach(Array(timed.enumerated()), id: \.element.id) { index, block in
                 let lane = lanes[index]
-                let laneWidth = min(34, (width - 8) / CGFloat(lane.of))
+                // One pill width for every block; only overlapping tasks share it out.
+                let laneWidth = min(26, (width - 6) / CGFloat(lane.of))
                 let x = laneWidth * (CGFloat(lane.lane) + 0.5) - laneWidth * CGFloat(lane.of) / 2
                 let top = scale.y(forMinute: block.startMinute)
-                let height = max(minBlockHeight, scale.y(forMinute: block.startMinute + block.durationMinutes) - top - 2)
+                let realHeight = scale.y(forMinute: block.startMinute + block.durationMinutes) - top - 2
+                let nextStart = timed.dropFirst(index + 1)
+                    .first { $0.startMinute >= block.startMinute + block.durationMinutes }?.startMinute
+                let room = nextStart.map { scale.y(forMinute: $0) - top - 2 } ?? .infinity
+                let height = max(realHeight, min(minBlockHeight, max(tightBlockHeight, room)))
                 weekBlock(block, day: day, width: laneWidth - 2, height: height)
                     .offset(x: x, y: top + 1)
             }
@@ -309,19 +318,22 @@ struct WeeklyPerspectiveView: View {
         let style = TaskColorStyle(token: block.colorToken)
         let itemID = Self.itemID(day: day, block: block)
         let isSelected = selectedItemID == itemID
-        let shape = RoundedRectangle(cornerRadius: min(width / 2, 12), style: .continuous)
+        // The timeline's pill: fully rounded ends, the icon in the middle.
+        let shape = Capsule(style: .continuous)
+        let iconSize: CGFloat = width >= 20 && height >= 16 ? 10 : 8
 
         return Button {
             StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { selectedItemID = itemID }
         } label: {
             shape
                 .fill(style.badgeColor.opacity(block.isCompleted ? 0.45 : 1))
-                .overlay(alignment: .top) {
-                    if height >= 20 && width >= 18 {
+                .overlay {
+                    if width >= 11 {
                         Image(systemName: block.iconName)
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: iconSize, weight: .bold))
                             .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
-                            .padding(.top, min(6, (height - 12) / 2))
+                            .frame(width: width - 2, height: height - 2)
+                            .clipped()
                     }
                 }
                 // Separates neighbours from each other and from the day's line.
