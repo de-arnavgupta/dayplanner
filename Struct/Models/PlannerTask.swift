@@ -150,6 +150,18 @@ final class TaskSubtask {
         self.sortOrder = sortOrder
         self.startMinuteOfDay = startMinuteOfDay
     }
+
+    /// The title without a start time typed into it. Subtasks made by dragging a task in used to be
+    /// saved as "6:00 · walk"; the time is now shown beside the title from `startMinuteOfDay`.
+    var displayTitle: String {
+        Self.displayTitle(title, startMinuteOfDay: startMinuteOfDay)
+    }
+
+    nonisolated static func displayTitle(_ title: String, startMinuteOfDay: Int?) -> String {
+        guard let startMinuteOfDay else { return title }
+        let prefix = "\(DayKeyFormatter.formatTime(minuteOfDay: startMinuteOfDay)) · "
+        return title.hasPrefix(prefix) ? String(title.dropFirst(prefix.count)) : title
+    }
 }
 
 @Model

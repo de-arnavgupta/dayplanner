@@ -1,5 +1,17 @@
 import SwiftUI
 
+/// The row a held drag shows inside the card it would drop into: what the dragged task becomes.
+struct NestPreview: Equatable {
+    let title: String
+    let timeText: String?
+}
+
+/// Another task on the same day that this one can go inside.
+struct NestTarget: Equatable, Identifiable {
+    let id: UUID
+    let title: String
+}
+
 struct TimelineTaskCardView: View {
     let block: TimelineRenderBlock
     let task: PlannerTask?
@@ -14,8 +26,13 @@ struct TimelineTaskCardView: View {
     var joinFromAbove: SpineJoin? = nil
     var accentColor: Color = StructTheme.liveIndicator
     var isSubtaskDropEligible: Bool = false
-    var isSubtaskDropTargeted: Bool = false
+    /// Set while a held drag would drop into this card; the card shows the row it would become.
+    var nestPreview: NestPreview? = nil
+    /// Tasks this one can go inside, offered to VoiceOver.
+    var nestTargets: [NestTarget] = []
     var onSubtaskDropFrameChanged: (CGRect?) -> Void = { _ in }
+    var onNestPreviewFrameChanged: (CGRect) -> Void = { _ in }
+    var onNestInto: (UUID) -> Void = { _ in }
     let onTapCard: () -> Void
     let onToggleComplete: () -> Void
     let onToggleSubtask: (TaskSubtask) -> Void
@@ -71,6 +88,9 @@ struct TimelineTaskCardView: View {
                     progress: clampedProgress
                 )
                 .frame(width: 44, height: pillHeight)
+                // The card being dropped into lifts its icon to say "here".
+                .scaleEffect(nestPreview != nil && !reduceMotion ? 1.06 : 1, anchor: .top)
+                .animation(reduceMotion ? nil : StructMotion.bouncy, value: nestPreview != nil)
                 .overlay(alignment: .top) {
                     if let joinFromAbove {
                         SpineJoinLine(join: joinFromAbove, accentColor: accentColor, length: TimelineLayoutEngine.slotSpacing + 4)
@@ -171,11 +191,16 @@ struct TimelineTaskCardView: View {
                                                 Image(systemName: sub.isCompleted ? "checkmark.circle.fill" : "circle")
                                                     .font(.subheadline.weight(.semibold))
                                                     .foregroundStyle(sub.isCompleted ? style.badgeColor : StructTheme.inkTertiary)
-                                                Text(sub.title)
+                                                Text(sub.displayTitle)
                                                     .structText(.caption, weight: .medium)
                                                     .foregroundStyle(sub.isCompleted ? StructTheme.inkTertiary : StructTheme.inkPrimary)
                                                     .strikethrough(sub.isCompleted, color: StructTheme.inkTertiary)
                                                     .lineLimit(2)
+                                                if let start = sub.startMinuteOfDay {
+                                                    Text(DayKeyFormatter.formatTime(minuteOfDay: start))
+                                                        .structText(.caption2, weight: .medium, monospacedDigits: true)
+                                                        .foregroundStyle(StructTheme.inkTertiary)
+                                                }
                                             }
                                         }
                                         .buttonStyle(.plain)
@@ -186,7 +211,19 @@ struct TimelineTaskCardView: View {
                         }
                         .padding(.bottom, 6)
                     }
+
+                    if let nestPreview {
+                        NestPreviewRow(preview: nestPreview, color: style.badgeColor)
+                            .onGeometryChange(for: CGRect.self) { proxy in
+                                proxy.frame(in: .global)
+                            } action: { frame in
+                                onNestPreviewFrameChanged(frame)
+                            }
+                            .padding(.bottom, 8)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.92, anchor: .topLeading)))
+                    }
                 }
+                .animation(reduceMotion ? .easeInOut(duration: 0.16) : StructMotion.snappy, value: nestPreview)
                 .padding(.leading, 6)
                 .frame(maxWidth: .infinity, minHeight: block.height, alignment: .center)
                 .onGeometryChange(for: CGFloat.self) { proxy in
@@ -253,51 +290,23 @@ struct TimelineTaskCardView: View {
                 .padding(.trailing, -4)
             }
             .background {
-                if isSubtaskDropTargeted {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(style.badgeColor.opacity(0.14))
-                } else {
-                    Color.clear
-                }
-            }
-            .overlay(
+                // A soft wash says this card is taking the task; the row inside says how.
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(
-                        isSubtaskDropTargeted ? style.badgeColor : Color.clear,
-                        lineWidth: isSubtaskDropTargeted ? 2 : 0
-                    )
-            )
-            .overlay(alignment: .bottomTrailing) {
+                    .fill(style.badgeColor.opacity(nestPreview != nil ? 0.10 : 0))
+                    .padding(.horizontal, -6)
+                    .animation(reduceMotion ? nil : StructMotion.snappy, value: nestPreview != nil)
+            }
+            // While a task is being dragged, a card it could go inside reports where it is, so holding
+            // over any part of it (not a small target) can drop the task in.
+            .background {
                 if isSubtaskDropEligible {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.down.right.circle.fill")
-                            .font(.system(size: 12, weight: .bold))
-                        Text(isSubtaskDropTargeted ? "Release for Subtask" : "Add as Subtask")
-                            .structText(.caption2, weight: .bold)
-                    }
-                    .foregroundStyle(isSubtaskDropTargeted ? .white : style.badgeColor)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(
-                        isSubtaskDropTargeted ? style.badgeColor : StructTheme.elevatedSurface.opacity(0.95),
-                        in: .capsule
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(style.badgeColor.opacity(0.55), lineWidth: 1)
-                    )
-                    .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
-                    .scaleEffect(isSubtaskDropTargeted ? 1.06 : 1.0)
-                    .animation(reduceMotion ? nil : StructMotion.snappy, value: isSubtaskDropTargeted)
-                    .padding(10)
-                    .onGeometryChange(for: CGRect.self) { proxy in
-                        proxy.frame(in: .global)
-                    } action: { newFrame in
-                        onSubtaskDropFrameChanged(newFrame)
-                    }
-                    .onDisappear {
-                        onSubtaskDropFrameChanged(nil)
-                    }
+                    Color.clear
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .global)
+                        } action: { frame in
+                            onSubtaskDropFrameChanged(frame)
+                        }
+                        .onDisappear { onSubtaskDropFrameChanged(nil) }
                 }
             }
             .contentShape(Rectangle())
@@ -503,7 +512,7 @@ private struct CardAccessibility: ViewModifier {
             }
             .accessibilityActions {
                 ForEach(subtasks) { sub in
-                    Button(sub.isCompleted ? "Uncheck \(sub.title)" : "Check \(sub.title)") {
+                    Button(sub.isCompleted ? "Uncheck \(sub.displayTitle)" : "Check \(sub.displayTitle)") {
                         card.onToggleSubtask(sub)
                     }
                 }
@@ -520,8 +529,43 @@ private struct CardAccessibility: ViewModifier {
             .accessibilityAction(named: "Move to Inbox") {
                 card.onMoveToInbox()
             }
+            .accessibilityActions {
+                ForEach(card.nestTargets) { target in
+                    Button("Move Into \(target.title)") { card.onNestInto(target.id) }
+                }
+            }
             .accessibilityAction(named: "Delete") {
                 card.onDeleteTask()
             }
+    }
+}
+
+/// The dashed slot a held drag opens in its target card: the dragged task as the subtask it would become.
+private struct NestPreviewRow: View {
+    let preview: NestPreview
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "circle")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(color)
+            Text(preview.title)
+                .structText(.caption, weight: .semibold)
+                .foregroundStyle(StructTheme.inkPrimary)
+                .lineLimit(1)
+            if let timeText = preview.timeText {
+                Text(timeText)
+                    .structText(.caption2, weight: .medium, monospacedDigits: true)
+                    .foregroundStyle(StructTheme.inkTertiary)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(color.opacity(0.12), in: .capsule)
+        .overlay(
+            Capsule().strokeBorder(color.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        )
+        .accessibilityHidden(true)
     }
 }

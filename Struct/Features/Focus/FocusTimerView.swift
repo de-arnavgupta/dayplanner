@@ -183,7 +183,7 @@ struct FocusTimerView: View {
                                     HStack(spacing: 10) {
                                         Image(systemName: sub.isCompleted ? "checkmark.circle.fill" : "circle")
                                             .foregroundStyle(sub.isCompleted ? activeColor : StructTheme.inkTertiary)
-                                        Text(sub.title)
+                                        Text(sub.displayTitle)
                                             .structText(.subheadline, weight: .medium)
                                             .foregroundStyle(sub.isCompleted ? StructTheme.inkSecondary : StructTheme.inkPrimary)
                                             .strikethrough(sub.isCompleted)
