@@ -80,6 +80,12 @@ final class SpatialDragCoordinator {
     var hoveredOccupiedTaskID: UUID?
 
     private var lastSnappedMinute: Int?
+    /// For a task picked up off the timeline: how far below its start the finger grabbed it, so the
+    /// task keeps its place under the finger and a drop without moving lands back at its own time.
+    private var grabOffsetY: CGFloat?
+    /// The picked-up task's own start: a drop within a couple of minutes of it sticks to it exactly,
+    /// even when that time isn't on the 5-minute grid (21:02 stays 21:02).
+    private var originalStartMinute: Int?
     private var dayHoverTask: Task<Void, Never>?
     private var inboxHoverTask: Task<Void, Never>?
 
@@ -139,8 +145,29 @@ final class SpatialDragCoordinator {
         )
         dragLocation = location
         lastSnappedMinute = nil
+        grabOffsetY = nil
+        originalStartMinute = nil
+        if !task.isInbox, !task.isAllDay, let start = task.startMinuteOfDay,
+           timelineViewportFrame.contains(location),
+           let startY = TimelineLayoutEngine.yOffset(forMinute: start, in: currentSlots) {
+            grabOffsetY = timelineLocalY(forGlobalY: location.y) - startY
+            originalStartMinute = start
+        }
         AudioHapticEngine.shared.playPickupFeedback()
         evaluateTarget(onSwitchDay: { _ in }, onOpenInbox: {})
+    }
+
+    /// A global y converted to the timeline's content coordinates (0 = top of the first row).
+    private func timelineLocalY(forGlobalY y: CGFloat) -> CGFloat {
+        (y - timelineViewportFrame.minY) + timelineScrollOffsetY - timelineContentTopPadding
+    }
+
+    /// Snaps to 5 minutes, except that a time within 2 minutes of the task's own start is that start.
+    nonisolated static func dropMinute(rawMinute: Int, originalStartMinute: Int?, stepMinutes: Int = 5) -> Int {
+        if let originalStartMinute, abs(rawMinute - originalStartMinute) <= 2 {
+            return originalStartMinute
+        }
+        return TimelineLayoutEngine.snap(minute: rawMinute, step: stepMinutes)
     }
 
     func updateDrag(
@@ -251,11 +278,18 @@ final class SpatialDragCoordinator {
         }
 
         if timelineViewportFrame.contains(dragLocation) {
-            let aimY = max(timelineViewportFrame.minY, dragLocation.y - Self.ghostLift)
-            let contentY = (aimY - timelineViewportFrame.minY) + timelineScrollOffsetY
-            let localY = contentY - timelineContentTopPadding
-            continuousTimelineY = max(timelineContentTopPadding, contentY)
-            let rawSnapped = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 5)
+            // A task picked up off the timeline aims with its own start (where it was grabbed);
+            // anything else (+, Inbox, All-Day) aims at the ghost floating above the finger.
+            let localY: CGFloat
+            if let grabOffsetY {
+                localY = timelineLocalY(forGlobalY: dragLocation.y) - grabOffsetY
+            } else {
+                let aimY = max(timelineViewportFrame.minY, dragLocation.y - Self.ghostLift)
+                localY = timelineLocalY(forGlobalY: aimY)
+            }
+            continuousTimelineY = max(timelineContentTopPadding, localY + timelineContentTopPadding)
+            let rawMinute = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 1)
+            let rawSnapped = Self.dropMinute(rawMinute: rawMinute, originalStartMinute: originalStartMinute)
             // A soft limit: the drop stops at wake-up and at bedtime minus the task's length, rather
             // than letting a task land while you sleep. A firmer tap marks the moment it stops.
             let preferences = AppPreferences.shared
@@ -358,6 +392,8 @@ final class SpatialDragCoordinator {
         currentTarget = .none
         isHoveringTrash = false
         lastSnappedMinute = nil
+        grabOffsetY = nil
+        originalStartMinute = nil
         continuousTimelineY = nil
         autoScrollVelocity = 0
         dayWindowEdge = nil
