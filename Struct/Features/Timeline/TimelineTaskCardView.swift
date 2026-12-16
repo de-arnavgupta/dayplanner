@@ -132,14 +132,7 @@ struct TimelineTaskCardView: View {
                 }
             }
             .contentShape(Rectangle())
-            .overlay {
-                LongPressDragSurface(
-                    onTap: onTapCard,
-                    onDragChanged: onDragChanged,
-                    onDragEnded: onDragEnded
-                )
-            }
-            // Trailing Completion & Focus Buttons + Expandable Subtasks rendered cleanly above drag surface
+            // Trailing Completion & Focus Buttons + Expandable Subtasks (buttons win over the card's tap/drag)
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 8) {
                     if !block.isCompleted && !block.isBookendAnchor && isActiveNow {
@@ -180,12 +173,15 @@ struct TimelineTaskCardView: View {
                         }
                         .scaleEffect(block.isCompleted ? 1.0 : 0.96)
                         .animation(reduceMotion ? .none : StructMotion.bouncy, value: block.isCompleted)
+                        // 44pt hit area around the 24pt circle (HIG minimum touch target).
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(block.isCompleted ? "Mark \(block.title) incomplete" : "Mark \(block.title) complete")
                 }
-                .padding(.top, 14)
-                .padding(.trailing, 6)
+                .padding(.top, 4)
+                .padding(.trailing, -4)
             }
             .overlay(alignment: .bottomLeading) {
                 if !subtasks.isEmpty && density != .minimal {
@@ -290,6 +286,12 @@ struct TimelineTaskCardView: View {
                     }
                 }
             }
+            .contentShape(Rectangle())
+            .tapAndLongPressDrag(
+                onTap: onTapCard,
+                onDragChanged: onDragChanged,
+                onDragEnded: onDragEnded
+            )
             .opacity(isBeingDragged ? 0.14 : (block.isCompleted ? 0.65 : 1.0))
             .scaleEffect(isBeingDragged ? 0.96 : 1.0)
             .animation(StructMotion.snappy, value: isBeingDragged)
