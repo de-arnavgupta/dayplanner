@@ -64,6 +64,7 @@ struct RootShellView: View {
     @State private var rootBottomInset: CGFloat = 0
     @State private var isPressingFAB = false
     @State private var isInboxDragInFlight = false
+    @Namespace private var chromeNamespace
 
     private var preferences: AppPreferences { .shared }
     private var plusFABTip: DragPlusFABTip { DragPlusFABTip() }
@@ -695,14 +696,19 @@ struct RootShellView: View {
                                 dragCoordinator: dragCoordinator,
                                 accent: TaskColorStyle(token: preferences.defaultColorToken).badgeColor
                             )
-                            // Settings has nothing to add to; the + keeps its place so the bar doesn't jump.
-                            let showsFAB = selectedTab != .settings || dragCoordinator.isDragging
-                            floatingActionFAB
-                                .opacity(showsFAB ? 1 : 0)
-                                .allowsHitTesting(showsFAB)
-                                .accessibilityHidden(!showsFAB)
+                            // Settings has nothing to add to. The + is removed rather than faded (Liquid
+                            // Glass ignores .opacity), and an empty slot keeps its place so the bar doesn't jump.
+                            if showsFAB {
+                                floatingActionFAB
+                                    .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                            } else {
+                                Color.clear
+                                    .frame(width: StructTabBar.height, height: StructTabBar.height)
+                                    .accessibilityHidden(true)
+                            }
                         }
                     }
+                    .animation(reduceMotion ? .easeInOut(duration: 0.16) : StructMotion.snappy, value: showsFAB)
                     .padding(.horizontal, 20)
                     .padding(.bottom, rootBottomInset > 0 ? max(8, rootBottomInset - 13) : 12)
                 }
@@ -710,6 +716,12 @@ struct RootShellView: View {
                 .ignoresSafeArea(.keyboard)
             }
         }
+    }
+
+    /// Whether the + is on the bar: everywhere but Settings, and always while something is dragged
+    /// (it turns into the trash).
+    private var showsFAB: Bool {
+        selectedTab != .settings || dragCoordinator.isDragging
     }
 
     private var floatingActionFAB: some View {
@@ -729,6 +741,8 @@ struct RootShellView: View {
                     .scaleEffect(hoveringTrash ? 1.16 : 1.0)
                     .frame(width: fabSize + (hoveringTrash ? 8 : 0), height: fabSize + (hoveringTrash ? 8 : 0))
                     .glassEffect(.regular.tint(fabColor).interactive(), in: .circle)
+                    // Inside the bar's glass container, coming and going melts into the tab capsule.
+                    .glassEffectID("fab", in: chromeNamespace)
             } else {
                 ZStack {
                     Circle()
@@ -756,6 +770,10 @@ struct RootShellView: View {
             proxy.frame(in: .global)
         } action: { newFrame in
             dragCoordinator.fabTrashFrame = newFrame
+        }
+        .onDisappear {
+            // No + on screen, so no trash to drop on.
+            dragCoordinator.fabTrashFrame = .zero
         }
         .onTapGesture {
             createTaskFromPlus()
