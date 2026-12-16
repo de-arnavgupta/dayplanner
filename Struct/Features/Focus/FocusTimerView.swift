@@ -118,7 +118,6 @@ struct FocusTimerView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .popoverTip(secondsTip, arrowEdge: .top)
                 .accessibilityLabel("Remaining time \(formattedCountdown). Tap to toggle seconds.")
 
                 // Circular Progress Ring around Task Icon
@@ -190,6 +189,13 @@ struct FocusTimerView: View {
 
                 Spacer()
 
+                // An inline tip in the free space above the controls: a popover had no room above
+                // the digits and covered the ring instead.
+                TipView(secondsTip)
+                    .tipImageStyle(activeColor)
+                    .tint(activeColor)
+                    .padding(.horizontal, 20)
+
                 // Transport Controls
                 HStack(spacing: 14) {
                     Button {
@@ -242,6 +248,10 @@ struct FocusTimerView: View {
                 guard isRunning else { continue }
                 if remainingSeconds > 0 {
                     remainingSeconds -= 1
+                    // Offer the hide-seconds tip once the session has settled in.
+                    if totalSeconds - remainingSeconds == 10 {
+                        TapSecondsHideTip.hasRunFocusForAWhile = true
+                    }
                 } else {
                     AudioHapticEngine.shared.playFocusBell()
                     if preset != .block {
