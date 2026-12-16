@@ -223,8 +223,10 @@ struct TaskEditorSheet: View {
                     Image(systemName: "xmark")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 36, height: 36)
                         .background(Color.black.opacity(0.28), in: .circle)
+                        .padding(4)
+                        .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close")
@@ -258,8 +260,10 @@ struct TaskEditorSheet: View {
                         Image(systemName: "ellipsis")
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
-                            .frame(width: 32, height: 32)
+                            .frame(width: 36, height: 36)
                             .background(Color.black.opacity(0.28), in: .circle)
+                            .padding(4)
+                            .contentShape(.circle)
                     }
                 }
             }
@@ -331,8 +335,10 @@ struct TaskEditorSheet: View {
                     Image(systemName: "paintpalette.fill")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 36, height: 36)
                         .background(Color.black.opacity(showColorTray ? 0.45 : 0.25), in: .circle)
+                        .padding(4)
+                        .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Choose task color")

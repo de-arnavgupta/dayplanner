@@ -467,7 +467,7 @@ struct RootShellView: View {
                         Image(systemName: energySummary.isOverloaded ? "bolt.trianglebadge.exclamationmark.fill" : "figure.mind.and.body")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(energySummary.isOverloaded ? StructTheme.destructiveRed : StructTheme.inkPrimary)
-                            .frame(width: 34, height: 34)
+                            .frame(width: 44, height: 44)
                             .adaptiveGlass(in: .circle, interactive: true)
                     }
                     .buttonStyle(.plain)
@@ -510,7 +510,7 @@ struct RootShellView: View {
                     Image(systemName: "ellipsis")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(StructTheme.inkPrimary)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 44, height: 44)
                         .adaptiveGlass(in: .circle, interactive: true)
                 }
                 .accessibilityLabel("Timeline view and layout options")
