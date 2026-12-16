@@ -331,7 +331,8 @@ struct InboxView: View {
             colorToken: preferences.colorToken(forNewTaskTitled: trimmed),
             dayKey: nil,
             startMinuteOfDay: nil,
-            durationMinutes: 15
+            durationMinutes: 15,
+            energyImpact: preferences.energyImpact(forNewTaskTitled: trimmed)
         )
         modelContext.insert(task)
         try? modelContext.save()

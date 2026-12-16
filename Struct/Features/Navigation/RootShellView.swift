@@ -1232,9 +1232,10 @@ private struct EnergyToolbarButton: View {
             dailyLimit: AppPreferences.shared.dailyEnergyLimit
         )
         Button(action: action) {
-            Image(systemName: summary.isOverloaded ? "bolt.trianglebadge.exclamationmark" : "figure.mind.and.body")
+            // The same bolt the cards use for energy; a meditating figure said "wellness", not "energy".
+            Image(systemName: summary.isOverloaded ? "bolt.trianglebadge.exclamationmark" : "bolt.fill")
                 .foregroundStyle(summary.isOverloaded ? StructTheme.destructiveRed : StructTheme.inkPrimary)
         }
-        .accessibilityLabel("Energy Monitor: \(summary.netUsedPoints) of \(summary.dailyLimit)")
+        .accessibilityLabel("Energy: \(summary.netUsedPoints) of \(summary.dailyLimit) used")
     }
 }

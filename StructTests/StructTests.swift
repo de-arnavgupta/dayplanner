@@ -1069,3 +1069,11 @@ func dayWindowFollowsAnchors() {
 func swimIcon() {
     #expect(IconSuggestionEngine.suggestSymbol(for: "swim") == "figure.pool.swim")
 }
+
+@Test("A new task's type gives it a starting energy level; unknown titles stay neutral")
+func energyFollowsType() {
+    #expect(IconSuggestionEngine.suggestEnergyImpact(for: "gym") == .rechargingLow)
+    #expect(IconSuggestionEngine.suggestEnergyImpact(for: "team standup") == .drainingMedium)
+    #expect(IconSuggestionEngine.suggestEnergyImpact(for: "qwertyuiop") == .neutral)
+    #expect(IconSuggestionEngine.suggestEnergyImpact(for: "") == .neutral)
+}

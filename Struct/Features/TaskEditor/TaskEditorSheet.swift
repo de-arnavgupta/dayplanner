@@ -39,6 +39,7 @@ struct TaskEditorSheet: View {
     @State private var userManuallyPickedIcon = false
     /// Once the user picks a colour, retyping the title no longer changes it.
     @State private var userManuallyPickedColor = false
+    @State private var userManuallyPickedEnergy = false
     /// Tasks on the same day this one can go inside, for the More menu's Move Into.
     @State private var nestCandidates: [NestTarget] = []
     @State private var colorToken = AppPreferences.shared.defaultColorToken
@@ -219,6 +220,9 @@ struct TaskEditorSheet: View {
             }
             if !userManuallyPickedColor && editingTask == nil {
                 suggestColor(for: newValue)
+            }
+            if !userManuallyPickedEnergy && editingTask == nil {
+                energyImpact = preferences.energyImpact(forNewTaskTitled: newValue)
             }
             if editingTask == nil {
                 detectedParse = TaskTitleParser.parse(newValue)
@@ -721,7 +725,14 @@ struct TaskEditorSheet: View {
 
             if preferences.energyMonitorEnabled && scheduleMode == .timeline {
                 Menu {
-                    Picker("Energy", selection: $energyImpact) {
+                    Picker("Energy", selection: Binding(
+                        get: { energyImpact },
+                        set: { newValue in
+                            energyImpact = newValue
+                            // A level picked by hand stays; the title no longer changes it.
+                            userManuallyPickedEnergy = true
+                        }
+                    )) {
                         ForEach(EnergyImpact.allCases) { impact in
                             Text(impact.menuLabel).tag(impact)
                         }
