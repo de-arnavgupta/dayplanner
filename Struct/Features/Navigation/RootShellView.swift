@@ -400,124 +400,6 @@ struct RootShellView: View {
         let pastIncompleteCount = TimelineLayoutEngine.pastIncompleteTasks(from: allTasks).count
 
         return VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button {
-                    AudioHapticEngine.shared.playSelectionTick()
-                    showMonthCalendarSheet = true
-                } label: {
-                    HStack(spacing: 5) {
-                        Group {
-                            if perspective == .daily {
-                                Text("\(selectedDate.formatted(.dateTime.day())) \(selectedDate.formatted(.dateTime.month(.wide))) ")
-                                    .foregroundStyle(StructTheme.inkPrimary)
-                                + Text(selectedDate.formatted(.dateTime.year()))
-                                    .foregroundStyle(accent)
-                            } else {
-                                Text("\(selectedDate.formatted(.dateTime.month(.wide))) ")
-                                    .foregroundStyle(StructTheme.inkPrimary)
-                                + Text(selectedDate.formatted(.dateTime.year()))
-                                    .foregroundStyle(accent)
-                            }
-                        }
-                        .font(.title2.weight(.bold))
-                        .lineLimit(1)
-
-                        Image(systemName: "chevron.right")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(accent)
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Open calendar sheet, currently \(selectedDate.formatted(.dateTime.day().month(.wide).year()))")
-
-                if !calendar.isDateInToday(selectedDate) {
-                    Button("Today") {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        let today = calendar.startOfDay(for: Date())
-                        dateTransitionForward = today >= selectedDate
-                        StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                            selectedDate = today
-                        }
-                    }
-                    .nativeProminentButton(tint: accent)
-                    .controlSize(.small)
-                    .transition(.scale.combined(with: .opacity))
-                }
-
-                Spacer(minLength: 4)
-
-                if pastIncompleteCount > 0 {
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        showReplanSheet = true
-                    } label: {
-                        Label("\(pastIncompleteCount)", systemImage: "arrow.uturn.forward.circle.fill")
-                    }
-                    .nativeSecondaryButton()
-                    .controlSize(.small)
-                    .tint(StructTheme.liveIndicator)
-                    .accessibilityLabel("Replan \(pastIncompleteCount) unfinished tasks")
-                }
-
-                if preferences.energyMonitorEnabled {
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        showEnergySheet = true
-                    } label: {
-                        Image(systemName: energySummary.isOverloaded ? "bolt.trianglebadge.exclamationmark.fill" : "figure.mind.and.body")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(energySummary.isOverloaded ? StructTheme.destructiveRed : StructTheme.inkPrimary)
-                            .frame(width: 44, height: 44)
-                            .adaptiveGlass(in: .circle, interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Energy Monitor: \(energySummary.netUsedPoints) of \(energySummary.dailyLimit)")
-                }
-
-                Menu {
-                    Section("Perspective") {
-                        ForEach(TimelinePerspective.allCases) { mode in
-                            Button {
-                                AudioHapticEngine.shared.playSelectionTick()
-                                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                                    perspective = mode
-                                }
-                            } label: {
-                                Label(
-                                    mode.displayName,
-                                    systemImage: mode == perspective ? "checkmark" : iconForPerspective(mode)
-                                )
-                            }
-                        }
-                    }
-
-                    Section("Timeline Density") {
-                        ForEach(TimelineDensityMode.allCases) { mode in
-                            Button {
-                                AudioHapticEngine.shared.playSelectionTick()
-                                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                                    preferences.densityMode = mode
-                                }
-                            } label: {
-                                Label(
-                                    mode.displayName,
-                                    systemImage: preferences.densityMode == mode ? "checkmark.circle.fill" : "circle"
-                                )
-                            }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(StructTheme.inkPrimary)
-                        .frame(width: 44, height: 44)
-                        .adaptiveGlass(in: .circle, interactive: true)
-                }
-                .accessibilityLabel("Timeline view and layout options")
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
 
             if perspective == .daily {
                 WeekHeaderStripView(
@@ -607,7 +489,137 @@ struct RootShellView: View {
             }
         }
         .background(StructTheme.paperCanvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        // A real navigation bar: the system supplies Liquid Glass, 44pt targets and the
+        // scroll-edge effect instead of the old hand-built header row.
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(StructTheme.paperCanvas, for: .navigationBar)
+        .toolbar { timelineToolbar(accent: accent, energySummary: energySummary, pastIncompleteCount: pastIncompleteCount) }
+    }
+
+    @ToolbarContentBuilder
+    private func timelineToolbar(accent: Color, energySummary: EnergySummary, pastIncompleteCount: Int) -> some ToolbarContent {
+        // Leading: the date title (opens the calendar). It is a title, so it shouldn't sit in a glass capsule.
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarLeading) { dateTitleButton(accent: accent) }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarLeading) { dateTitleButton(accent: accent) }
+        }
+
+        // Trailing: the text action stays apart from the symbol actions (HIG toolbar grouping).
+        if !Calendar.current.isDateInToday(selectedDate) {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Today") {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    let today = Calendar.current.startOfDay(for: Date())
+                    dateTransitionForward = today >= selectedDate
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                        selectedDate = today
+                    }
+                }
+                .tint(accent)
+            }
+        }
+
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if pastIncompleteCount > 0 {
+                Button {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    showReplanSheet = true
+                } label: {
+                    Label("\(pastIncompleteCount)", systemImage: "arrow.uturn.forward.circle")
+                        .labelStyle(.titleAndIcon)
+                }
+                .tint(StructTheme.liveIndicator)
+                .accessibilityLabel("Replan \(pastIncompleteCount) unfinished tasks")
+            }
+
+            if preferences.energyMonitorEnabled {
+                Button {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    showEnergySheet = true
+                } label: {
+                    Image(systemName: energySummary.isOverloaded ? "bolt.trianglebadge.exclamationmark" : "figure.mind.and.body")
+                        .foregroundStyle(energySummary.isOverloaded ? StructTheme.destructiveRed : StructTheme.inkPrimary)
+                }
+                .accessibilityLabel("Energy Monitor: \(energySummary.netUsedPoints) of \(energySummary.dailyLimit)")
+            }
+
+            timelineOptionsMenu
+        }
+    }
+
+    /// The ••• menu: view perspective and density. A system Menu in the toolbar gets glass and 44pt for free.
+    private var timelineOptionsMenu: some View {
+        Menu {
+            Section("Perspective") {
+                ForEach(TimelinePerspective.allCases) { mode in
+                    Button {
+                        AudioHapticEngine.shared.playSelectionTick()
+                        StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                            perspective = mode
+                        }
+                    } label: {
+                        Label(
+                            mode.displayName,
+                            systemImage: mode == perspective ? "checkmark" : iconForPerspective(mode)
+                        )
+                    }
+                }
+            }
+
+            Section("Timeline Density") {
+                ForEach(TimelineDensityMode.allCases) { mode in
+                    Button {
+                        AudioHapticEngine.shared.playSelectionTick()
+                        StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                            preferences.densityMode = mode
+                        }
+                    } label: {
+                        Label(
+                            mode.displayName,
+                            systemImage: preferences.densityMode == mode ? "checkmark.circle.fill" : "circle"
+                        )
+                    }
+                }
+            }
+        } label: {
+            Label("Options", systemImage: "ellipsis")
+        }
+        .tint(StructTheme.inkPrimary)
+        .accessibilityLabel("Timeline view and layout options")
+    }
+
+    private func dateTitleButton(accent: Color) -> some View {
+        Button {
+            AudioHapticEngine.shared.playSelectionTick()
+            showMonthCalendarSheet = true
+        } label: {
+            HStack(spacing: 5) {
+                Group {
+                    if perspective == .daily {
+                        Text("\(selectedDate.formatted(.dateTime.day())) \(selectedDate.formatted(.dateTime.month(.wide))) ")
+                            .foregroundStyle(StructTheme.inkPrimary)
+                        + Text(selectedDate.formatted(.dateTime.year()))
+                            .foregroundStyle(accent)
+                    } else {
+                        Text("\(selectedDate.formatted(.dateTime.month(.wide))) ")
+                            .foregroundStyle(StructTheme.inkPrimary)
+                        + Text(selectedDate.formatted(.dateTime.year()))
+                            .foregroundStyle(accent)
+                    }
+                }
+                .font(.title3.weight(.bold))
+                .lineLimit(1)
+                .fixedSize()
+
+                Image(systemName: "chevron.down")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(accent)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Choose date, currently \(selectedDate.formatted(.dateTime.day().month(.wide).year()))")
     }
 
     private func iconForPerspective(_ mode: TimelinePerspective) -> String {
