@@ -562,6 +562,10 @@ struct RootShellView: View {
                 }
                 .tint(accent)
             }
+            // Today is a text action: its own capsule, apart from the symbol buttons.
+            if #available(iOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
         }
 
         ToolbarItemGroup(placement: .topBarTrailing) {
@@ -639,22 +643,17 @@ struct RootShellView: View {
             showMonthCalendarSheet = true
         } label: {
             HStack(spacing: 5) {
-                Group {
-                    if perspective == .daily {
-                        Text("\(selectedDate.formatted(.dateTime.day())) \(selectedDate.formatted(.dateTime.month(.wide))) ")
-                            .foregroundStyle(StructTheme.inkPrimary)
-                        + Text(selectedDate.formatted(.dateTime.year()))
-                            .foregroundStyle(accent)
-                    } else {
-                        Text("\(selectedDate.formatted(.dateTime.month(.wide))) ")
-                            .foregroundStyle(StructTheme.inkPrimary)
-                        + Text(selectedDate.formatted(.dateTime.year()))
-                            .foregroundStyle(accent)
-                    }
-                }
-                .font(.title3.weight(.bold))
-                .lineLimit(1)
-                .fixedSize()
+                // One formatted run per part (no deprecated Text +): the date in ink, the year in the accent.
+                // Abbreviated month so Today, energy and ••• still fit beside it on narrow phones.
+                let datePart = perspective == .daily
+                    ? selectedDate.formatted(.dateTime.day().month(.abbreviated))
+                    : selectedDate.formatted(.dateTime.month(.wide))
+                Text("\(Text(datePart).foregroundStyle(StructTheme.inkPrimary)) \(Text(selectedDate.formatted(.dateTime.year())).foregroundStyle(accent))")
+                    .font(.title3.weight(.bold))
+                    .lineLimit(1)
+                    // A toolbar title gets only the leftover width and would truncate to "…",
+                    // so it keeps its size; the short month is what leaves room for the actions.
+                    .fixedSize()
 
                 Image(systemName: "chevron.down")
                     .font(.footnote.weight(.bold))
