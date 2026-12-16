@@ -80,7 +80,6 @@ final class SpatialDragCoordinator {
     var rootGlobalFrame: CGRect = .zero
     var timelineViewportFrame: CGRect = .zero
     var allDayZoneFrame: CGRect = .zero
-    var inboxDropFrame: CGRect = .zero
     var fabTrashFrame: CGRect = .zero
     /// The Inbox's Completed box, while it's on screen.
     var inboxCompleteFrame: CGRect = .zero
@@ -88,6 +87,12 @@ final class SpatialDragCoordinator {
     var timelineTabFrame: CGRect = .zero
     /// True once an Inbox drag has opened the timeline; from then on it drops like any timeline drag.
     var isTimelineRevealedForInboxDrag = false
+    /// The Inbox tab in the tab bar. Resting a timeline task (or the +) on it opens the Inbox, the
+    /// reverse of resting an Inbox task on the Timeline tab.
+    var inboxTabFrame: CGRect = .zero
+    /// Set once the Inbox has opened under a timeline drag: any drop over it moves the task to the Inbox.
+    var isInboxRevealedForTimelineDrag = false
+    var isHoveringInboxTab = false
     /// An Inbox drag is resting on the Timeline tab, about to open it.
     var isHoveringTimelineTab = false
     var dayChipFrames: [String: CGRect] = [:]
@@ -127,7 +132,7 @@ final class SpatialDragCoordinator {
     /// even when that time isn't on the 5-minute grid (21:02 stays 21:02).
     private var originalStartMinute: Int?
     private var dayHoverTask: Task<Void, Never>?
-    private var inboxHoverTask: Task<Void, Never>?
+    private var inboxTabHoverTask: Task<Void, Never>?
     private var timelineTabHoverTask: Task<Void, Never>?
 
     var isDragging: Bool { payload != nil }
@@ -307,6 +312,38 @@ final class SpatialDragCoordinator {
         }
         clearTimelineTabHover()
 
+        // Dragging from the timeline (or the +): rest on the Inbox tab to open the Inbox over the
+        // timeline; once it's open, letting go anywhere over it moves the task to the Inbox.
+        if isInboxRevealedForTimelineDrag {
+            currentTarget = .inbox
+            continuousTimelineY = nil
+            autoScrollVelocity = 0
+            clearDayHover()
+            return
+        }
+        if inboxTabFrame.insetBy(dx: -6, dy: -6).contains(dragLocation) {
+            if !isHoveringInboxTab {
+                setIfChanged(\.isHoveringInboxTab, true)
+                AudioHapticEngine.shared.playSelectionTick()
+                inboxTabHoverTask?.cancel()
+                inboxTabHoverTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    guard !Task.isCancelled else { return }
+                    self.setIfChanged(\.isHoveringInboxTab, false)
+                    self.isInboxRevealedForTimelineDrag = true
+                    self.currentTarget = .inbox
+                    AudioHapticEngine.shared.playPickupFeedback()
+                    onOpenInbox()
+                }
+            }
+            currentTarget = .none
+            continuousTimelineY = nil
+            autoScrollVelocity = 0
+            clearDayHover()
+            return
+        }
+        clearInboxHover()
+
         if let (dayKey, _) = dayChipFrames.first(where: { $0.value.insetBy(dx: -4, dy: -6).contains(dragLocation) }) {
             currentTarget = .dayChip(dayKey: dayKey)
             continuousTimelineY = nil
@@ -327,24 +364,6 @@ final class SpatialDragCoordinator {
             clearDayHover()
         }
 
-        if !isDraggingFromInbox, inboxDropFrame.insetBy(dx: -10, dy: -10).contains(dragLocation) {
-            if currentTarget != .inbox {
-                AudioHapticEngine.shared.playSelectionTick()
-            }
-            currentTarget = .inbox
-            continuousTimelineY = nil
-            autoScrollVelocity = 0
-            if inboxHoverTask == nil && isDraggingExistingTask {
-                inboxHoverTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(650))
-                    guard !Task.isCancelled else { return }
-                    onOpenInbox()
-                }
-            }
-            return
-        } else {
-            clearInboxHover()
-        }
 
         if allDayZoneFrame.insetBy(dx: 0, dy: -6).contains(dragLocation) {
             if currentTarget != .allDay {
@@ -477,8 +496,9 @@ final class SpatialDragCoordinator {
     }
 
     private func clearInboxHover() {
-        inboxHoverTask?.cancel()
-        inboxHoverTask = nil
+        setIfChanged(\.isHoveringInboxTab, false)
+        inboxTabHoverTask?.cancel()
+        inboxTabHoverTask = nil
     }
 
     private func cancelHoverTimersAndReset() {
@@ -486,6 +506,7 @@ final class SpatialDragCoordinator {
         clearInboxHover()
         clearTimelineTabHover()
         isTimelineRevealedForInboxDrag = false
+        isInboxRevealedForTimelineDrag = false
         payload = nil
         dragLocation = .zero
         currentTarget = .none

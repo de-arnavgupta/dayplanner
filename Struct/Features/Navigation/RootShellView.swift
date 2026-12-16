@@ -303,9 +303,26 @@ struct RootShellView: View {
             }
 
             Tab(RootTab.timeline.title, systemImage: RootTab.timeline.iconName, value: RootTab.timeline) {
-                NavigationStack {
-                    timelineWorkspace
+                // The reverse: while a timeline task (or the +) has opened the Inbox from the tab bar,
+                // the Inbox is shown over the timeline in this tab, so the row's drag keeps tracking.
+                let showsInbox = dragCoordinator.isInboxRevealedForTimelineDrag && selectedTab == .timeline
+                ZStack {
+                    NavigationStack {
+                        timelineWorkspace
+                    }
+                    .opacity(showsInbox ? 0 : 1)
+                    if showsInbox {
+                        InboxView(
+                            onCreateInboxTask: {},
+                            onEditTask: { _ in },
+                            onDragTask: { _, _ in },
+                            onDragTaskEnded: {}
+                        )
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                    }
                 }
+                .animation(reduceMotion ? nil : StructMotion.snappy, value: showsInbox)
                 .compactTabContent()
             }
 
@@ -318,10 +335,11 @@ struct RootShellView: View {
         }
     }
 
-    /// The tab drawn as selected in the bottom bar: the screen actually showing, which an Inbox drag
-    /// can switch without changing tabs (see `compactContent`).
+    /// The tab drawn as selected in the bottom bar: the screen actually showing, which a drag can
+    /// switch without changing tabs (see `compactContent`).
     private var displayedTab: RootTab {
         if isInboxDragInFlight { return .timeline }
+        if dragCoordinator.isInboxRevealedForTimelineDrag && selectedTab == .timeline { return .inbox }
         return selectedTab
     }
 
@@ -752,9 +770,7 @@ struct RootShellView: View {
                         dragCoordinator.updateDrag(
                             to: drag.location,
                             onSwitchDay: switchDayDuringDrag,
-                            onOpenInbox: {
-                                selectedTab = .inbox
-                            }
+                            onOpenInbox: {}
                         )
                     }
                 }
@@ -805,6 +821,7 @@ struct RootShellView: View {
                     prefilledAllDay: true
                 )
             case .inbox:
+                selectedTab = .inbox
                 editorPresentation = TaskEditorPresentation(prefilledInbox: true)
             default:
                 break
@@ -844,6 +861,8 @@ struct RootShellView: View {
                 task.startMinuteOfDay = nil
                 try? modelContext.save()
                 AudioHapticEngine.shared.playSelectionTick()
+                // Dropped on the Inbox opened from the tab bar: follow the task there.
+                selectedTab = .inbox
 
             case .dayChip(let dayKey):
                 task.dayKey = dayKey
