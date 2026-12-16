@@ -620,31 +620,46 @@ struct StructDomainTests {
         #expect(!coordinator.isHoveringInboxTab)
     }
 
-    @Test("The week axis starts at wake-up and compresses empty hours")
-    func weekTimeScaleStartsAtWake() {
+    @Test("The week axis is linear, on whole hours, from wake-up to bedtime")
+    func weekTimeScaleIsLinear() {
         // Wake 7:30 with its bookend, a 9:00–10:30 task, Wind Down at 22:30; bedtime 22:30.
         let scale = WeekTimeScale(
             blocks: [(450, 5), (540, 90), (1350, 5)],
             wakeMinute: 450,
             sleepMinute: 1350
         )
-        #expect(scale.startMinute == 450)
+        #expect(scale.startMinute == 420)
         #expect(scale.endMinute == 1380)
-        // Nothing before wake-up: the first minute sits right under the top inset.
-        #expect(scale.y(forMinute: 450) == WeekTimeScale.topInset)
+        #expect(scale.hourMarks.first == 7 && scale.hourMarks.last == 23)
+        // Nothing is drawn before the axis starts.
         #expect(scale.y(forMinute: 300) == WeekTimeScale.topInset)
-        #expect(scale.hourMarks.first == 8)
-        // 9:00 and 10:00 hold the task, 12:00 holds nothing.
-        #expect(scale.hourHeight(9) == WeekTimeScale.busyHourHeight)
-        #expect(scale.hourHeight(10) == WeekTimeScale.busyHourHeight)
-        #expect(scale.hourHeight(12) == WeekTimeScale.quietHourHeight)
-        // Monotonic, and far shorter than the old 06:00–23:00 at 48pt an hour.
-        #expect(scale.y(forMinute: 600) > scale.y(forMinute: 540))
-        #expect(scale.totalHeight < 17 * 48)
+        // Equal time, equal height: a 90-minute task is three times a 30-minute one, anywhere.
+        let ninety = scale.y(forMinute: 630) - scale.y(forMinute: 540)
+        let thirty = scale.y(forMinute: 1230) - scale.y(forMinute: 1200)
+        #expect(abs(ninety - thirty * 3) < 0.001)
 
-        // An early task pulls the start earlier than wake-up.
-        let early = WeekTimeScale(blocks: [(360, 30), (450, 5)], wakeMinute: 450, sleepMinute: 1350)
+        // An early task pulls the start earlier than wake-up; a late one pushes the end.
+        let early = WeekTimeScale(blocks: [(360, 30), (1380, 45)], wakeMinute: 450, sleepMinute: 1350)
         #expect(early.startMinute == 360)
+        #expect(early.endMinute == 1440)
+
+        // A short day stretches to fill the screen; a long one keeps its minimum and scrolls.
+        let fitted = scale.fitted(to: 900)
+        #expect(abs(fitted.totalHeight - 900) < 0.001)
+        #expect(scale.fitted(to: 200).hourHeight == WeekTimeScale.minimumHourHeight)
+    }
+
+    @Test("Overlapping tasks in the week sit side by side; the rest keep the full width")
+    func weekLanes() {
+        // 9:00–10:00 and 9:30–10:30 overlap; 11:00–12:00 stands alone.
+        let lanes = WeekTimeScale.lanes(for: [(540, 600), (570, 630), (660, 720)])
+        #expect(lanes[0].lane == 0 && lanes[0].of == 2)
+        #expect(lanes[1].lane == 1 && lanes[1].of == 2)
+        #expect(lanes[2].lane == 0 && lanes[2].of == 1)
+        // A third task that starts after the first ends reuses its lane.
+        let chain = WeekTimeScale.lanes(for: [(540, 600), (570, 660), (600, 630)])
+        #expect(chain[2].lane == 0 && chain[2].of == 2)
+        #expect(WeekTimeScale.lanes(for: []).isEmpty)
     }
 
     @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")

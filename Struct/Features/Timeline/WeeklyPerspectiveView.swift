@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// The week on one linear hour scale: each task is a block as tall as it is long, so a glance shows
+/// how full each day is. Rise & Shine and Wind Down are small markers on each day's line.
 struct WeeklyPerspectiveView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let anchorDate: Date
@@ -8,82 +10,75 @@ struct WeeklyPerspectiveView: View {
     /// A sideways swipe asks for the next (+1) or previous (-1) week.
     var onShiftWeek: (Int) -> Void = { _ in }
 
-    @State private var lastShiftForward = true
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.floatingChromeClearance) private var floatingChromeClearance
-    /// The task shown in the bottom card and ringed on its spine. Cards page through the week's tasks
-    /// in order; swiping moves the ring, tapping a node scrolls the card.
+    /// The task shown in the bottom card and ringed in the grid. Cards page through the week's tasks
+    /// in order; swiping moves the ring, tapping a block scrolls the card.
     @State private var selectedItemID: String?
+    /// How far the grid has followed a sideways drag.
+    @State private var dragX: CGFloat = 0
     private var calendar: Calendar { .current }
     private var preferences: AppPreferences { .shared }
 
     private let leadingRailWidth: CGFloat = 40
-    private let nodeSize: CGFloat = 26
-    /// Minimum vertical distance between two task nodes in one column so their icons never overlap.
-    private let minNodeSpacing: CGFloat = 30
+    /// A 5-minute task still has to be seen and tapped.
+    private let minBlockHeight: CGFloat = 14
 
     var body: some View {
         let weekStart = calendar.dateInterval(of: .weekOfYear, for: anchorDate)?.start ?? calendar.startOfDay(for: anchorDate)
         let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: weekStart) }
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
-        let scale = weekScale(days: days)
-
-        let items = weekItems(days: days)
+        let blocksByDay = days.map { TimelineLayoutEngine.dayBlocks(from: allTasks, on: $0, calendar: calendar) }
+        let items = weekItems(days: days, blocksByDay: blocksByDay)
+        let baseScale = WeekTimeScale(
+            blocks: blocksByDay.flatMap { $0 }.map { ($0.startMinute, $0.durationMinutes) },
+            wakeMinute: preferences.wakeMinuteOfDay,
+            sleepMinute: preferences.sleepMinuteOfDay
+        )
 
         VStack(spacing: 0) {
-          VStack(spacing: 0) {
             dayHeaderStrip(days: days, accent: accent)
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
                 .padding(.bottom, 8)
 
-            if items.isEmpty {
-                // An empty grid of hour lines says nothing; say what to do instead.
-                ContentUnavailableView {
-                    Label("Nothing planned this week", systemImage: "calendar")
-                } description: {
-                    Text("Tap + to plan a task, or drag one here from the Inbox.")
-                }
-                .frame(maxHeight: .infinity)
-                .padding(.bottom, floatingChromeClearance)
-            } else {
+            GeometryReader { proxy in
+                // The whole day fits the screen when it can; a long day scrolls instead of squashing.
+                let scale = baseScale.fitted(to: proxy.size.height - 12)
+                let columnWidth = max(24, (proxy.size.width - 24 - leadingRailWidth) / 7)
+
                 ScrollView(.vertical, showsIndicators: false) {
                     ZStack(alignment: .topLeading) {
-                        hourRail(scale)
+                        hourGrid(scale, showsNow: days.contains(where: calendar.isDateInToday))
 
                         HStack(alignment: .top, spacing: 0) {
                             Spacer().frame(width: leadingRailWidth)
 
-                            ForEach(days, id: \.self) { day in
-                                daySpineColumn(for: day, accent: accent, scale: scale)
+                            ForEach(Array(days.enumerated()), id: \.element) { index, day in
+                                dayColumn(day: day, blocks: blocksByDay[index], scale: scale, width: columnWidth)
                             }
                         }
                         .padding(.horizontal, 12)
+
+                        if days.contains(where: calendar.isDateInToday) {
+                            nowLabel(scale)
+                        }
                     }
-                    .padding(.top, 6)
-                    // The preview card below already clears the tab bar.
-                    .padding(.bottom, 16)
+                    .padding(.bottom, 12)
                 }
-
+                .offset(x: dragX)
+                .contentShape(.rect)
+                .simultaneousGesture(weekSwipe(width: proxy.size.width))
             }
-          }
-          // The week slides in from the side it was swiped from.
-          .id(weekStart)
-          .transition(reduceMotion ? .opacity : .push(from: lastShiftForward ? .trailing : .leading))
-          .contentShape(.rect)
-          // Swipe sideways for the next or previous week. Mostly-vertical drags stay with the scroll.
-          .simultaneousGesture(
-              DragGesture(minimumDistance: 30)
-                  .onEnded { value in
-                      let dx = value.translation.width, dy = value.translation.height
-                      guard abs(dx) > 70, abs(dx) > abs(dy) * 1.6 else { return }
-                      lastShiftForward = dx < 0
-                      AudioHapticEngine.shared.playSelectionTick()
-                      onShiftWeek(dx < 0 ? 1 : -1)
-                  }
-          )
 
-            if !items.isEmpty {
+            if items.isEmpty {
+                Text("Nothing planned this week. Tap + to plan a task.")
+                    .font(.subheadline)
+                    .foregroundStyle(StructTheme.inkSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 14)
+                    .padding(.bottom, 22 + floatingChromeClearance)
+            } else {
                 previewPager(items: items)
                     .padding(.top, 8)
                     .padding(.bottom, 8 + floatingChromeClearance)
@@ -91,23 +86,59 @@ struct WeeklyPerspectiveView: View {
         }
         .clipped()
         .onAppear {
-            if selectedItemID == nil { selectedItemID = defaultItemID(days: days) }
+            if selectedItemID == nil { selectedItemID = defaultItemID(items: items) }
         }
         .onChange(of: weekStart) { _, _ in
-            selectedItemID = defaultItemID(days: days)
+            selectedItemID = defaultItemID(items: items)
         }
     }
 
-    /// The week's shared time axis: from wake-up (or an earlier task) to bedtime, with empty hours
-    /// compressed, so the week isn't mostly blank space before each day starts.
-    private func weekScale(days: [Date]) -> WeekTimeScale {
-        let blocks = days.flatMap { TimelineLayoutEngine.dayBlocks(from: allTasks, on: $0, calendar: calendar) }
-        return WeekTimeScale(
-            blocks: blocks.map { ($0.startMinute, $0.durationMinutes) },
-            wakeMinute: preferences.wakeMinuteOfDay,
-            sleepMinute: preferences.sleepMinuteOfDay
-        )
+    // MARK: Changing week
+
+    /// The grid follows the finger sideways; past a third of the way it carries on to the next week.
+    /// Mostly-vertical drags stay with the scroll.
+    private func weekSwipe(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onChanged { value in
+                let dx = value.translation.width, dy = value.translation.height
+                guard abs(dx) > abs(dy) * 1.4 else { return }
+                dragX = reduceMotion ? 0 : dx
+            }
+            .onEnded { value in
+                let dx = value.translation.width, dy = value.translation.height
+                let projected = value.predictedEndTranslation.width
+                let committed = abs(dx) > abs(dy) * 1.4 && (abs(dx) > width / 3 || abs(projected) > width * 0.6)
+                guard committed else {
+                    withAnimation(reduceMotion ? nil : StructMotion.snappy) { dragX = 0 }
+                    return
+                }
+                shiftWeek(dx < 0 ? 1 : -1, width: width)
+            }
     }
+
+    private func shiftWeek(_ direction: Int, width: CGFloat) {
+        AudioHapticEngine.shared.playSelectionTick()
+        guard !reduceMotion else {
+            dragX = 0
+            onShiftWeek(direction)
+            return
+        }
+        // Out one side, then the new week in from the other.
+        withAnimation(.easeOut(duration: 0.14)) {
+            dragX = -CGFloat(direction) * width
+        } completion: {
+            onShiftWeek(direction)
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { dragX = CGFloat(direction) * width }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(20))
+                withAnimation(StructMotion.snappy) { dragX = 0 }
+            }
+        }
+    }
+
+    // MARK: Header
 
     private func dayHeaderStrip(days: [Date], accent: Color) -> some View {
         HStack(spacing: 0) {
@@ -143,48 +174,114 @@ struct WeeklyPerspectiveView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                .accessibilityHint("Opens this day")
             }
         }
     }
 
-    private func hourRail(_ scale: WeekTimeScale) -> some View {
+    // MARK: Grid
+
+    private func hourGrid(_ scale: WeekTimeScale, showsNow: Bool) -> some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            hourGrid(scale, nowMinute: showsNow ? minuteOfDay(context.date) : nil)
+        }
+    }
+
+    private func hourGrid(_ scale: WeekTimeScale, nowMinute: Int?) -> some View {
         ZStack(alignment: .topLeading) {
             ForEach(scale.hourMarks, id: \.self) { hour in
-                Text(DayKeyFormatter.formatTime(minuteOfDay: hour % 24 * 60))
-                    .font(.caption2.weight(.medium).monospacedDigit())
-                    .foregroundStyle(StructTheme.inkTertiary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(width: leadingRailWidth - 4, alignment: .trailing)
-                    .offset(y: scale.y(forMinute: hour * 60) - 7)
+                // The current time takes the place of an hour label it would sit on.
+                let isUnderNow = nowMinute.map { abs(scale.y(forMinute: $0) - scale.y(forMinute: hour * 60)) < 13 } ?? false
+                HStack(spacing: 4) {
+                    Text(DayKeyFormatter.formatTime(minuteOfDay: hour % 24 * 60))
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .foregroundStyle(StructTheme.inkTertiary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(width: leadingRailWidth - 4, alignment: .trailing)
+                        .opacity(isUnderNow ? 0 : 1)
+
+                    Rectangle()
+                        .fill(StructTheme.spineLine.opacity(0.45))
+                        .frame(height: 0.5)
+                }
+                .frame(height: 14)
+                .offset(y: scale.y(forMinute: hour * 60) - 7)
             }
         }
         .padding(.horizontal, 12)
         .frame(height: scale.totalHeight, alignment: .top)
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
-    private func daySpineColumn(for day: Date, accent: Color, scale: WeekTimeScale) -> some View {
-        let totalHeight = scale.totalHeight
-        let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: day, calendar: calendar)
-        let positions = nodePositions(for: blocks, scale: scale)
-        // The day's line starts at its first item (normally wake-up), or at wake-up on an empty day,
-        // not at the top of the week.
-        let spineTop = positions.values.min() ?? scale.y(forMinute: preferences.wakeMinuteOfDay)
+    /// The current time, in the hour rail.
+    private func nowLabel(_ scale: WeekTimeScale) -> some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let minute = minuteOfDay(context.date)
+            if minute >= scale.startMinute && minute <= scale.endMinute {
+                Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(StructTheme.liveIndicator)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: leadingRailWidth - 4, height: 16, alignment: .trailing)
+                    .offset(y: scale.y(forMinute: minute) - 8)
+            }
+        }
+        .padding(.horizontal, 12)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func minuteOfDay(_ date: Date) -> Int {
+        calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+    }
+
+    private func dayColumn(day: Date, blocks: [TimelineRenderBlock], scale: WeekTimeScale, width: CGFloat) -> some View {
+        let timed = blocks.filter { !$0.isBookendAnchor }.sorted { $0.startMinute < $1.startMinute }
+        let anchors = blocks.filter(\.isBookendAnchor)
+        // Lanes are worked out on what is drawn, so two short tasks back to back sit side by side
+        // instead of one covering the other.
+        let minVisibleMinutes = Int((minBlockHeight / scale.hourHeight * 60).rounded(.up))
+        let lanes = WeekTimeScale.lanes(for: timed.map {
+            ($0.startMinute, $0.startMinute + max($0.durationMinutes, minVisibleMinutes))
+        })
 
         return ZStack(alignment: .top) {
+            // Every day has its line for the whole day, whether or not anything is planned.
             Rectangle()
                 .fill(StructTheme.spineLine)
-                .frame(width: 1.5, height: max(0, totalHeight - spineTop))
-                .offset(y: spineTop)
+                .frame(width: 1.5, height: max(0, scale.totalHeight - WeekTimeScale.topInset))
+                .offset(y: WeekTimeScale.topInset)
+
+            ForEach(anchors) { anchor in
+                Image(systemName: anchor.iconName)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(TaskColorStyle(token: anchor.colorToken).badgeColor.readable())
+                    .frame(width: 16, height: 16)
+                    .background(StructTheme.paperCanvas, in: .circle)
+                    .offset(y: scale.y(forMinute: anchor.startMinute) - 8)
+                    .accessibilityHidden(true)
+            }
+
+            ForEach(Array(timed.enumerated()), id: \.element.id) { index, block in
+                let lane = lanes[index]
+                let laneWidth = min(34, (width - 8) / CGFloat(lane.of))
+                let x = laneWidth * (CGFloat(lane.lane) + 0.5) - laneWidth * CGFloat(lane.of) / 2
+                let top = scale.y(forMinute: block.startMinute)
+                let height = max(minBlockHeight, scale.y(forMinute: block.startMinute + block.durationMinutes) - top - 2)
+                weekBlock(block, day: day, width: laneWidth - 2, height: height)
+                    .offset(x: x, y: top + 1)
+            }
 
             if calendar.isDateInToday(day) {
-                // Where today is now, under the nodes; redrawn once a minute.
+                // Where today is now, over the blocks; redrawn once a minute.
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    let minute = calendar.component(.hour, from: context.date) * 60
-                        + calendar.component(.minute, from: context.date)
+                    let minute = minuteOfDay(context.date)
                     if minute >= scale.startMinute && minute <= scale.endMinute {
-                        ZStack {
+                        ZStack(alignment: .leading) {
                             Capsule()
                                 .fill(StructTheme.liveIndicator)
                                 .frame(height: 2)
@@ -192,74 +289,59 @@ struct WeeklyPerspectiveView: View {
                                 .fill(StructTheme.liveIndicator)
                                 .frame(width: 8, height: 8)
                         }
-                        .padding(.horizontal, 4)
+                        .frame(height: 8)
                         .offset(y: scale.y(forMinute: minute) - 4)
-                        .accessibilityHidden(true)
                     }
                 }
-                .frame(height: totalHeight, alignment: .top)
+                .frame(height: scale.totalHeight, alignment: .top)
                 .allowsHitTesting(false)
-            }
-
-            ForEach(blocks) { block in
-                let style = TaskColorStyle(token: block.colorToken)
-                let y = positions[block.id] ?? 0
-                let itemID = Self.itemID(day: day, block: block)
-                let isSelectedNode = selectedItemID == itemID
-
-                Button {
-                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { selectedItemID = itemID }
-                } label: {
-                    ZStack {
-                        Circle()
-                            .strokeBorder(StructTheme.inkPrimary, lineWidth: 2)
-                            .frame(width: nodeSize + 6, height: nodeSize + 6)
-                            .scaleEffect(isSelectedNode ? 1 : 0.6)
-                            .opacity(isSelectedNode ? 1 : 0)
-                            .animation(reduceMotion ? nil : StructMotion.snappy, value: isSelectedNode)
-
-                        Circle()
-                            .fill(style.badgeColor.opacity(block.isCompleted ? 0.55 : 1))
-                            .frame(width: nodeSize, height: nodeSize)
-                            .overlay {
-                                Image(systemName: block.iconName)
-                                    .font(.caption2.weight(.bold))
-                                    .imageScale(.small)
-                                    .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
-                            }
-                            // Separates adjacent nodes from the spine and from each other.
-                            .overlay(Circle().strokeBorder(StructTheme.paperCanvas, lineWidth: 2))
-                    }
-                    .frame(width: 34, height: 34)
-                    .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(block.title), \(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))")
-                .accessibilityAddTraits(isSelectedNode ? .isSelected : [])
-                .offset(y: y - 17)
+                .accessibilityHidden(true)
             }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: totalHeight, alignment: .top)
+        .frame(width: width, height: scale.totalHeight, alignment: .top)
         .contentShape(Rectangle())
         .onTapGesture {
             onSelectDay(day)
         }
     }
 
-    /// Places each node at its true time, then nudges later nodes down just enough that no two icons
-    /// in the same column overlap (tasks 15–30 minutes apart used to stack on top of each other).
-    private func nodePositions(for blocks: [TimelineRenderBlock], scale: WeekTimeScale) -> [UUID: CGFloat] {
-        var result: [UUID: CGFloat] = [:]
-        var lastY: CGFloat = -.infinity
-        for block in blocks.sorted(by: { $0.startMinute < $1.startMinute }) {
-            let trueY = scale.y(forMinute: block.startMinute)
-            let y = max(trueY, lastY + minNodeSpacing, nodeSize / 2)
-            result[block.id] = y
-            lastY = y
+    private func weekBlock(_ block: TimelineRenderBlock, day: Date, width: CGFloat, height: CGFloat) -> some View {
+        let style = TaskColorStyle(token: block.colorToken)
+        let itemID = Self.itemID(day: day, block: block)
+        let isSelected = selectedItemID == itemID
+        let shape = RoundedRectangle(cornerRadius: min(width / 2, 12), style: .continuous)
+
+        return Button {
+            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { selectedItemID = itemID }
+        } label: {
+            shape
+                .fill(style.badgeColor.opacity(block.isCompleted ? 0.45 : 1))
+                .overlay(alignment: .top) {
+                    if height >= 20 && width >= 18 {
+                        Image(systemName: block.iconName)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
+                            .padding(.top, min(6, (height - 12) / 2))
+                    }
+                }
+                // Separates neighbours from each other and from the day's line.
+                .overlay(shape.strokeBorder(StructTheme.paperCanvas, lineWidth: 1))
+                .overlay {
+                    if isSelected {
+                        shape.strokeBorder(StructTheme.inkPrimary, lineWidth: 2)
+                    }
+                }
+                .frame(width: width, height: height)
+                .contentShape(Rectangle().inset(by: -5))
         }
-        return result
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            "\(block.title), \(day.formatted(.dateTime.weekday(.wide))), \(DayKeyFormatter.formatTimeRange(startMinute: block.startMinute, durationMinutes: block.durationMinutes))"
+        )
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
+
+    // MARK: Preview cards
 
     private struct WeekItem: Identifiable {
         let id: String
@@ -272,18 +354,19 @@ struct WeeklyPerspectiveView: View {
     }
 
     /// Every timed task of the week, day by day and in time order: the order the card pages through.
-    private func weekItems(days: [Date]) -> [WeekItem] {
-        days.flatMap { day in
-            TimelineLayoutEngine.dayBlocks(from: allTasks, on: day, calendar: calendar)
+    /// Rise & Shine and Wind Down are the same every day, so they are left out.
+    private func weekItems(days: [Date], blocksByDay: [[TimelineRenderBlock]]) -> [WeekItem] {
+        zip(days, blocksByDay).flatMap { day, blocks in
+            blocks
+                .filter { !$0.isBookendAnchor }
                 .sorted { $0.startMinute < $1.startMinute }
                 .map { WeekItem(id: Self.itemID(day: day, block: $0), day: day, block: $0) }
         }
     }
 
     /// Start on the first task of the focused day, or the week's first task if that day is empty.
-    private func defaultItemID(days: [Date]) -> String? {
-        let items = weekItems(days: days)
-        return (items.first { calendar.isDate($0.day, inSameDayAs: anchorDate) } ?? items.first)?.id
+    private func defaultItemID(items: [WeekItem]) -> String? {
+        (items.first { calendar.isDate($0.day, inSameDayAs: anchorDate) } ?? items.first)?.id
     }
 
     private func previewPager(items: [WeekItem]) -> some View {
@@ -314,17 +397,18 @@ struct WeeklyPerspectiveView: View {
             onSelectDay(day)
         } label: {
             HStack(spacing: 12) {
-                Circle()
+                // The same pill the day timeline draws on its spine.
+                Capsule()
                     .fill(style.badgeColor)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 32, height: 42)
                     .overlay {
                         Image(systemName: block.iconName)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
                     }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(day.formatted(.dateTime.weekday(.abbreviated))) · \(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))")
+                    Text("\(day.formatted(.dateTime.weekday(.abbreviated))), \(DayKeyFormatter.formatTimeRange(startMinute: block.startMinute, durationMinutes: block.durationMinutes))")
                         .font(.caption.weight(.medium).monospacedDigit())
                         .foregroundStyle(StructTheme.inkSecondary)
 
@@ -336,10 +420,10 @@ struct WeeklyPerspectiveView: View {
 
                 Spacer()
 
-                Text("\(position)/\(count)")
+                Text("\(position) of \(count)")
                     .font(.caption2.weight(.medium).monospacedDigit())
-                    .foregroundStyle(StructTheme.inkTertiary)
-                    .accessibilityHidden(true)
+                    .foregroundStyle(StructTheme.inkSecondary)
+                    .accessibilityLabel("Task \(position) of \(count) this week")
 
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
@@ -357,57 +441,69 @@ struct WeeklyPerspectiveView: View {
     }
 }
 
-/// The week view's time axis. It starts at wake-up (or the week's earliest task, if earlier) and ends
-/// at bedtime (or the latest task). Hours with a task on any day of the week get full height; empty
-/// hours are compressed, so the week reads at a glance instead of scrolling past blank evenings.
+/// The week view's time axis: one linear scale from wake-up (or the week's earliest task) to bedtime
+/// (or the latest task's end), on whole hours. Equal heights are equal amounts of time.
 struct WeekTimeScale: Equatable {
-    static let busyHourHeight: CGFloat = 48
-    static let quietHourHeight: CGFloat = 18
-    /// Room above the first minute so the first node (wake-up) isn't clipped.
-    static let topInset: CGFloat = 17
+    static let minimumHourHeight: CGFloat = 26
+    /// Room above the first hour so its label isn't clipped.
+    static let topInset: CGFloat = 10
 
     let startMinute: Int
     let endMinute: Int
-    let busyHours: Set<Int>
+    var hourHeight: CGFloat = WeekTimeScale.minimumHourHeight
 
     init(blocks: [(startMinute: Int, durationMinutes: Int)], wakeMinute: Int, sleepMinute: Int) {
         let earliest = blocks.map(\.startMinute).min() ?? wakeMinute
         let bedtime = DayWindow.sleepMinuteAfterWake(wake: wakeMinute, sleep: sleepMinute)
-        let latest = blocks.map(\.startMinute).max() ?? bedtime
-        startMinute = max(0, min(wakeMinute, earliest))
-        endMinute = min(24 * 60, max(bedtime, latest) + 30)
-        var busy = Set<Int>()
-        for block in blocks {
-            let end = block.startMinute + max(1, block.durationMinutes)
-            busy.formUnion((block.startMinute / 60)...((end - 1) / 60))
-        }
-        busyHours = busy
+        let latest = blocks.map { $0.startMinute + $0.durationMinutes }.max() ?? bedtime
+        startMinute = max(0, min(wakeMinute, earliest)) / 60 * 60
+        endMinute = min(24 * 60, (max(bedtime, latest) + 59) / 60 * 60)
     }
 
-    func hourHeight(_ hour: Int) -> CGFloat {
-        busyHours.contains(hour) ? Self.busyHourHeight : Self.quietHourHeight
+    /// The same axis, stretched so it fills `availableHeight` when it would otherwise fall short.
+    func fitted(to availableHeight: CGFloat) -> WeekTimeScale {
+        let hours = CGFloat(max(1, endMinute - startMinute)) / 60
+        var copy = self
+        copy.hourHeight = max(Self.minimumHourHeight, (availableHeight - Self.topInset * 2) / hours)
+        return copy
     }
 
     /// Vertical position of a minute, measured from the top of the axis.
     func y(forMinute minute: Int) -> CGFloat {
-        let target = max(startMinute, min(endMinute, minute))
-        var y = Self.topInset
-        var current = startMinute
-        while current < target {
-            let hour = current / 60
-            let next = min(target, (hour + 1) * 60)
-            y += CGFloat(next - current) / 60 * hourHeight(hour)
-            current = next
-        }
-        return y
+        let clamped = max(startMinute, min(endMinute, minute))
+        return Self.topInset + CGFloat(clamped - startMinute) / 60 * hourHeight
     }
 
     var totalHeight: CGFloat { y(forMinute: endMinute) + Self.topInset }
 
     /// Whole hours inside the axis, for the hour labels.
-    var hourMarks: [Int] {
-        let first = (startMinute + 59) / 60
-        let last = endMinute / 60
-        return first <= last ? Array(first...last) : []
+    var hourMarks: [Int] { Array((startMinute / 60)...(endMinute / 60)) }
+
+    /// Side-by-side placement for tasks that overlap in time. `spans` are sorted by start. Each task
+    /// gets its lane and the number of lanes in its group of overlapping tasks, so a task with no
+    /// overlap keeps the full width.
+    static func lanes(for spans: [(start: Int, end: Int)]) -> [(lane: Int, of: Int)] {
+        var result = Array(repeating: (lane: 0, of: 1), count: spans.count)
+        var laneEnds: [Int] = []
+        var groupStart = 0
+        var groupEnd = Int.min
+
+        func closeGroup(before index: Int) {
+            for i in groupStart..<index { result[i].of = max(1, laneEnds.count) }
+        }
+
+        for (index, span) in spans.enumerated() {
+            if span.start >= groupEnd {
+                closeGroup(before: index)
+                groupStart = index
+                laneEnds = []
+            }
+            let lane = laneEnds.firstIndex { $0 <= span.start } ?? laneEnds.count
+            if lane == laneEnds.count { laneEnds.append(span.end) } else { laneEnds[lane] = span.end }
+            result[index].lane = lane
+            groupEnd = max(groupEnd, span.end)
+        }
+        closeGroup(before: spans.count)
+        return result
     }
 }

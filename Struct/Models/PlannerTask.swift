@@ -376,6 +376,13 @@ nonisolated enum DayKeyFormatter {
         return date.formatted(date: .omitted, time: .shortened)
     }
 
+    /// "8:00–9:00 (1h)": when a task runs and for how long.
+    static func formatTimeRange(startMinute: Int, durationMinutes: Int, calendar: Calendar = .current) -> String {
+        let start = formatTime(minuteOfDay: startMinute, calendar: calendar)
+        let end = formatTime(minuteOfDay: (startMinute + durationMinutes) % 1440, calendar: calendar)
+        return "\(start)–\(end) (\(formatDuration(minutes: durationMinutes)))"
+    }
+
     static func formatDuration(minutes: Int) -> String {
         let total = max(1, minutes)
         let hours = total / 60
