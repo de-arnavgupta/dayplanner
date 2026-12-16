@@ -383,8 +383,15 @@ final class SpatialDragCoordinator {
                     try? await Task.sleep(for: .milliseconds(600))
                     guard !Task.isCancelled else { return }
                     self.setIfChanged(\.isHoveringInboxTab, false)
-                    self.isInboxRevealedForTimelineDrag = true
-                    self.currentTarget = .inbox
+                    if self.isDraggingFromInbox {
+                        // An Inbox task that had opened the timeline goes back to being dragged
+                        // inside the Inbox; letting go there leaves it where it was.
+                        self.isTimelineRevealedForInboxDrag = false
+                        self.currentTarget = .none
+                    } else {
+                        self.isInboxRevealedForTimelineDrag = true
+                        self.currentTarget = .inbox
+                    }
                     AudioHapticEngine.shared.playPickupFeedback()
                     onOpenInbox()
                 }

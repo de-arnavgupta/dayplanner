@@ -79,10 +79,15 @@ struct InboxView: View {
 
                 // An empty section still leaves its header's gap, so leave it out.
                 if !openTasks.isEmpty {
-                    Section("Unscheduled") {
+                    Section {
                         ForEach(openTasks) { task in
                             inboxRow(task)
                         }
+                    } header: {
+                        Text("Unscheduled")
+                    } footer: {
+                        // Neither way of planning a task is visible on the row itself.
+                        Text("To plan a task, swipe it left for today, or hold it and drag it onto the Timeline tab.")
                     }
                 }
 
