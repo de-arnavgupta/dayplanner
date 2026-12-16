@@ -12,6 +12,44 @@ struct FreeTimeGapRow: View {
 
     @State private var isPressed = false
 
+    private enum GapPhase { case past, current, upcoming }
+
+    private var gapPhase: GapPhase {
+        if elapsedFraction >= 1 { return .past }
+        if nowMinute != nil && elapsedFraction > 0 { return .current }
+        return .upcoming
+    }
+
+    /// One line of context per gap, with the time emphasised so "how long" reads at a glance.
+    private var gapMessage: Text {
+        let quiet = Font.caption.weight(.regular)
+        let strong = Font.caption.weight(.bold).monospacedDigit()
+        switch gapPhase {
+        case .past:
+            return Text("A well-deserved break.")
+                .font(quiet)
+                .foregroundStyle(StructTheme.inkTertiary)
+        case .current:
+            let remaining = max(1, gap.endMinute - (nowMinute ?? gap.startMinute))
+            return Text("Next up in ")
+                .font(quiet)
+                .foregroundStyle(StructTheme.inkSecondary)
+            + Text(DayKeyFormatter.formatDuration(minutes: remaining))
+                .font(strong)
+                .foregroundStyle(accentColor)
+            + Text(remaining <= 30 ? ". Ready?" : ".")
+                .font(quiet)
+                .foregroundStyle(StructTheme.inkSecondary)
+        case .upcoming:
+            return Text(DayKeyFormatter.formatDuration(minutes: gap.durationMinutes))
+                .font(strong)
+                .foregroundStyle(accentColor)
+            + Text("—What's free?")
+                .font(quiet)
+                .foregroundStyle(StructTheme.inkTertiary)
+        }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             if density != .minimal {
@@ -50,12 +88,7 @@ struct FreeTimeGapRow: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 4) {
-                            Text("\(DayKeyFormatter.formatDuration(minutes: gap.durationMinutes))—")
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(StructTheme.inkSecondary)
-                            + Text("What's free?")
-                                .font(.caption.weight(.regular))
-                                .foregroundStyle(StructTheme.inkTertiary)
+                            gapMessage
                         }
                         // Knock out the now-line where it crosses the label (it runs beneath the rows).
                         .background {
@@ -83,7 +116,7 @@ struct FreeTimeGapRow: View {
                         .onChanged { _ in isPressed = true }
                         .onEnded { _ in isPressed = false }
                 )
-                .accessibilityLabel("Schedule task in \(DayKeyFormatter.formatDuration(minutes: gap.durationMinutes)) free time starting at \(DayKeyFormatter.formatTime(minuteOfDay: gap.startMinute))")
+                .accessibilityLabel("\(gapPhase == .past ? "Break" : "Free time"), \(DayKeyFormatter.formatDuration(minutes: gap.durationMinutes)), from \(DayKeyFormatter.formatTime(minuteOfDay: gap.startMinute)). Tap to schedule a task.")
             } else {
                 Spacer()
             }
