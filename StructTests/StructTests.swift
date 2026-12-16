@@ -338,6 +338,15 @@ struct StructDomainTests {
         #expect(loaded.upcomingBlocks.first?.title == "Architecture Spec")
         #expect(loaded.inboxItems.first?.id == inboxID)
         #expect(loaded.dailyEnergyUsed == 35)
+
+        // The same content with only a new timestamp isn't written again (no widget reload);
+        // a real change is.
+        var sameContent = snapshot
+        sameContent.updatedAt = Date(timeIntervalSince1970: 1_765_000_900)
+        #expect(!WidgetSnapshotStore.save(sameContent))
+        var changed = snapshot
+        changed.dailyEnergyUsed = 40
+        #expect(WidgetSnapshotStore.save(changed))
     }
 
     @Test("PendingIntentActionStore consumes queued intent deep links once")

@@ -70,6 +70,9 @@ struct RootShellView: View {
     @State private var savedTaskDayKey: String?
     @State private var syncTask: Task<Void, Never>?
     @State private var pastIncompleteCount = 0
+    /// When calendars and reminders were last imported, so returning to the app re-imports at most
+    /// every ten minutes.
+    @State private var lastExternalImport: Date?
 
     private var preferences: AppPreferences { .shared }
     private var plusFABTip: DragPlusFABTip { DragPlusFABTip() }
@@ -224,6 +227,10 @@ struct RootShellView: View {
                 reconcilePendingWidgetToggles()
                 refreshPastIncompleteCount()
                 syncWidgetAndSpotlight()
+                // Pick up calendar changes made while away, not only at launch.
+                if let lastExternalImport, Date().timeIntervalSince(lastExternalImport) > 600 {
+                    Task { await refreshExternalAndNotifications() }
+                }
             } else if newPhase == .background {
                 // Not on .inactive: that's also Control Center or the app switcher passing over.
                 syncTask?.cancel()
@@ -972,6 +979,7 @@ struct RootShellView: View {
     }
 
     private func refreshExternalAndNotifications() async {
+        lastExternalImport = Date()
         await EventKitImporter.shared.importUpcomingItems(
             into: modelContext,
             importCalendars: preferences.importCalendarsEnabled,
