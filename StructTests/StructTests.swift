@@ -1106,3 +1106,58 @@ func planSheetStartsAhead() {
     let onTheDot = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9, minute: 45))!
     #expect(calendar.component(.minute, from: InboxPlanSheet.nextQuarterHour(after: onTheDot, calendar: calendar)) == 0)
 }
+
+@MainActor
+@Test("A backup keeps a repeating task's end day, skipped days and done days")
+func backupKeepsRecurrence() throws {
+    // The container has to outlive its context.
+    let contextContainer1 = try ModelContainerFactory.makeModelContainer(inMemory: true)
+    let context = contextContainer1.mainContext
+    let task = PlannerTask(
+        title: "gym", dayKey: "2026-12-01", startMinuteOfDay: 480, durationMinutes: 60,
+        recurrence: .daily, recurrenceEndDayKey: "2026-12-31"
+    )
+    task.excludedDayKeys = ["2026-12-05"]
+    task.completedDayKeys = ["2026-12-02", "2026-12-03"]
+    task.inboxOrder = 4
+    task.allDayOrder = 2
+    context.insert(task)
+    try context.save()
+
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("struct-recurrence-\(UUID().uuidString).json")
+    try BackupExportService.makeExportData(from: [task]).write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    // The container has to outlive its context.
+    let restoreContextContainer1 = try ModelContainerFactory.makeModelContainer(inMemory: true)
+    let restoreContext = restoreContextContainer1.mainContext
+    try BackupExportService.restoreBackup(from: url, into: restoreContext)
+    let restored = try #require(try restoreContext.fetch(FetchDescriptor<PlannerTask>()).first)
+    #expect(restored.recurrence == .daily)
+    #expect(restored.recurrenceEndDayKey == "2026-12-31")
+    #expect(restored.excludedDayKeys == ["2026-12-05"])
+    #expect(restored.completedDayKeys == ["2026-12-02", "2026-12-03"])
+    #expect(restored.inboxOrder == 4)
+    #expect(restored.allDayOrder == 2)
+    #expect(abs(restored.createdAt.timeIntervalSince(task.createdAt)) < 1)
+}
+
+@MainActor
+@Test("A backup written before the repeat fields existed still restores")
+func oldBackupStillRestores() throws {
+    let json = """
+    {"appVersion":"1.0","exportedAt":"2026-12-01T08:00:00Z","tasks":[{"id":"\(UUID().uuidString)","title":"old","notes":"","iconName":"checklist","colorToken":"coral","dayKey":"2026-12-01","startMinuteOfDay":480,"durationMinutes":30,"isCompleted":false,"isAllDay":false,"isBookendAnchor":false,"recurrenceRaw":"none","energyImpactRaw":"neutral","alertOffsets":[0],"alertAtEnd":true,"subtasks":[]}]}
+    """
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("struct-old-\(UUID().uuidString).json")
+    try Data(json.utf8).write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    // The container has to outlive its context.
+    let contextContainer2 = try ModelContainerFactory.makeModelContainer(inMemory: true)
+    let context = contextContainer2.mainContext
+    try BackupExportService.restoreBackup(from: url, into: context)
+    let restored = try #require(try context.fetch(FetchDescriptor<PlannerTask>()).first)
+    #expect(restored.title == "old")
+    #expect(restored.excludedDayKeys.isEmpty)
+    #expect(restored.completedDayKeys.isEmpty)
+}

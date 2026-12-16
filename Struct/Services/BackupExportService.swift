@@ -29,6 +29,15 @@ struct PlannerBackupPayload: Codable, Sendable {
         let alertOffsets: [Int]
         let alertAtEnd: Bool
         let subtasks: [SubtaskDTO]
+        // Added after the first backups were written, so they are optional: an older file still
+        // restores, with these left at their defaults.
+        var recurrenceEndDayKey: String? = nil
+        var excludedDayKeys: [String]? = nil
+        var completedDayKeys: [String]? = nil
+        var allDayOrder: Int? = nil
+        var inboxOrder: Int? = nil
+        var customSoundName: String? = nil
+        var createdAt: Date? = nil
     }
 
     let exportedAt: Date
@@ -81,7 +90,14 @@ enum BackupExportService {
                         sortOrder: $0.sortOrder,
                         startMinuteOfDay: $0.startMinuteOfDay
                     )
-                }
+                },
+                recurrenceEndDayKey: task.recurrenceEndDayKey,
+                excludedDayKeys: task.excludedDayKeys,
+                completedDayKeys: task.completedDayKeys,
+                allDayOrder: task.allDayOrder,
+                inboxOrder: task.inboxOrder,
+                customSoundName: task.customSoundName,
+                createdAt: task.createdAt
             )
         }
         let payload = PlannerBackupPayload(exportedAt: Date(), appVersion: "1.0", tasks: dtos)
@@ -213,6 +229,15 @@ enum BackupExportService {
                 alertOffsets: dto.alertOffsets,
                 alertAtEnd: dto.alertAtEnd
             )
+            // A repeating task is more than its frequency: when it ends, the days it skips and the
+            // days it was done on. Without these a restored series loses its history.
+            restored.recurrenceEndDayKey = dto.recurrenceEndDayKey
+            restored.excludedDayKeys = dto.excludedDayKeys ?? []
+            restored.completedDayKeys = dto.completedDayKeys ?? []
+            restored.allDayOrder = dto.allDayOrder ?? 0
+            restored.inboxOrder = dto.inboxOrder ?? 0
+            if let sound = dto.customSoundName { restored.customSoundName = sound }
+            if let createdAt = dto.createdAt { restored.createdAt = createdAt }
             for sub in dto.subtasks {
                 let s = TaskSubtask(
                     id: sub.id,
