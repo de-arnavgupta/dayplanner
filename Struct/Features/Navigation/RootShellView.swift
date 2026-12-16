@@ -180,39 +180,15 @@ struct RootShellView: View {
                 pendingSingleDeleteTask = nil
             }
         }
-        .confirmationDialog(
-            "Delete Recurring Task",
+        .recurringDeleteDialog(
             isPresented: Binding(
                 get: { pendingRecurringDeleteTask != nil },
                 set: { if !$0 { pendingRecurringDeleteTask = nil } }
             ),
-            titleVisibility: .visible
+            task: pendingRecurringDeleteTask,
+            on: selectedDate
         ) {
-            if let task = pendingRecurringDeleteTask {
-                Button("Delete This Occurrence Only", role: .destructive) {
-                    let key = DayKeyFormatter.string(from: selectedDate)
-                    if !task.excludedDayKeys.contains(key) {
-                        task.excludedDayKeys.append(key)
-                    }
-                    try? modelContext.save()
-                    pendingRecurringDeleteTask = nil
-                }
-                Button("Delete All Future Occurrences", role: .destructive) {
-                    if let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: selectedDate) {
-                        task.recurrenceEndDayKey = DayKeyFormatter.string(from: yesterday)
-                    }
-                    try? modelContext.save()
-                    pendingRecurringDeleteTask = nil
-                }
-                Button("Delete Entire Series", role: .destructive) {
-                    modelContext.delete(task)
-                    try? modelContext.save()
-                    pendingRecurringDeleteTask = nil
-                }
-                Button("Cancel", role: .cancel) {
-                    pendingRecurringDeleteTask = nil
-                }
-            }
+            pendingRecurringDeleteTask = nil
         }
         .task {
             TaskDeduplicator.removeDuplicates(in: modelContext)

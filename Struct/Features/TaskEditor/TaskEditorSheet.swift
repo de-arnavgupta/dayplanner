@@ -202,37 +202,12 @@ struct TaskEditorSheet: View {
         } message: {
             Text("This can't be undone.")
         }
-        .confirmationDialog(
-            "Delete Recurring Task",
+        .recurringDeleteDialog(
             isPresented: $showRecurringDeleteDialog,
-            titleVisibility: .visible
+            task: editingTask,
+            on: selectedDate
         ) {
-            if let existing = editingTask {
-                Button("Delete This Occurrence Only", role: .destructive) {
-                    let key = DayKeyFormatter.string(from: selectedDate)
-                    if !existing.excludedDayKeys.contains(key) {
-                        existing.excludedDayKeys.append(key)
-                    }
-                    try? modelContext.save()
-                    AudioHapticEngine.shared.playCompletionFeedback()
-                    dismiss()
-                }
-                Button("Delete All Future Occurrences", role: .destructive) {
-                    if let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: selectedDate) {
-                        existing.recurrenceEndDayKey = DayKeyFormatter.string(from: yesterday)
-                    }
-                    try? modelContext.save()
-                    AudioHapticEngine.shared.playCompletionFeedback()
-                    dismiss()
-                }
-                Button("Delete Entire Series", role: .destructive) {
-                    modelContext.delete(existing)
-                    try? modelContext.save()
-                    AudioHapticEngine.shared.playCompletionFeedback()
-                    dismiss()
-                }
-                Button("Cancel", role: .cancel) {}
-            }
+            dismiss()
         }
     }
 

@@ -799,6 +799,31 @@ struct StructDomainTests {
         #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: true, nowSecond: 1139 * 60 + 50) == 60)
     }
 
+    @Test("Deleting a repeating task removes one day, the days after it, or the series")
+    @MainActor
+    func recurringDeleteScopes() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        let calendar = Calendar(identifier: .gregorian)
+        let monday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 12))!
+        let wednesday = calendar.date(byAdding: .day, value: 2, to: monday)!
+        let thursday = calendar.date(byAdding: .day, value: 3, to: monday)!
+
+        let task = PlannerTask(title: "Stretch", dayKey: DayKeyFormatter.string(from: monday, calendar: calendar), startMinuteOfDay: 480, durationMinutes: 15, recurrence: .daily)
+        context.insert(task)
+
+        task.deleteRecurring(.thisOccurrence, on: wednesday, in: context, calendar: calendar)
+        #expect(!task.occurs(on: wednesday, calendar: calendar))
+        #expect(task.occurs(on: thursday, calendar: calendar))
+
+        task.deleteRecurring(.futureOccurrences, on: thursday, in: context, calendar: calendar)
+        #expect(task.occurs(on: monday, calendar: calendar))
+        #expect(!task.occurs(on: thursday, calendar: calendar))
+
+        task.deleteRecurring(.entireSeries, on: monday, in: context, calendar: calendar)
+        #expect(try context.fetch(FetchDescriptor<PlannerTask>()).isEmpty)
+    }
+
     @Test("New tasks default to the next quarter hour, never a time already past")
     func nextStartMinuteRoundsUp() {
         var calendar = Calendar(identifier: .gregorian)
