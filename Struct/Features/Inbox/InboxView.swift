@@ -249,7 +249,7 @@ struct InboxView: View {
                         .strikethrough(task.isCompleted)
 
                     if !task.sortedSubtasks.isEmpty {
-                        Text("\(task.sortedSubtasks.count) subtasks")
+                        Text("^[\(task.sortedSubtasks.count) subtask](inflect: true)")
                             .font(.caption)
                             .foregroundStyle(StructTheme.inkSecondary)
                     }

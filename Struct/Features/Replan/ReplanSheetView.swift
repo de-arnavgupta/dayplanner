@@ -33,7 +33,7 @@ struct ReplanSheetView: View {
         NavigationStack {
             VStack(spacing: 20) {
                 if let current = pendingTasks.first {
-                    Text("\(pendingTasks.count) remaining to gently sort")
+                    Text("^[\(pendingTasks.count) task](inflect: true) to replan")
                         .structText(.subheadline, weight: .medium)
                         .foregroundStyle(StructTheme.inkSecondary)
 

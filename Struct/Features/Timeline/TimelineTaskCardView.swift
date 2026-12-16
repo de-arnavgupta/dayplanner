@@ -104,7 +104,12 @@ struct TimelineTaskCardView: View {
                                             .imageScale(.small)
                                     }
                                     .font(.caption2.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(block.energyPoints > 0 ? StructTheme.liveIndicator : StructTheme.energyRecharge)
+                                    .foregroundStyle((block.energyPoints > 0 ? StructTheme.liveIndicator : StructTheme.energyRecharge).readable())
+                                    // "+10" and a bolt read as noise; say what it means.
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel(block.energyPoints > 0
+                                        ? "Uses \(block.energyPoints) energy"
+                                        : "Recharges \(abs(block.energyPoints)) energy")
                                 }
                             }
 
@@ -148,7 +153,9 @@ struct TimelineTaskCardView: View {
                                 .background(StructTheme.secondarySurface.opacity(0.85), in: .capsule)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(areSubtasksExpanded ? "Collapse \(subtasks.count) subtasks" : "Expand \(subtasks.count) subtasks, \(completedCount) completed")
+                            .accessibilityLabel(areSubtasksExpanded
+                                ? "Collapse \(subtasks.count == 1 ? "1 subtask" : "\(subtasks.count) subtasks")"
+                                : "Expand \(subtasks.count == 1 ? "1 subtask" : "\(subtasks.count) subtasks"), \(completedCount) completed")
 
                             if areSubtasksExpanded {
                                 VStack(alignment: .leading, spacing: 6) {

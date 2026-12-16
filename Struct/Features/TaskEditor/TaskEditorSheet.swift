@@ -617,7 +617,7 @@ struct TaskEditorSheet: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(accent)
                             .frame(width: 24)
-                        Text(count == 1 ? "1 Alert" : "\(count) Alerts")
+                        Text("^[\(count) Alert](inflect: true)")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(StructTheme.inkPrimary)
                         Spacer()
