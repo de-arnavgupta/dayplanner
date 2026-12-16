@@ -298,6 +298,7 @@ struct RootShellView: View {
                     timelineWorkspace
                 }
                 .safeAreaPadding(.bottom, Self.floatingChromeHeight)
+                .environment(\.floatingChromeClearance, Self.floatingChromeHeight)
             }
 
             if selectedTab == .settings {
