@@ -458,6 +458,11 @@ struct RootShellView: View {
             .padding(.top, 2)
             .padding(.bottom, 8)
 
+            if showsRecolorOffer {
+                recolorOffer(accent: accent)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
+
             if perspective == .daily {
                 WeekHeaderStripView(
                     selectedDate: Binding(
