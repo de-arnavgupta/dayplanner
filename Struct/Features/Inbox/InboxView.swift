@@ -24,6 +24,7 @@ struct InboxView: View {
     ) private var inboxTasks: [PlannerTask]
     @State private var quickCaptureText = ""
     @State private var pendingDeleteTask: PlannerTask?
+    @State private var isConfirmingClearCompleted = false
 
     private var preferences: AppPreferences { .shared }
 
@@ -76,13 +77,20 @@ struct InboxView: View {
                     }
                 }
 
-                Section(openTasks.isEmpty ? "" : "Unscheduled") {
-                    ForEach(openTasks) { task in
-                        inboxRow(task)
+                // An empty section still leaves its header's gap, so leave it out.
+                if !openTasks.isEmpty {
+                    Section("Unscheduled") {
+                        ForEach(openTasks) { task in
+                            inboxRow(task)
+                        }
                     }
                 }
 
-                completedSection(accent: accent)
+                // The drop box is for a drag in progress; with nothing completed and no drag it is
+                // only an empty frame.
+                if !completedTasks.isEmpty || dragCoordinator?.isDraggingFromInbox == true {
+                    completedSection(accent: accent)
+                }
             }
             .listStyle(.insetGrouped)
             // Swipe the list down to put the keyboard away.
@@ -114,6 +122,7 @@ struct InboxView: View {
             } message: { task in
                 Text("\"\(task.title)\" will be removed.")
             }
+
             .toolbar {
                 // On iPhone the floating + button already creates Inbox tasks here; one "+" per screen.
                 if horizontalSizeClass == .regular {
@@ -131,14 +140,15 @@ struct InboxView: View {
 
     // MARK: - Completed box
 
-    /// Always on screen: a box to drop an Inbox task on to mark it done, followed by the tasks already
-    /// completed (struck through; tap the circle to bring one back).
+    /// Shown while an Inbox task is being dragged or once something is completed: a box to drop a
+    /// task on to mark it done, then the completed tasks (struck through; tap the circle to bring one
+    /// back), with Clear in the header.
     @ViewBuilder
     private func completedSection(accent: Color) -> some View {
         let isDragging = dragCoordinator?.isDraggingFromInbox == true
             && dragCoordinator?.isTimelineRevealedForInboxDrag == false
         let isTargeted = dragCoordinator?.currentTarget == .completeInboxTask
-        Section("Completed Tasks") {
+        Section {
             HStack(spacing: 10) {
                 Image(systemName: isTargeted ? "checkmark.circle.fill" : "checkmark.circle")
                     .font(.title3)
@@ -174,93 +184,137 @@ struct InboxView: View {
             ForEach(completedTasks) { task in
                 inboxRow(task)
             }
+        } header: {
+            HStack {
+                Text("Completed")
+                Spacer()
+                if !completedTasks.isEmpty {
+                    Button("Clear") { isConfirmingClearCompleted = true }
+                        .font(.subheadline.weight(.semibold))
+                        .textCase(nil)
+                        .tint(accent)
+                        .accessibilityLabel("Clear completed tasks")
+                        // Attached here so on iPad and iOS 26 the dialog points at Clear.
+                        .confirmationDialog(
+                            completedTasks.count == 1
+                                ? "Delete 1 completed task?"
+                                : "Delete \(completedTasks.count) completed tasks?",
+                            isPresented: $isConfirmingClearCompleted,
+                            titleVisibility: .visible
+                        ) {
+                            Button(completedTasks.count == 1 ? "Delete Task" : "Delete Tasks", role: .destructive) {
+                                clearCompleted()
+                            }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("You can undo this right after.")
+                        }
+                }
+            }
         }
+    }
+
+    private func clearCompleted() {
+        let tasks = completedTasks
+        guard !tasks.isEmpty else { return }
+        UndoCenter.shared.record(
+            tasks.count == 1 ? "Deleted \(tasks[0].title)" : "Deleted \(tasks.count) completed tasks",
+            before: tasks
+        )
+        StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+            tasks.forEach(modelContext.delete)
+            try? modelContext.save()
+        }
+        AudioHapticEngine.shared.playDeleteFeedback()
     }
 
     // MARK: - Row
 
     private func inboxRow(_ task: PlannerTask) -> some View {
-                        let style = TaskColorStyle(token: task.colorToken)
-                        // The row is a button, so the list highlights it on touch like any other row.
-                        return Button { onEditTask(task) } label: { HStack(spacing: 12) {
-                            Image(systemName: task.iconName)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 34, height: 34)
-                                .background(style.badgeColor, in: .circle)
+        let style = TaskColorStyle(token: task.colorToken)
+        // The row is a button, so the list highlights it on touch like any other row.
+        return Button { onEditTask(task) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: task.iconName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(style.badgeColor, in: .circle)
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(task.title)
-                                    .font(.body.weight(.medium))
-                                    // Explicit ink: inside a button, .primary would take the tint.
-                                    .foregroundStyle(task.isCompleted ? StructTheme.inkSecondary : StructTheme.inkPrimary)
-                                    .strikethrough(task.isCompleted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.title)
+                        .font(.body.weight(.medium))
+                        // Explicit ink: inside a button, .primary would take the tint.
+                        .foregroundStyle(task.isCompleted ? StructTheme.inkSecondary : StructTheme.inkPrimary)
+                        .strikethrough(task.isCompleted)
 
-                                if !task.sortedSubtasks.isEmpty {
-                                    Text("\(task.sortedSubtasks.count) subtasks")
-                                        .font(.caption)
-                                        .foregroundStyle(StructTheme.inkSecondary)
-                                }
-                            }
+                    if !task.sortedSubtasks.isEmpty {
+                        Text("\(task.sortedSubtasks.count) subtasks")
+                            .font(.caption)
+                            .foregroundStyle(StructTheme.inkSecondary)
+                    }
+                }
 
-                            Spacer()
+                Spacer()
 
-                            Button {
-                                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                                    task.isCompleted.toggle()
-                                    try? modelContext.save()
-                                }
-                                if task.isCompleted {
-                                    AudioHapticEngine.shared.playCompletionFeedback()
-                                } else {
-                                    AudioHapticEngine.shared.playSelectionTick()
-                                }
-                            } label: {
-                                Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
-                                    .font(.title3)
-                                    .foregroundStyle(task.isCompleted ? style.badgeColor : Color(uiColor: .tertiaryLabel))
-                                    // 44pt to touch, without making the row taller.
-                                    .contentShape(.circle.inset(by: -10))
-                            }
-                            // Borderless keeps it a separate target inside the row's button.
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel(task.isCompleted ? "Mark incomplete" : "Mark complete")
-                        }
-                        .contentShape(Rectangle())
-                        }
-                        .gesture(LongPressDragRecognizer(
-                            onDragChanged: { location in onDragTask(task, location) },
-                            onDragEnded: onDragTaskEnded
-                        ))
-                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            Button {
-                                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                                    task.isCompleted.toggle()
-                                    try? modelContext.save()
-                                }
-                                AudioHapticEngine.shared.playCompletionFeedback()
-                            } label: {
-                                Label(task.isCompleted ? "Undo" : "Done", systemImage: "checkmark")
-                            }
-                            .tint(style.badgeColor)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                pendingDeleteTask = task
-                            } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
+                Button {
+                    toggleCompleted(task)
+                } label: {
+                    Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(task.isCompleted ? style.badgeColor : Color(uiColor: .tertiaryLabel))
+                        // 44pt to touch, without making the row taller.
+                        .contentShape(.circle.inset(by: -10))
+                }
+                // Borderless keeps it a separate target inside the row's button.
+                .buttonStyle(.borderless)
+                .accessibilityLabel(task.isCompleted ? "Mark incomplete" : "Mark complete")
+            }
+            .contentShape(Rectangle())
+        }
+        .gesture(LongPressDragRecognizer(
+            onDragChanged: { location in onDragTask(task, location) },
+            onDragEnded: onDragTaskEnded
+        ))
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                toggleCompleted(task)
+            } label: {
+                Label(task.isCompleted ? "Undo" : "Done", systemImage: "checkmark")
+            }
+            .tint(style.badgeColor)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                pendingDeleteTask = task
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
 
-                            Button {
-                                task.dayKey = DayKeyFormatter.string(from: Date())
-                                task.startMinuteOfDay = TimelineLayoutEngine.snap(minute: DayKeyFormatter.minuteOfDay(from: Date()))
-                                try? modelContext.save()
-                                AudioHapticEngine.shared.playSelectionTick()
-                            } label: {
-                                Label("Today", systemImage: "calendar")
-                            }
-                            .tint(TaskPaletteColor.sky.baseColor)
-                        }
+            Button {
+                task.dayKey = DayKeyFormatter.string(from: Date())
+                task.startMinuteOfDay = TimelineLayoutEngine.snap(minute: DayKeyFormatter.minuteOfDay(from: Date()))
+                try? modelContext.save()
+                AudioHapticEngine.shared.playSelectionTick()
+            } label: {
+                Label("Today", systemImage: "calendar")
+            }
+            .tint(TaskPaletteColor.sky.baseColor)
+        }
+    }
+
+    /// The circle and the leading swipe share this: the chime only when a task is done, a tick
+    /// when it is brought back.
+    private func toggleCompleted(_ task: PlannerTask) {
+        StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+            task.isCompleted.toggle()
+            try? modelContext.save()
+        }
+        if task.isCompleted {
+            AudioHapticEngine.shared.playCompletionFeedback()
+        } else {
+            AudioHapticEngine.shared.playSelectionTick()
+        }
     }
 
     private func quickAdd() {
