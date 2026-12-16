@@ -120,9 +120,60 @@ struct TimelineTaskCardView: View {
                     }
                     .padding(.vertical, 8)
 
-                    // Collapsible Inline Subtasks placeholder spacing for height sync
+                    // Subtasks sit in the card's own column, so the card grows to fit them and the
+                    // measured height (which the timeline layout uses) is the real one.
                     if !subtasks.isEmpty && density != .minimal {
-                        Color.clear.frame(height: areSubtasksExpanded ? CGFloat(subtasks.count) * 26 + 34 : 30)
+                        let completedCount = subtasks.filter(\.isCompleted).count
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button {
+                                AudioHapticEngine.shared.playSelectionTick()
+                                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                                    areSubtasksExpanded.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "checklist")
+                                        .font(.caption2.weight(.semibold))
+                                    Text("\(completedCount)/\(subtasks.count)")
+                                        .structText(.caption2, weight: .semibold, monospacedDigits: true)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.bold))
+                                        .imageScale(.small)
+                                        .rotationEffect(.degrees(areSubtasksExpanded ? 90 : 0))
+                                }
+                                .foregroundStyle(StructTheme.inkSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(StructTheme.secondarySurface.opacity(0.85), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(areSubtasksExpanded ? "Collapse \(subtasks.count) subtasks" : "Expand \(subtasks.count) subtasks, \(completedCount) completed")
+
+                            if areSubtasksExpanded {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ForEach(subtasks) { sub in
+                                        Button {
+                                            AudioHapticEngine.shared.playSubtaskToggleFeedback()
+                                            onToggleSubtask(sub)
+                                        } label: {
+                                            HStack(spacing: 7) {
+                                                Image(systemName: sub.isCompleted ? "checkmark.circle.fill" : "circle")
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(sub.isCompleted ? style.badgeColor : StructTheme.inkTertiary)
+                                                Text(sub.title)
+                                                    .structText(.caption, weight: .medium)
+                                                    .foregroundStyle(sub.isCompleted ? StructTheme.inkTertiary : StructTheme.inkPrimary)
+                                                    .strikethrough(sub.isCompleted, color: StructTheme.inkTertiary)
+                                                    .lineLimit(2)
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
+                        }
+                        .padding(.bottom, 6)
                     }
                 }
                 .padding(.leading, 6)
@@ -189,62 +240,6 @@ struct TimelineTaskCardView: View {
                 }
                 .padding(.top, 4)
                 .padding(.trailing, -4)
-            }
-            .overlay(alignment: .bottomLeading) {
-                if !subtasks.isEmpty && density != .minimal {
-                    let completedCount = subtasks.filter(\.isCompleted).count
-                    VStack(alignment: .leading, spacing: 6) {
-                        Button {
-                            AudioHapticEngine.shared.playSelectionTick()
-                            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                                areSubtasksExpanded.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "checklist")
-                                    .font(.caption2.weight(.semibold))
-                                Text("\(completedCount)/\(subtasks.count)")
-                                    .structText(.caption2, weight: .semibold, monospacedDigits: true)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2.weight(.bold))
-                                    .imageScale(.small)
-                                    .rotationEffect(.degrees(areSubtasksExpanded ? 90 : 0))
-                            }
-                            .foregroundStyle(StructTheme.inkSecondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(StructTheme.secondarySurface.opacity(0.85), in: .capsule)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(areSubtasksExpanded ? "Collapse \(subtasks.count) subtasks" : "Expand \(subtasks.count) subtasks, \(completedCount) completed")
-
-                        if areSubtasksExpanded {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(subtasks) { sub in
-                                    Button {
-                                        AudioHapticEngine.shared.playSubtaskToggleFeedback()
-                                        onToggleSubtask(sub)
-                                    } label: {
-                                        HStack(spacing: 7) {
-                                            Image(systemName: sub.isCompleted ? "checkmark.circle.fill" : "circle")
-                                                .font(.subheadline.weight(.semibold))
-                                                .foregroundStyle(sub.isCompleted ? style.badgeColor : StructTheme.inkTertiary)
-                                            Text(sub.title)
-                                                .structText(.caption, weight: .medium)
-                                                .foregroundStyle(sub.isCompleted ? StructTheme.inkTertiary : StructTheme.inkPrimary)
-                                                .strikethrough(sub.isCompleted, color: StructTheme.inkTertiary)
-                                                .lineLimit(2)
-                                        }
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
-                    }
-                    .padding(.leading, 60)
-                    .padding(.bottom, 6)
-                }
             }
             .background {
                 if isSubtaskDropTargeted {
