@@ -7,6 +7,9 @@ struct MonthlyPerspectiveView: View {
     /// Set when the screen around this grid already shows the month: the grid then leaves its own
     /// title out and its arrows ask the owner to move by a month.
     var onShiftMonth: ((Int) -> Void)? = nil
+    /// Set on the full month screen: the selected day's tasks are listed under the grid, tapping a
+    /// day selects it, and this opens a day (from its list, or by tapping the selected day again).
+    var onOpenDay: ((Date) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var displayedMonthOffset = 0
@@ -84,7 +87,7 @@ struct MonthlyPerspectiveView: View {
                                 .map { TaskColorStyle(token: $0).badgeColor }
 
                             Button {
-                                onSelectDay(dayDate)
+                                if isSelected, let onOpenDay { onOpenDay(dayDate) } else { onSelectDay(dayDate) }
                             } label: {
                                 VStack(spacing: 4) {
                                     Text("\(dayNumber)")
@@ -120,14 +123,126 @@ struct MonthlyPerspectiveView: View {
                                 .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(dayDate.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
+                }
+
+                if let onOpenDay {
+                    dayList(for: anchorDate, accent: accent, onOpenDay: onOpenDay)
+                        .padding(.top, 4)
                 }
             }
             .padding(.horizontal, 18)
             .padding(.top, 10)
             .padding(.bottom, 110)
         }
+    }
+
+    // MARK: Selected day
+
+    private struct DayRow: Identifiable {
+        let id: UUID
+        let title: String
+        let detail: String
+        let iconName: String
+        let colorToken: String
+        let isCompleted: Bool
+    }
+
+    private func dayRows(for day: Date) -> [DayRow] {
+        let allDay = allTasks
+            .filter { $0.isAllDay && !$0.isHiddenLocally && $0.occurs(on: day, calendar: calendar) }
+            .map {
+                DayRow(
+                    id: $0.id, title: $0.title, detail: "All day", iconName: $0.iconName,
+                    colorToken: $0.colorToken, isCompleted: $0.isCompleted(on: DayKeyFormatter.string(from: day, calendar: calendar))
+                )
+            }
+        let timed = TimelineLayoutEngine.dayBlocks(from: allTasks, on: day, calendar: calendar)
+            .filter { !$0.isBookendAnchor }
+            .sorted { $0.startMinute < $1.startMinute }
+            .map {
+                DayRow(
+                    id: $0.id, title: $0.title,
+                    detail: DayKeyFormatter.formatTimeRange(startMinute: $0.startMinute, durationMinutes: $0.durationMinutes),
+                    iconName: $0.iconName, colorToken: $0.colorToken, isCompleted: $0.isCompleted
+                )
+            }
+        return allDay + timed
+    }
+
+    /// The selected day's plan, drawn like the day timeline: a line with each task's pill on it.
+    private func dayList(for day: Date, accent: Color, onOpenDay: @escaping (Date) -> Void) -> some View {
+        let rows = dayRows(for: day)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                    .font(.headline)
+                    .foregroundStyle(StructTheme.inkPrimary)
+
+                Spacer()
+
+                Button("Open Day") { onOpenDay(day) }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(accent.readable())
+                    .frame(minHeight: 44)
+            }
+
+            if rows.isEmpty {
+                Text("Nothing planned. Open the day to add a task.")
+                    .font(.subheadline)
+                    .foregroundStyle(StructTheme.inkSecondary)
+                    .padding(.vertical, 12)
+            } else {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    let style = TaskColorStyle(token: row.colorToken)
+                    Button {
+                        onOpenDay(day)
+                    } label: {
+                        HStack(spacing: 14) {
+                            Capsule()
+                                .fill(style.badgeColor.opacity(row.isCompleted ? 0.45 : 1))
+                                .frame(width: 30, height: 40)
+                                .overlay {
+                                    Image(systemName: row.iconName)
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
+                                }
+                                .padding(.vertical, 6)
+                                // The line that joins one task to the next.
+                                .background {
+                                    Rectangle()
+                                        .fill(StructTheme.spineLine)
+                                        .frame(width: 1.5)
+                                        .padding(.top, index == 0 ? 26 : 0)
+                                        .padding(.bottom, index == rows.count - 1 ? 26 : 0)
+                                }
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.detail)
+                                    .font(.caption.weight(.medium).monospacedDigit())
+                                    .foregroundStyle(StructTheme.inkSecondary)
+                                Text(row.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(row.isCompleted ? StructTheme.inkSecondary : StructTheme.inkPrimary)
+                                    .strikethrough(row.isCompleted, color: StructTheme.inkSecondary)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens this day")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
     }
 
     private var weekdayHeaderSymbols: [String] {

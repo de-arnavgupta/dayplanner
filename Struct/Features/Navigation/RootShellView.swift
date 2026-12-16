@@ -534,11 +534,11 @@ struct RootShellView: View {
                     MonthlyPerspectiveView(
                         anchorDate: selectedDate,
                         allTasks: allTasks,
+                        // A tap picks the day and lists its tasks below; the list opens it.
                         onSelectDay: { day in
                             AudioHapticEngine.shared.playSelectionTick()
                             StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
                                 selectedDate = day
-                                perspective = .daily
                             }
                         },
                         // The toolbar already names the month, so the grid doesn't repeat it; its
@@ -546,6 +546,13 @@ struct RootShellView: View {
                         onShiftMonth: { delta in
                             if let moved = Calendar.current.date(byAdding: .month, value: delta, to: selectedDate) {
                                 selectedDate = moved
+                            }
+                        },
+                        onOpenDay: { day in
+                            AudioHapticEngine.shared.playSelectionTick()
+                            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                                selectedDate = day
+                                perspective = .daily
                             }
                         }
                     )
