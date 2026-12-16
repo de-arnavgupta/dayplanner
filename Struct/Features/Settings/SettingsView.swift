@@ -4,7 +4,8 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
-    let onSyncTriggered: () -> Void
+    /// Imports calendar events and reminders; returns once they're on the timeline.
+    let onSync: () async -> Void
 
     @Environment(\.modelContext) private var modelContext
     @Query private var allTasks: [PlannerTask]
@@ -15,6 +16,10 @@ struct SettingsView: View {
     @State private var showExporter = false
     @State private var backups: [URL] = BackupExportService.listLocalBackups()
     @State private var statusBanner: String?
+    @State private var isSyncing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Set when Calendars or Reminders access was refused, so the toggle can say how to allow it.
+    @State private var deniedAccessSource: String?
     @State private var pendingRestoreURL: URL?
     @State private var backupStatus: String?
     @Environment(\.floatingChromeClearance) private var floatingChromeClearance
@@ -109,32 +114,57 @@ struct SettingsView: View {
                 Section {
                     Toggle("Import Apple Calendar", isOn: $preferences.importCalendarsEnabled)
                         .onChange(of: preferences.importCalendarsEnabled) { _, enabled in
-                            if enabled {
-                                Task {
-                                    _ = await EventKitImporter.shared.requestCalendarAccess()
-                                    onSyncTriggered()
+                            guard enabled else { return }
+                            Task {
+                                if await EventKitImporter.shared.requestCalendarAccess() {
+                                    await sync()
+                                } else {
+                                    preferences.importCalendarsEnabled = false
+                                    deniedAccessSource = "Calendars"
                                 }
                             }
                         }
 
                     Toggle("Import Apple Reminders", isOn: $preferences.importRemindersEnabled)
                         .onChange(of: preferences.importRemindersEnabled) { _, enabled in
-                            if enabled {
-                                Task {
-                                    _ = await EventKitImporter.shared.requestRemindersAccess()
-                                    onSyncTriggered()
+                            guard enabled else { return }
+                            Task {
+                                if await EventKitImporter.shared.requestRemindersAccess() {
+                                    await sync()
+                                } else {
+                                    preferences.importRemindersEnabled = false
+                                    deniedAccessSource = "Reminders"
                                 }
                             }
                         }
 
-                    Button("Sync Calendars & Reminders Now") {
-                        onSyncTriggered()
-                        statusBanner = "Synced external calendars & reminders."
+                    Button {
+                        Task {
+                            await sync()
+                            statusBanner = "Calendars and Reminders are up to date."
+                        }
+                    } label: {
+                        HStack {
+                            Text(isSyncing ? "Syncing\u{2026}" : "Sync Calendars & Reminders Now")
+                            Spacer()
+                            if isSyncing {
+                                ProgressView()
+                            }
+                        }
                     }
+                    .disabled(isSyncing)
                 } header: {
                     Text("Apple Integrations")
                 } footer: {
-                    Text("One-way import only: external events appear on your timeline and can be hidden locally without changing your source calendars.")
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let deniedAccessSource {
+                            Text("Struct needs access to \(deniedAccessSource) to import them. Turn it on in Settings.")
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                Link("Open Settings", destination: url)
+                            }
+                        }
+                        Text("One-way import only: external events appear on your timeline and can be hidden locally without changing your source calendars.")
+                    }
                 }
 
                 Section {
@@ -203,6 +233,15 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(StructTheme.paperCanvas)
             .scrollDismissesKeyboard(.interactively)
+            .task(id: statusBanner) {
+                // A status line is news, not a setting: let it go after a few seconds.
+                guard statusBanner != nil else { return }
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled else { return }
+                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                    statusBanner = nil
+                }
+            }
             .navigationTitle("Settings")
             .fileExporter(
                 isPresented: $showExporter,
@@ -211,6 +250,12 @@ struct SettingsView: View {
                 defaultFilename: "struct-backup-\(DayKeyFormatter.string(from: Date()))"
             ) { _ in }
         }
+    }
+
+    private func sync() async {
+        isSyncing = true
+        await onSync()
+        isSyncing = false
     }
 
     private func restore(from url: URL) {

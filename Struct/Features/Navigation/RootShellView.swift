@@ -309,9 +309,7 @@ struct RootShellView: View {
             }
 
             Tab(RootTab.settings.title, systemImage: RootTab.settings.iconName, value: RootTab.settings) {
-                SettingsView(onSyncTriggered: {
-                    Task { await refreshExternalAndNotifications() }
-                })
+                SettingsView(onSync: { await refreshExternalAndNotifications() })
                 .compactTabContent()
             }
         }
@@ -402,9 +400,7 @@ struct RootShellView: View {
                                 get: { selectedTab == .settings },
                                 set: { if !$0 { selectedTab = .timeline } }
                             )) {
-                                SettingsView(onSyncTriggered: {
-                                    Task { await refreshExternalAndNotifications() }
-                                })
+                                SettingsView(onSync: { await refreshExternalAndNotifications() })
                             }
                         }
                     }
