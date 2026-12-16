@@ -91,13 +91,20 @@ enum BackupExportService {
         return try encoder.encode(payload)
     }
 
+    nonisolated static let dailyBackupPrefix = "struct-backup-"
+    nonisolated static let preRestorePrefix = "struct-pre-restore-"
+
+    nonisolated static var backupsDirectory: URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Backups", isDirectory: true)
+    }
+
     @MainActor
     static func writeDailyBackupIfNeeded(tasks: [PlannerTask], retentionCount: Int = 7) {
-        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        let backupsDir = docs.appendingPathComponent("Backups", isDirectory: true)
+        guard let backupsDir = backupsDirectory else { return }
         try? FileManager.default.createDirectory(at: backupsDir, withIntermediateDirectories: true)
 
-        let fileName = "struct-backup-\(DayKeyFormatter.string(from: Date())).json"
+        let fileName = "\(dailyBackupPrefix)\(DayKeyFormatter.string(from: Date())).json"
         let targetURL = backupsDir.appendingPathComponent(fileName)
         guard !FileManager.default.fileExists(atPath: targetURL.path) else { return }
 
@@ -107,11 +114,73 @@ enum BackupExportService {
         }
     }
 
-    static func listLocalBackups() -> [URL] {
-        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return [] }
-        let backupsDir = docs.appendingPathComponent("Backups", isDirectory: true)
-        let files = (try? FileManager.default.contentsOfDirectory(at: backupsDir, includingPropertiesForKeys: [.creationDateKey])) ?? []
-        return files.filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
+    /// Writes a snapshot of `tasks` under `name` (without extension) and returns its URL.
+    /// Unlike the daily backup, this always writes, so it is safe to call right before a destructive restore.
+    @MainActor
+    @discardableResult
+    static func writeSnapshot(tasks: [PlannerTask], name: String, in directory: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let targetURL = directory.appendingPathComponent(name).appendingPathExtension("json")
+        let data = try makeExportData(from: tasks)
+        try data.write(to: targetURL, options: [.atomic])
+        return targetURL
+    }
+
+    /// Saves a pre-restore snapshot of the current tasks, then restores `url`.
+    /// If the snapshot cannot be written, nothing is restored and the error is thrown.
+    @MainActor
+    @discardableResult
+    static func restoreBackupSafely(
+        from url: URL,
+        into context: ModelContext,
+        snapshotDirectory: URL? = backupsDirectory,
+        now: Date = Date(),
+        retentionCount: Int = 7
+    ) throws -> URL {
+        guard let directory = snapshotDirectory else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let currentTasks = try context.fetch(FetchDescriptor<PlannerTask>())
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        let snapshotURL = try writeSnapshot(
+            tasks: currentTasks,
+            name: "\(preRestorePrefix)\(formatter.string(from: now))",
+            in: directory
+        )
+        try restoreBackup(from: url, into: context)
+        pruneOldBackups(in: directory, retentionCount: retentionCount, keeping: [snapshotURL, url])
+        return snapshotURL
+    }
+
+    static func listLocalBackups(in directory: URL? = backupsDirectory) -> [URL] {
+        guard let directory else { return [] }
+        return sortedNewestFirst(jsonFiles(in: directory))
+    }
+
+    /// Human-readable label for a backup file, e.g. "Backup from 16 Dec 2026"
+    /// or "Saved before restore · 16 Dec 2026 at 14:30". Falls back to the file name.
+    static func displayName(for url: URL) -> String {
+        let name = url.deletingPathExtension().lastPathComponent
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+
+        if name.hasPrefix(preRestorePrefix) {
+            let stamp = String(name.dropFirst(preRestorePrefix.count))
+            for format in ["yyyy-MM-dd-HHmmss", "yyyy-MM-dd-HHmm"] {
+                parser.dateFormat = format
+                if let date = parser.date(from: stamp) {
+                    return "Saved before restore · \(date.formatted(date: .abbreviated, time: .shortened))"
+                }
+            }
+        } else if name.hasPrefix(dailyBackupPrefix) {
+            let stamp = String(name.dropFirst(dailyBackupPrefix.count))
+            if let date = DayKeyFormatter.date(from: stamp) {
+                return "Backup from \(date.formatted(date: .abbreviated, time: .omitted))"
+            }
+        }
+        return url.lastPathComponent
     }
 
     @MainActor
@@ -159,14 +228,32 @@ enum BackupExportService {
         try context.save()
     }
 
-    private static func pruneOldBackups(in directory: URL, retentionCount: Int) {
-        let files = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "json" }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
-        if files.count > retentionCount {
-            for file in files.dropFirst(retentionCount) {
-                try? FileManager.default.removeItem(at: file)
-            }
+    private static func pruneOldBackups(in directory: URL, retentionCount: Int, keeping protected: [URL] = []) {
+        let protectedPaths = Set(protected.map { $0.standardizedFileURL.path })
+        let files = sortedNewestFirst(jsonFiles(in: directory))
+        guard files.count > retentionCount else { return }
+        for file in files.dropFirst(retentionCount) where !protectedPaths.contains(file.standardizedFileURL.path) {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    private static func jsonFiles(in directory: URL) -> [URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey]
+        )) ?? []
+        return files.filter { $0.pathExtension == "json" }
+    }
+
+    /// Daily backups and pre-restore snapshots have different name prefixes,
+    /// so order by modification date rather than by file name.
+    private static func sortedNewestFirst(_ files: [URL]) -> [URL] {
+        func modified(_ url: URL) -> Date {
+            (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+        }
+        return files.sorted { lhs, rhs in
+            let l = modified(lhs), r = modified(rhs)
+            return l != r ? l > r : lhs.lastPathComponent > rhs.lastPathComponent
         }
     }
 }

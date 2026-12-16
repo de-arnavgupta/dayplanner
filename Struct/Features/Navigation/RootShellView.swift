@@ -95,7 +95,9 @@ struct RootShellView: View {
             }
             .tint(accent)
 
-            if selectedTab != .settings && (horizontalSizeClass == .compact || selectedTab == .timeline) {
+            // On iPhone the tab capsule must stay visible on every tab (including Settings),
+            // otherwise there is no way to navigate back out of Settings.
+            if horizontalSizeClass == .compact || selectedTab == .timeline {
                 floatingChromeOverlay
             }
 
@@ -276,6 +278,9 @@ struct RootShellView: View {
         }
     }
 
+    /// Height reserved under scrolling content for the floating tab capsule.
+    static let floatingChromeHeight: CGFloat = 78
+
     @ViewBuilder
     private var compactContent: some View {
         switch selectedTab {
@@ -290,19 +295,19 @@ struct RootShellView: View {
                 },
                 onDropComplete: handleDropResult
             )
-            .safeAreaPadding(.bottom, 78)
+            .environment(\.floatingChromeClearance, Self.floatingChromeHeight)
 
         case .timeline:
             NavigationStack {
                 timelineWorkspace
             }
-            .safeAreaPadding(.bottom, 78)
+            .safeAreaPadding(.bottom, Self.floatingChromeHeight)
 
         case .settings:
             SettingsView(onSyncTriggered: {
                 Task { await refreshExternalAndNotifications() }
             })
-            .safeAreaPadding(.bottom, 78)
+            .environment(\.floatingChromeClearance, Self.floatingChromeHeight)
         }
     }
 
@@ -582,7 +587,10 @@ struct RootShellView: View {
                     } else {
                         Spacer()
                     }
-                    floatingActionFAB
+                    if selectedTab != .settings {
+                        floatingActionFAB
+                            .transition(.scale.combined(with: .opacity))
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -1112,4 +1120,10 @@ struct RootShellView: View {
             }
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Extra bottom margin scrolling lists add so their last rows can scroll clear of
+    /// the floating tab capsule. Zero wherever the capsule isn't shown (e.g. iPad sheets).
+    @Entry var floatingChromeClearance: CGFloat = 0
 }
