@@ -104,7 +104,9 @@ struct RootShellView: View {
 
             floatingChromeOverlay
 
-            dragGhostOverlay
+            // Its own view: it follows the finger, and reading the drag location here would re-render
+            // the whole shell (tabs, timeline, Inbox) on every touch move.
+            DragGhostOverlay(dragCoordinator: dragCoordinator)
         }
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
@@ -335,24 +337,35 @@ struct RootShellView: View {
                 editorPresentation = TaskEditorPresentation(taskID: task.id)
             },
             onDragTask: handleInboxDrag,
-            onDragTaskEnded: endInboxDrag
+            onDragTaskEnded: endInboxDrag,
+            dragCoordinator: dragCoordinator
         )
     }
 
+    /// An Inbox drag stays in the Inbox: drop on the Completed box to finish the task, on the trash to
+    /// delete it, or rest on the Timeline tab to open the timeline (drawn inside the Inbox tab so the
+    /// row's drag keeps tracking) and drop it at a time there.
     private func handleInboxDrag(task: PlannerTask, location: CGPoint) {
         if !dragCoordinator.isDragging {
+            dragCoordinator.timelineTabFrame = timelineTabFrameEstimate
             dragCoordinator.beginTaskDrag(task: task, at: location)
-            isInboxDragInFlight = true
-            // Reveal the day timeline under the finger (drawn inside the Inbox tab), like lifting a card off a stack.
-            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                perspective = .daily
-            }
         } else {
-            dragCoordinator.updateDrag(to: location, onSwitchDay: switchDayDuringDrag, onOpenInbox: {})
+            dragCoordinator.updateDrag(
+                to: location,
+                onSwitchDay: switchDayDuringDrag,
+                onOpenInbox: {},
+                onOpenTimeline: {
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                        perspective = .daily
+                        isInboxDragInFlight = true
+                    }
+                }
+            )
         }
     }
 
     private func endInboxDrag() {
+        let revealedTimeline = isInboxDragInFlight
         let result = dragCoordinator.endDrag()
         isInboxDragInFlight = false
         guard let result, result.1 != .none else {
@@ -361,10 +374,26 @@ struct RootShellView: View {
             return
         }
         handleDropResult(result)
-        if result.1 != .inbox {
-            // Scheduled: follow the task to the Timeline tab.
+        if revealedTimeline, result.1 != .trash {
+            // Scheduled from the timeline: follow the task to the Timeline tab.
             selectedTab = .timeline
         }
+    }
+
+    /// The system tab bar doesn't report its items' frames. With three tabs, the Timeline tab is the
+    /// middle one: centred, just above the bottom safe area.
+    private var timelineTabFrameEstimate: CGRect {
+        guard horizontalSizeClass != .regular else { return .zero }
+        let root = dragCoordinator.rootGlobalFrame
+        let barHeight = max(0, tabContentBottomInset - rootBottomInset)
+        guard root.width > 0, barHeight > 0 else { return .zero }
+        let width = root.width * 0.26
+        return CGRect(
+            x: root.midX - width / 2,
+            y: root.maxY - rootBottomInset - barHeight,
+            width: width,
+            height: barHeight + rootBottomInset
+        )
     }
 
     private func switchDayDuringDrag(_ key: String) {
@@ -650,8 +679,8 @@ struct RootShellView: View {
             Spacer()
             AdaptiveGlassContainer(spacing: 12) {
                 HStack(spacing: 12) {
-                    if dragCoordinator.isDragging {
-                        inboxDropTarget
+                    if dragCoordinator.isDragging && !dragCoordinator.isDraggingFromInbox {
+                        InboxDropChip(dragCoordinator: dragCoordinator)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     Spacer(minLength: 0)
@@ -665,31 +694,6 @@ struct RootShellView: View {
             .padding(.bottom, max(0, tabContentBottomInset - rootBottomInset) + 8)
             .animation(reduceMotion ? nil : StructMotion.snappy, value: dragCoordinator.isDragging)
         }
-    }
-
-    /// Appears only while dragging: drop here to move the task to the Inbox. The system tab bar
-    /// can't report item frames or act as a drop target, so this replaces the old Inbox-tab drop.
-    private var inboxDropTarget: some View {
-        let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
-        let isTargeted = dragCoordinator.currentTarget == .inbox
-        return Label("Inbox", systemImage: isTargeted ? "tray.and.arrow.down.fill" : "tray.and.arrow.down")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(isTargeted ? .white : StructTheme.inkPrimary)
-            .padding(.horizontal, 20)
-            .frame(height: 56)
-            .background {
-                if isTargeted { Capsule().fill(accent) }
-            }
-            .adaptiveGlass(in: .capsule)
-            .scaleEffect(isTargeted ? 1.06 : 1)
-            .animation(StructMotion.snappy, value: isTargeted)
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .global)
-            } action: { newFrame in
-                dragCoordinator.inboxDropFrame = newFrame
-            }
-            .onDisappear { dragCoordinator.inboxDropFrame = .zero }
-            .accessibilityLabel("Drop here to move to Inbox")
     }
 
     private var floatingActionFAB: some View {
@@ -774,101 +778,6 @@ struct RootShellView: View {
         .accessibilityLabel("Add task. Tap to create, or press and drag onto your timeline.")
     }
 
-    private var isOverTimeline: Bool {
-        if case .timeline = dragCoordinator.currentTarget { return true }
-        return false
-    }
-
-    @ViewBuilder
-    private var dragGhostOverlay: some View {
-        if let payload = dragCoordinator.payload {
-            let style = TaskColorStyle(token: payload.colorToken)
-            VStack(spacing: 6) {
-                if case .timeline(let minute) = dragCoordinator.currentTarget {
-                    Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
-                        .structText(.caption, weight: .bold, monospacedDigits: true)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(StructTheme.liveIndicator, in: .capsule)
-                } else if dragCoordinator.currentTarget == .allDay {
-                    Text("Drop for All-Day")
-                        .structText(.caption, weight: .bold)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(style.badgeColor, in: .capsule)
-                } else if dragCoordinator.currentTarget == .inbox {
-                    Text("Move to Inbox")
-                        .structText(.caption, weight: .bold)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(style.badgeColor, in: .capsule)
-                } else if dragCoordinator.currentTarget == .trash {
-                    Text("Release to Delete")
-                        .structText(.caption, weight: .bold)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(StructTheme.destructiveRed, in: .capsule)
-                } else if case .nestAsSubtask(_, let parentTitle) = dragCoordinator.currentTarget {
-                    Text("Subtask of \(parentTitle)")
-                        .structText(.caption, weight: .bold)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(style.badgeColor, in: .capsule)
-                }
-
-                if case .creatingFromFAB = payload {
-                    ZStack(alignment: .topTrailing) {
-                        Circle()
-                            .fill(style.badgeColor.opacity(0.92))
-                            .frame(width: 52, height: 52)
-                            .overlay {
-                                Image(systemName: "plus")
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundStyle(.white)
-                            }
-                            .shadow(color: style.badgeColor.opacity(0.35), radius: 12, y: 4)
-
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(.white, StructTheme.energyRecharge)
-                            .offset(x: 4, y: -4)
-                    }
-                } else {
-                    ZStack {
-                        Circle()
-                            .fill(style.badgeColor)
-                            .frame(width: 52, height: 52)
-                            .shadow(
-                                color: style.badgeColor.opacity(0.38),
-                                radius: 14,
-                                y: 6
-                            )
-
-                        Image(systemName: payload.iconName)
-                            .font(.system(size: 21, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
-                    .scaleEffect(dragCoordinator.isHoveringTrash ? 0.82 : 1.08)
-                    .opacity(dragCoordinator.isHoveringTrash ? 0.78 : 0.98)
-                    .transition(.scale(scale: 0.5).combined(with: .opacity))
-                }
-            }
-            .position(
-                x: dragCoordinator.dragLocation.x - dragCoordinator.rootGlobalFrame.minX,
-                y: max(60, (dragCoordinator.dragLocation.y - dragCoordinator.rootGlobalFrame.minY) - SpatialDragCoordinator.ghostLift)
-            )
-            // Over the timeline the inline drop marker already shows the icon at the landing time;
-            // hiding the floating copy avoids two competing targets.
-            .opacity(isOverTimeline ? 0 : 1)
-            .allowsHitTesting(false)
-            .animation(StructMotion.snappy, value: dragCoordinator.isHoveringTrash)
-        }
-    }
 
     private func handleDropResult(_ result: (ActiveDragPayload, DragDropTarget)) {
         let (payload, target) = result
@@ -966,6 +875,13 @@ struct RootShellView: View {
                     modelContext.delete(task)
                 }
                 try? modelContext.save()
+                AudioHapticEngine.shared.playCompletionFeedback()
+
+            case .completeInboxTask:
+                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                    task.isCompleted = true
+                    try? modelContext.save()
+                }
                 AudioHapticEngine.shared.playCompletionFeedback()
 
             case .none:
