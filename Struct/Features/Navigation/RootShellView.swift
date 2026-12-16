@@ -59,7 +59,10 @@ struct RootShellView: View {
     @State private var pendingRecurringDeleteTask: PlannerTask?
     @State private var pendingSingleDeleteTask: PlannerTask?
     @State private var showMonthCalendarSheet = false
-    @State private var showPerspectiveSheet = false
+    /// Bottom safe-area inset inside a tab (includes the system tab bar) and at the root (home indicator only).
+    /// The floating + row sits just above the tab bar using the difference.
+    @State private var tabContentBottomInset: CGFloat = 0
+    @State private var rootBottomInset: CGFloat = 0
     @State private var isPressingFAB = false
     @State private var isInboxDragInFlight = false
 
@@ -87,6 +90,9 @@ struct RootShellView: View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         ZStack {
+            Color.clear
+                .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { rootBottomInset = $0 }
+
             Group {
                 if horizontalSizeClass == .regular {
                     regularSplitContent
@@ -96,11 +102,7 @@ struct RootShellView: View {
             }
             .tint(accent)
 
-            // On iPhone the tab capsule must stay visible on every tab (including Settings),
-            // otherwise there is no way to navigate back out of Settings.
-            if horizontalSizeClass == .compact || selectedTab == .timeline {
-                floatingChromeOverlay
-            }
+            floatingChromeOverlay
 
             dragGhostOverlay
         }
@@ -280,35 +282,48 @@ struct RootShellView: View {
         }
     }
 
-    /// Height reserved under scrolling content for the floating tab capsule.
-    static let floatingChromeHeight: CGFloat = 78
+    /// Height reserved under scrolling content for the floating + button row above the tab bar.
+    static let floatingChromeHeight: CGFloat = 72
 
-    @ViewBuilder
     private var compactContent: some View {
-        // While a task is being dragged out of the Inbox, the Inbox stays mounted (invisible) under the
-        // timeline so its long-press recognizer keeps tracking the finger after the tab switches.
-        ZStack {
-            if selectedTab == .inbox || isInboxDragInFlight {
-                inboxScreen
-                    .environment(\.floatingChromeClearance, Self.floatingChromeHeight)
-                    .opacity(isInboxDragInFlight ? 0 : 1)
+        TabView(selection: $selectedTab) {
+            Tab(RootTab.inbox.title, systemImage: RootTab.inbox.iconName, value: RootTab.inbox) {
+                // While a task is dragged out of the Inbox, the timeline is shown over the Inbox inside
+                // this tab, so the Inbox row's long-press recognizer stays in the window and keeps tracking.
+                ZStack {
+                    inboxScreen
+                        .opacity(isInboxDragInFlight ? 0 : 1)
+                    if isInboxDragInFlight {
+                        NavigationStack { timelineWorkspace }
+                            .safeAreaPadding(.bottom, Self.floatingChromeHeight)
+                            .transition(.opacity)
+                    }
+                }
+                .environment(\.floatingChromeClearance, Self.floatingChromeHeight)
+                .background { tabInsetReader }
             }
 
-            if selectedTab == .timeline {
+            Tab(RootTab.timeline.title, systemImage: RootTab.timeline.iconName, value: RootTab.timeline) {
                 NavigationStack {
                     timelineWorkspace
                 }
                 .safeAreaPadding(.bottom, Self.floatingChromeHeight)
                 .environment(\.floatingChromeClearance, Self.floatingChromeHeight)
+                .background { tabInsetReader }
             }
 
-            if selectedTab == .settings {
+            Tab(RootTab.settings.title, systemImage: RootTab.settings.iconName, value: RootTab.settings) {
                 SettingsView(onSyncTriggered: {
                     Task { await refreshExternalAndNotifications() }
                 })
-                .environment(\.floatingChromeClearance, Self.floatingChromeHeight)
             }
         }
+    }
+
+    /// Reads a tab's bottom safe-area inset, which on iPhone includes the system tab bar.
+    private var tabInsetReader: some View {
+        Color.clear
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { tabContentBottomInset = $0 }
     }
 
     private var inboxScreen: some View {
@@ -328,9 +343,8 @@ struct RootShellView: View {
         if !dragCoordinator.isDragging {
             dragCoordinator.beginTaskDrag(task: task, at: location)
             isInboxDragInFlight = true
-            // Reveal today's (or the selected) day timeline under the finger, like lifting a card off a stack.
+            // Reveal the day timeline under the finger (drawn inside the Inbox tab), like lifting a card off a stack.
             StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                selectedTab = .timeline
                 perspective = .daily
             }
         } else {
@@ -342,14 +356,14 @@ struct RootShellView: View {
         let result = dragCoordinator.endDrag()
         isInboxDragInFlight = false
         guard let result, result.1 != .none else {
-            // Released nowhere useful: put the user back where they started.
+            // Released nowhere useful: the Inbox simply comes back.
             dragCoordinator.cancelDrag()
-            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { selectedTab = .inbox }
             return
         }
         handleDropResult(result)
-        if result.1 == .inbox {
-            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { selectedTab = .inbox }
+        if result.1 != .inbox {
+            // Scheduled: follow the task to the Timeline tab.
+            selectedTab = .timeline
         }
     }
 
@@ -400,124 +414,6 @@ struct RootShellView: View {
         let pastIncompleteCount = TimelineLayoutEngine.pastIncompleteTasks(from: allTasks).count
 
         return VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button {
-                    AudioHapticEngine.shared.playSelectionTick()
-                    showMonthCalendarSheet = true
-                } label: {
-                    HStack(spacing: 5) {
-                        Group {
-                            if perspective == .daily {
-                                Text("\(selectedDate.formatted(.dateTime.day())) \(selectedDate.formatted(.dateTime.month(.wide))) ")
-                                    .foregroundStyle(StructTheme.inkPrimary)
-                                + Text(selectedDate.formatted(.dateTime.year()))
-                                    .foregroundStyle(accent)
-                            } else {
-                                Text("\(selectedDate.formatted(.dateTime.month(.wide))) ")
-                                    .foregroundStyle(StructTheme.inkPrimary)
-                                + Text(selectedDate.formatted(.dateTime.year()))
-                                    .foregroundStyle(accent)
-                            }
-                        }
-                        .font(.title2.weight(.bold))
-                        .lineLimit(1)
-
-                        Image(systemName: "chevron.right")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(accent)
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Open calendar sheet, currently \(selectedDate.formatted(.dateTime.day().month(.wide).year()))")
-
-                if !calendar.isDateInToday(selectedDate) {
-                    Button("Today") {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        let today = calendar.startOfDay(for: Date())
-                        dateTransitionForward = today >= selectedDate
-                        StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                            selectedDate = today
-                        }
-                    }
-                    .nativeProminentButton(tint: accent)
-                    .controlSize(.small)
-                    .transition(.scale.combined(with: .opacity))
-                }
-
-                Spacer(minLength: 4)
-
-                if pastIncompleteCount > 0 {
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        showReplanSheet = true
-                    } label: {
-                        Label("\(pastIncompleteCount)", systemImage: "arrow.uturn.forward.circle.fill")
-                    }
-                    .nativeSecondaryButton()
-                    .controlSize(.small)
-                    .tint(StructTheme.liveIndicator)
-                    .accessibilityLabel("Replan \(pastIncompleteCount) unfinished tasks")
-                }
-
-                if preferences.energyMonitorEnabled {
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        showEnergySheet = true
-                    } label: {
-                        Image(systemName: energySummary.isOverloaded ? "bolt.trianglebadge.exclamationmark.fill" : "figure.mind.and.body")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(energySummary.isOverloaded ? StructTheme.destructiveRed : StructTheme.inkPrimary)
-                            .frame(width: 44, height: 44)
-                            .adaptiveGlass(in: .circle, interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Energy Monitor: \(energySummary.netUsedPoints) of \(energySummary.dailyLimit)")
-                }
-
-                Menu {
-                    Section("Perspective") {
-                        ForEach(TimelinePerspective.allCases) { mode in
-                            Button {
-                                AudioHapticEngine.shared.playSelectionTick()
-                                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                                    perspective = mode
-                                }
-                            } label: {
-                                Label(
-                                    mode.displayName,
-                                    systemImage: mode == perspective ? "checkmark" : iconForPerspective(mode)
-                                )
-                            }
-                        }
-                    }
-
-                    Section("Timeline Density") {
-                        ForEach(TimelineDensityMode.allCases) { mode in
-                            Button {
-                                AudioHapticEngine.shared.playSelectionTick()
-                                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                                    preferences.densityMode = mode
-                                }
-                            } label: {
-                                Label(
-                                    mode.displayName,
-                                    systemImage: preferences.densityMode == mode ? "checkmark.circle.fill" : "circle"
-                                )
-                            }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(StructTheme.inkPrimary)
-                        .frame(width: 44, height: 44)
-                        .adaptiveGlass(in: .circle, interactive: true)
-                }
-                .accessibilityLabel("Timeline view and layout options")
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
 
             if perspective == .daily {
                 WeekHeaderStripView(
@@ -607,7 +503,137 @@ struct RootShellView: View {
             }
         }
         .background(StructTheme.paperCanvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        // A real navigation bar: the system supplies Liquid Glass, 44pt targets and the
+        // scroll-edge effect instead of the old hand-built header row.
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(StructTheme.paperCanvas, for: .navigationBar)
+        .toolbar { timelineToolbar(accent: accent, energySummary: energySummary, pastIncompleteCount: pastIncompleteCount) }
+    }
+
+    @ToolbarContentBuilder
+    private func timelineToolbar(accent: Color, energySummary: EnergySummary, pastIncompleteCount: Int) -> some ToolbarContent {
+        // Leading: the date title (opens the calendar). It is a title, so it shouldn't sit in a glass capsule.
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarLeading) { dateTitleButton(accent: accent) }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarLeading) { dateTitleButton(accent: accent) }
+        }
+
+        // Trailing: the text action stays apart from the symbol actions (HIG toolbar grouping).
+        if !Calendar.current.isDateInToday(selectedDate) {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Today") {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    let today = Calendar.current.startOfDay(for: Date())
+                    dateTransitionForward = today >= selectedDate
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                        selectedDate = today
+                    }
+                }
+                .tint(accent)
+            }
+        }
+
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if pastIncompleteCount > 0 {
+                Button {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    showReplanSheet = true
+                } label: {
+                    Label("\(pastIncompleteCount)", systemImage: "arrow.uturn.forward.circle")
+                        .labelStyle(.titleAndIcon)
+                }
+                .tint(StructTheme.liveIndicator)
+                .accessibilityLabel("Replan \(pastIncompleteCount) unfinished tasks")
+            }
+
+            if preferences.energyMonitorEnabled {
+                Button {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    showEnergySheet = true
+                } label: {
+                    Image(systemName: energySummary.isOverloaded ? "bolt.trianglebadge.exclamationmark" : "figure.mind.and.body")
+                        .foregroundStyle(energySummary.isOverloaded ? StructTheme.destructiveRed : StructTheme.inkPrimary)
+                }
+                .accessibilityLabel("Energy Monitor: \(energySummary.netUsedPoints) of \(energySummary.dailyLimit)")
+            }
+
+            timelineOptionsMenu
+        }
+    }
+
+    /// The ••• menu: view perspective and density. A system Menu in the toolbar gets glass and 44pt for free.
+    private var timelineOptionsMenu: some View {
+        Menu {
+            Section("Perspective") {
+                ForEach(TimelinePerspective.allCases) { mode in
+                    Button {
+                        AudioHapticEngine.shared.playSelectionTick()
+                        StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                            perspective = mode
+                        }
+                    } label: {
+                        Label(
+                            mode.displayName,
+                            systemImage: mode == perspective ? "checkmark" : iconForPerspective(mode)
+                        )
+                    }
+                }
+            }
+
+            Section("Timeline Density") {
+                ForEach(TimelineDensityMode.allCases) { mode in
+                    Button {
+                        AudioHapticEngine.shared.playSelectionTick()
+                        StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                            preferences.densityMode = mode
+                        }
+                    } label: {
+                        Label(
+                            mode.displayName,
+                            systemImage: preferences.densityMode == mode ? "checkmark.circle.fill" : "circle"
+                        )
+                    }
+                }
+            }
+        } label: {
+            Label("Options", systemImage: "ellipsis")
+        }
+        .tint(StructTheme.inkPrimary)
+        .accessibilityLabel("Timeline view and layout options")
+    }
+
+    private func dateTitleButton(accent: Color) -> some View {
+        Button {
+            AudioHapticEngine.shared.playSelectionTick()
+            showMonthCalendarSheet = true
+        } label: {
+            HStack(spacing: 5) {
+                Group {
+                    if perspective == .daily {
+                        Text("\(selectedDate.formatted(.dateTime.day())) \(selectedDate.formatted(.dateTime.month(.wide))) ")
+                            .foregroundStyle(StructTheme.inkPrimary)
+                        + Text(selectedDate.formatted(.dateTime.year()))
+                            .foregroundStyle(accent)
+                    } else {
+                        Text("\(selectedDate.formatted(.dateTime.month(.wide))) ")
+                            .foregroundStyle(StructTheme.inkPrimary)
+                        + Text(selectedDate.formatted(.dateTime.year()))
+                            .foregroundStyle(accent)
+                    }
+                }
+                .font(.title3.weight(.bold))
+                .lineLimit(1)
+                .fixedSize()
+
+                Image(systemName: "chevron.down")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(accent)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Choose date, currently \(selectedDate.formatted(.dateTime.day().month(.wide).year()))")
     }
 
     private func iconForPerspective(_ mode: TimelinePerspective) -> String {
@@ -619,116 +645,51 @@ struct RootShellView: View {
     }
 
     private var floatingChromeOverlay: some View {
-        VStack {
+        let showsFAB = selectedTab != .settings || horizontalSizeClass == .regular || dragCoordinator.isDragging
+        return VStack {
             Spacer()
             AdaptiveGlassContainer(spacing: 12) {
                 HStack(spacing: 12) {
-                    if horizontalSizeClass == .compact {
-                        floatingTabCapsule
-                    } else {
-                        Spacer()
+                    if dragCoordinator.isDragging {
+                        inboxDropTarget
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    if selectedTab != .settings {
+                    Spacer(minLength: 0)
+                    if showsFAB {
                         floatingActionFAB
                             .transition(.scale.combined(with: .opacity))
                     }
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 6)
+            .padding(.bottom, max(0, tabContentBottomInset - rootBottomInset) + 8)
+            .animation(reduceMotion ? nil : StructMotion.snappy, value: dragCoordinator.isDragging)
         }
     }
 
-    private var floatingTabCapsule: some View {
-        HStack(spacing: 2) {
-            ForEach(RootTab.allCases) { tab in
-                let isSelected = selectedTab == tab
-                let isInboxDropTargeted = tab == .inbox && dragCoordinator.currentTarget == .inbox
-
-                tabButtonContent(tab: tab, isSelected: isSelected, isDropTargeted: isInboxDropTargeted)
-                    .frame(maxWidth: .infinity)
-                    .background {
-                        if tab == .inbox {
-                            Color.clear.onGeometryChange(for: CGRect.self) { proxy in
-                                proxy.frame(in: .global)
-                            } action: { newFrame in
-                                dragCoordinator.inboxTabFrame = newFrame
-                            }
-                        }
-                    }
-            }
-        }
-        .padding(4)
-        .adaptiveGlass(in: .capsule, interactive: true)
-    }
-
-    @ViewBuilder
-    private func tabButtonContent(tab: RootTab, isSelected: Bool, isDropTargeted: Bool) -> some View {
+    /// Appears only while dragging: drop here to move the task to the Inbox. The system tab bar
+    /// can't report item frames or act as a drop target, so this replaces the old Inbox-tab drop.
+    private var inboxDropTarget: some View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
-        let labelView = VStack(spacing: 2) {
-            Image(systemName: tab.iconName)
-                .font(.system(size: 16, weight: .semibold))
-            Text(tab.title)
-                .font(.system(size: 10, weight: isSelected ? .semibold : .medium, design: .rounded))
-                .lineLimit(1)
-        }
-        .foregroundStyle(isDropTargeted ? .white : (isSelected ? accent : StructTheme.inkPrimary.opacity(0.75)))
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 6)
-        .background {
-            if isDropTargeted {
-                Capsule().fill(accent)
-            } else if isSelected {
-                Capsule().fill(
-                    colorScheme == .dark
-                        ? Color.white.opacity(0.13)
-                        : Color.black.opacity(0.06)
-                )
+        let isTargeted = dragCoordinator.currentTarget == .inbox
+        return Label("Inbox", systemImage: isTargeted ? "tray.and.arrow.down.fill" : "tray.and.arrow.down")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(isTargeted ? .white : StructTheme.inkPrimary)
+            .padding(.horizontal, 20)
+            .frame(height: 56)
+            .background {
+                if isTargeted { Capsule().fill(accent) }
             }
-        }
-        .scaleEffect(isDropTargeted ? 1.06 : 1.0)
-        .animation(StructMotion.snappy, value: isDropTargeted)
-
-        if tab == .timeline {
-            Button {
-                AudioHapticEngine.shared.playSelectionTick()
-                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                    selectedTab = .timeline
-                }
-            } label: {
-                labelView
+            .adaptiveGlass(in: .capsule)
+            .scaleEffect(isTargeted ? 1.06 : 1)
+            .animation(StructMotion.snappy, value: isTargeted)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { newFrame in
+                dragCoordinator.inboxDropFrame = newFrame
             }
-            .buttonStyle(.plain)
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-                    AudioHapticEngine.shared.playPickupFeedback()
-                    showPerspectiveSheet = true
-                }
-            )
-            .confirmationDialog("Timeline View", isPresented: $showPerspectiveSheet, titleVisibility: .visible) {
-                ForEach(TimelinePerspective.allCases) { mode in
-                    Button(mode.displayName) {
-                        StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                            selectedTab = .timeline
-                            perspective = mode
-                        }
-                    }
-                }
-                Button("Cancel", role: .cancel) {}
-            }
-            .accessibilityLabel("Timeline tab. Long press to switch between Day, Week, and Month.")
-        } else {
-            Button {
-                AudioHapticEngine.shared.playSelectionTick()
-                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                    selectedTab = tab
-                }
-            } label: {
-                labelView
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(tab.title)
-        }
+            .onDisappear { dragCoordinator.inboxDropFrame = .zero }
+            .accessibilityLabel("Drop here to move to Inbox")
     }
 
     private var floatingActionFAB: some View {
