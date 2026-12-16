@@ -10,6 +10,9 @@ struct TimelineTaskCardView: View {
     let isBeingDragged: Bool
     /// A drag is hovering over this task's time: it shifts aside (or highlights, with Reduce Motion).
     var isNudgedByDrop: Bool = false
+    /// Set when this task directly follows another one: the spine is drawn across the gap above it.
+    var joinFromAbove: SpineJoin? = nil
+    var accentColor: Color = StructTheme.liveIndicator
     var isSubtaskDropEligible: Bool = false
     var isSubtaskDropTargeted: Bool = false
     var onSubtaskDropFrameChanged: (CGRect?) -> Void = { _ in }
@@ -62,6 +65,12 @@ struct TimelineTaskCardView: View {
                     progress: clampedProgress
                 )
                 .frame(width: 44, height: pillHeight)
+                .overlay(alignment: .top) {
+                    if let joinFromAbove {
+                        SpineJoinLine(join: joinFromAbove, accentColor: accentColor, length: TimelineLayoutEngine.slotSpacing + 4)
+                            .offset(y: -(TimelineLayoutEngine.slotSpacing + 2))
+                    }
+                }
                 .padding(.trailing, 10)
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -418,5 +427,34 @@ struct TimelineTaskCardView: View {
             }
             .frame(width: 40, height: height)
         }
+    }
+}
+
+enum SpineJoin: Equatable {
+    case past
+    case ahead
+}
+
+/// The short piece of spine between two tasks that meet: solid accent once that moment has passed,
+/// dotted grey while it's still ahead, the same as the spine across free time.
+struct SpineJoinLine: View {
+    let join: SpineJoin
+    let accentColor: Color
+    let length: CGFloat
+
+    var body: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 1, y: 0))
+            path.addLine(to: CGPoint(x: 1, y: length))
+        }
+        .stroke(
+            join == .past ? accentColor.opacity(0.85) : StructTheme.spineLine,
+            style: join == .past
+                ? StrokeStyle(lineWidth: 2, lineCap: .round)
+                : StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [3, 4])
+        )
+        .frame(width: 2, height: length)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
