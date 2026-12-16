@@ -206,6 +206,7 @@ struct RootShellView: View {
             }
         }
         .task {
+            TaskDeduplicator.removeDuplicates(in: modelContext)
             reconcilePendingWidgetToggles()
             await refreshExternalAndNotifications()
             syncWidgetAndSpotlight()
