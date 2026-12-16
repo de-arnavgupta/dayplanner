@@ -39,6 +39,8 @@ struct TaskEditorSheet: View {
     @State private var userManuallyPickedIcon = false
     /// Once the user picks a colour, retyping the title no longer changes it.
     @State private var userManuallyPickedColor = false
+    /// Tasks on the same day this one can go inside, for the More menu's Move Into.
+    @State private var nestCandidates: [NestTarget] = []
     @State private var colorToken = AppPreferences.shared.defaultColorToken
     @State private var customColor: Color = TaskPaletteColor.coral.baseColor
 
@@ -173,6 +175,7 @@ struct TaskEditorSheet: View {
         }
         .onAppear {
             loadInitialValuesIfNeeded()
+            if let editingTask { loadNestCandidates(for: editingTask) }
             // Snapshot straight after loading, so only real edits count. The colour onChange can't
             // move it: loading sets customColor from the same token, so the hex already matches.
             initialDraftSignature = draftSignature
@@ -842,6 +845,16 @@ struct TaskEditorSheet: View {
                     } label: {
                         Label("Duplicate", systemImage: "doc.on.doc")
                     }
+                    if !nestCandidates.isEmpty {
+                        // The same as holding it over another task on the timeline, without dragging.
+                        Menu {
+                            ForEach(nestCandidates) { target in
+                                Button(target.title) { moveInto(target.id, existing) }
+                            }
+                        } label: {
+                            Label("Move Into", systemImage: "arrow.turn.down.right")
+                        }
+                    }
                 } label: {
                     Label("More", systemImage: "ellipsis")
                 }
@@ -955,7 +968,7 @@ struct TaskEditorSheet: View {
             }
 
             durationMinutes = Double(existing.durationMinutes)
-            subtaskDrafts = existing.sortedSubtasks.map { ($0.id, $0.title, $0.isCompleted, $0.startMinuteOfDay) }
+            subtaskDrafts = existing.sortedSubtasks.map { ($0.id, $0.displayTitle, $0.isCompleted, $0.startMinuteOfDay) }
             alertAtStart = existing.alertOffsets.contains(0)
             alertAtEnd = existing.alertAtEnd
             alert5MinBefore = existing.alertOffsets.contains(-5)
@@ -1053,6 +1066,24 @@ struct TaskEditorSheet: View {
         try? modelContext.save()
         AudioHapticEngine.shared.playCompletionFeedback()
         onSaved?(targetDayKey)
+        dismiss()
+    }
+
+    private func loadNestCandidates(for task: PlannerTask) {
+        guard !task.isBookendAnchor, !task.isAllDay, task.startMinuteOfDay != nil,
+              let key = presentation.prefilledDayKey ?? task.dayKey,
+              let date = DayKeyFormatter.date(from: key) else { return }
+        let all = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
+        nestCandidates = TaskNesting.candidates(for: task, on: date, among: all)
+            .map { NestTarget(id: $0.id, title: $0.title) }
+    }
+
+    /// Puts this task inside another and closes the editor; the Undo bar can bring it back.
+    private func moveInto(_ parentID: UUID, _ task: PlannerTask) {
+        let all = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
+        guard let parent = all.first(where: { $0.id == parentID }) else { return }
+        TaskNesting.nest(task, into: parent, on: presentation.prefilledDayKey ?? task.dayKey, in: modelContext)
+        AudioHapticEngine.shared.playNudgeFeedback()
         dismiss()
     }
 

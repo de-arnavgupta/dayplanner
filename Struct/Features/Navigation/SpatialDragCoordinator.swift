@@ -40,9 +40,19 @@ enum DragDropTarget: Equatable {
     case completeInboxTask
 }
 
-struct SubtaskDropZone: Equatable {
+/// A card a held drag can drop into, as a subtask.
+struct NestCandidate: Equatable {
     let frame: CGRect
     let title: String
+}
+
+/// A task that was just dropped into another, flying from where it was let go into its new card.
+struct NestLanding: Equatable, Identifiable {
+    let id = UUID()
+    let from: CGPoint
+    let to: CGPoint
+    let iconName: String
+    let colorToken: String
 }
 
 /// The edge of the waking day a timeline drop was held at.
@@ -96,7 +106,17 @@ final class SpatialDragCoordinator {
     /// An Inbox drag is resting on the Timeline tab, about to open it.
     var isHoveringTimelineTab = false
     var dayChipFrames: [String: CGRect] = [:]
-    var subtaskDropFrames: [UUID: SubtaskDropZone] = [:]
+    /// Cards a dragged task could drop into, reported by the cards themselves. Read only here, so
+    /// updating them while the timeline scrolls doesn't re-render anything.
+    @ObservationIgnored var nestCandidateFrames: [UUID: NestCandidate] = [:]
+    /// Where the target card shows its "this is where it goes" row, for the drop to fly into.
+    @ObservationIgnored var nestPreviewFrame: CGRect = .zero
+    /// The ghost of a task that was just dropped into another, while it flies into place.
+    var landing: NestLanding?
+    /// Where the floating ghost was when the last drag ended.
+    @ObservationIgnored private(set) var lastGhostLocation: CGPoint = .zero
+    /// The target card's preview row when the last drag ended, for the drop to fly into.
+    @ObservationIgnored private(set) var lastNestPreviewFrame: CGRect = .zero
 
     // Scroll geometry & current day slots updated by TimelineDayView
     var timelineScrollOffsetY: CGFloat = 0
@@ -138,6 +158,14 @@ final class SpatialDragCoordinator {
     private var dayHoverTask: Task<Void, Never>?
     private var inboxTabHoverTask: Task<Void, Never>?
     private var timelineTabHoverTask: Task<Void, Never>?
+    /// Holding still over a card for this long switches the drop from "move to this time" to "put it
+    /// inside this task", like hovering an app over another to make a folder.
+    static let nestHoldDelay: Duration = .milliseconds(400)
+    /// How far the finger can drift while holding before the hold starts over.
+    static let nestHoldTolerance: CGFloat = 14
+    @ObservationIgnored private var nestHoldTask: Task<Void, Never>?
+    @ObservationIgnored private var nestHoldCandidateID: UUID?
+    @ObservationIgnored private var nestHoldAnchor: CGPoint?
 
     var isDragging: Bool { payload != nil }
 
@@ -178,14 +206,22 @@ final class SpatialDragCoordinator {
     }
 
     func canNestIntoTask(id: UUID, durationMinutes: Int, isBookendAnchor: Bool) -> Bool {
-        guard !isBookendAnchor,
-              isDraggingExistingTask,
+        guard isDraggingExistingTask,
               let draggedID = draggedTaskID,
               let draggedDuration = draggedTaskDurationMinutes else {
             return false
         }
-        return id != draggedID && durationMinutes > draggedDuration
+        return TaskNesting.canNest(
+            childID: draggedID,
+            childDuration: draggedDuration,
+            parentID: id,
+            parentDuration: durationMinutes,
+            parentIsBookend: isBookendAnchor
+        )
     }
+
+    /// True once a hold over a card has switched the drop to "put it inside".
+    var isNestArmed: Bool { nestTargetTaskID != nil }
 
     func beginFABDrag(at location: CGPoint) {
         payload = .creatingFromFAB
@@ -254,6 +290,8 @@ final class SpatialDragCoordinator {
     }
 
     func endDrag() -> (ActiveDragPayload, DragDropTarget)? {
+        lastGhostLocation = CGPoint(x: dragLocation.x, y: dragLocation.y - Self.ghostLift)
+        lastNestPreviewFrame = isNestArmed ? nestPreviewFrame : .zero
         defer { cancelHoverTimersAndReset() }
         guard let payload else { return nil }
         return (payload, currentTarget)
@@ -390,16 +428,22 @@ final class SpatialDragCoordinator {
             return
         }
 
-        if isDraggingExistingTask,
-           let (parentID, zone) = subtaskDropFrames.first(where: { $0.key != draggedTaskID && $0.value.frame.insetBy(dx: -8, dy: -8).contains(dragLocation) }) {
-            let target = DragDropTarget.nestAsSubtask(parentTaskID: parentID, parentTitle: zone.title)
-            if currentTarget != target {
-                AudioHapticEngine.shared.playSelectionTick()
+        if isDraggingExistingTask {
+            // Once armed, the drop stays "inside" while the finger is on that card, with a little
+            // slack so its edge doesn't flicker.
+            if case .nestAsSubtask(let armedID, _) = currentTarget,
+               let armed = nestCandidateFrames[armedID],
+               armed.frame.insetBy(dx: -12, dy: -12).contains(dragLocation) {
+                continuousTimelineY = nil
+                autoScrollVelocity = 0
+                return
             }
-            currentTarget = target
-            continuousTimelineY = nil
-            autoScrollVelocity = 0
-            return
+            // Passing over a card still moves the task to that time; holding still on it arms nesting.
+            if let (id, candidate) = nestCandidateFrames.first(where: { $0.key != draggedTaskID && $0.value.frame.contains(dragLocation) }) {
+                holdForNesting(parentID: id, parentTitle: candidate.title)
+            } else {
+                clearNestHold()
+            }
         }
 
         if timelineViewportFrame.contains(dragLocation) {
@@ -503,6 +547,36 @@ final class SpatialDragCoordinator {
         return (minute, nil)
     }
 
+    /// Starts (or keeps) the hold timer for a card under the finger. Drifting more than
+    /// `nestHoldTolerance` restarts it, so sliding across a card never arms it by accident.
+    private func holdForNesting(parentID: UUID, parentTitle: String) {
+        if nestHoldCandidateID == parentID, let anchor = nestHoldAnchor,
+           hypot(dragLocation.x - anchor.x, dragLocation.y - anchor.y) <= Self.nestHoldTolerance {
+            return
+        }
+        nestHoldCandidateID = parentID
+        nestHoldAnchor = dragLocation
+        nestHoldTask?.cancel()
+        nestHoldTask = Task { @MainActor in
+            try? await Task.sleep(for: Self.nestHoldDelay)
+            guard !Task.isCancelled, self.isDragging, self.nestHoldCandidateID == parentID,
+                  self.nestCandidateFrames[parentID]?.frame.contains(self.dragLocation) == true else { return }
+            self.currentTarget = .nestAsSubtask(parentTaskID: parentID, parentTitle: parentTitle)
+            self.continuousTimelineY = nil
+            self.autoScrollVelocity = 0
+            self.setIfChanged(\.hoveredOccupiedTaskID, nil)
+            self.setIfChanged(\.dayWindowEdge, nil)
+            AudioHapticEngine.shared.playNudgeFeedback()
+        }
+    }
+
+    private func clearNestHold() {
+        nestHoldTask?.cancel()
+        nestHoldTask = nil
+        nestHoldCandidateID = nil
+        nestHoldAnchor = nil
+    }
+
     private func clearDayHover() {
         setIfChanged(\.hoveredDayKey, nil)
         dayHoverTask?.cancel()
@@ -538,6 +612,8 @@ final class SpatialDragCoordinator {
         autoScrollVelocity = 0
         setIfChanged(\.dayWindowEdge, nil)
         setIfChanged(\.hoveredOccupiedTaskID, nil)
-        subtaskDropFrames.removeAll()
+        clearNestHold()
+        nestCandidateFrames.removeAll()
+        nestPreviewFrame = .zero
     }
 }

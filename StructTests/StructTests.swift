@@ -465,9 +465,9 @@ struct StructDomainTests {
         #expect(WidgetSnapshotStore.consumePendingToggles().isEmpty)
     }
 
-    @Test("Subtask nesting targets only larger non-bookend tasks and preserves normal timeline drop elsewhere")
+    @Test("Holding a drag over a longer task arms nesting; passing over it still moves to that time")
     @MainActor
-    func subtaskNestingEligibilityAndTargeting() {
+    func subtaskNestingEligibilityAndTargeting() async throws {
         let coordinator = SpatialDragCoordinator()
         let academy = PlannerTask(
             title: "Academy",
@@ -496,23 +496,30 @@ struct StructDomainTests {
         #expect(coordinator.canNestIntoTask(id: workshop.id, durationMinutes: workshop.durationMinutes, isBookendAnchor: false) == false)
         #expect(coordinator.canNestIntoTask(id: bookend.id, durationMinutes: bookend.durationMinutes, isBookendAnchor: true) == false)
 
-        // Register small subtask drop pocket on Academy
-        coordinator.subtaskDropFrames[academy.id] = SubtaskDropZone(
-            frame: CGRect(x: 240, y: 260, width: 120, height: 34),
+        // The whole Academy card is the target.
+        coordinator.nestCandidateFrames[academy.id] = NestCandidate(
+            frame: CGRect(x: 60, y: 240, width: 320, height: 120),
             title: "Academy"
         )
 
-        // Dragging over the timeline outside the pocket still snaps to timeline (allowing overlaps)
+        // Passing over the card is still a move to that time.
         coordinator.updateDrag(to: CGPoint(x: 150, y: 270), onSwitchDay: { _ in }, onOpenInbox: {})
         if case .timeline = coordinator.currentTarget {
             #expect(true)
         } else {
-            Issue.record("Expected timeline target outside subtask pocket")
+            Issue.record("Expected a timeline target while passing over a card")
         }
 
-        // Dragging specifically onto the subtask drop pocket selects nestAsSubtask
-        coordinator.updateDrag(to: CGPoint(x: 290, y: 275), onSwitchDay: { _ in }, onOpenInbox: {})
+        // Holding still on it switches the drop to "put it inside".
+        try await Task.sleep(for: .milliseconds(550))
         #expect(coordinator.currentTarget == .nestAsSubtask(parentTaskID: academy.id, parentTitle: "Academy"))
+        #expect(coordinator.isNestArmed)
+
+        // Small drift on the card keeps it armed; leaving the card drops back to the timeline.
+        coordinator.updateDrag(to: CGPoint(x: 170, y: 290), onSwitchDay: { _ in }, onOpenInbox: {})
+        #expect(coordinator.isNestArmed)
+        coordinator.updateDrag(to: CGPoint(x: 150, y: 520), onSwitchDay: { _ in }, onOpenInbox: {})
+        #expect(!coordinator.isNestArmed)
     }
 
     @Test("Subtasks sort chronologically by startMinuteOfDay ahead of untimed subtasks")
@@ -973,4 +980,41 @@ func taskColoursFollowType() {
     #expect(preferences.colorToken(forNewTaskTitled: "gym") == TaskPaletteColor.sage.rawValue)
     preferences.taskColorsByType = false
     #expect(preferences.colorToken(forNewTaskTitled: "gym") == preferences.defaultColorToken)
+}
+
+@Test("A task only goes inside a different, longer task that isn't a wake-up or bedtime anchor")
+func nestingRules() {
+    let a = UUID(), b = UUID()
+    #expect(TaskNesting.canNest(childID: a, childDuration: 15, parentID: b, parentDuration: 60, parentIsBookend: false))
+    #expect(!TaskNesting.canNest(childID: a, childDuration: 60, parentID: b, parentDuration: 60, parentIsBookend: false))
+    #expect(!TaskNesting.canNest(childID: a, childDuration: 15, parentID: a, parentDuration: 60, parentIsBookend: false))
+    #expect(!TaskNesting.canNest(childID: a, childDuration: 15, parentID: b, parentDuration: 60, parentIsBookend: true))
+}
+
+@Test("Subtasks made by the old drag show their title without the time typed into it")
+func subtaskDisplayTitleDropsLegacyTime() {
+    let time = DayKeyFormatter.formatTime(minuteOfDay: 360)
+    #expect(TaskSubtask.displayTitle("\(time) · walk", startMinuteOfDay: 360) == "walk")
+    #expect(TaskSubtask.displayTitle("walk", startMinuteOfDay: 360) == "walk")
+    #expect(TaskSubtask.displayTitle("\(time) · walk", startMinuteOfDay: nil) == "\(time) · walk")
+}
+
+@MainActor
+@Test("Nesting a repeating task gives up only that day's occurrence")
+func nestingRepeatingTaskKeepsSeries() throws {
+    let container = try ModelContainer(
+        for: PlannerTask.self, TaskSubtask.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+    )
+    let context = container.mainContext
+    let parent = PlannerTask(title: "stretch", dayKey: "2026-12-16", startMinuteOfDay: 420, durationMinutes: 60)
+    let child = PlannerTask(title: "walk", dayKey: "2026-12-16", startMinuteOfDay: 360, durationMinutes: 15)
+    child.recurrenceRaw = RecurrenceFrequency.daily.rawValue
+    context.insert(parent)
+    context.insert(child)
+    TaskNesting.nest(child, into: parent, on: "2026-12-16", in: context)
+    #expect(parent.subtasks.map(\.title) == ["walk"])
+    #expect(parent.subtasks.first?.startMinuteOfDay == 360)
+    #expect(child.excludedDayKeys == ["2026-12-16"])
+    #expect(try context.fetch(FetchDescriptor<PlannerTask>()).count == 2)
 }

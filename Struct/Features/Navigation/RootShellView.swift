@@ -467,7 +467,11 @@ struct RootShellView: View {
                         allTasks: allTasks,
                         dragCoordinator: dragCoordinator,
                         onTapTask: { task in
-                            editorPresentation = TaskEditorPresentation(taskID: task.id)
+                            // The day it was tapped on, so a repeating task's Move Into acts on that occurrence.
+                            editorPresentation = TaskEditorPresentation(
+                                taskID: task.id,
+                                prefilledDayKey: DayKeyFormatter.string(from: selectedDate)
+                            )
                         },
                         onFocusTask: { task in
                             focusedTaskID = task.id
@@ -957,27 +961,21 @@ struct RootShellView: View {
             case .nestAsSubtask(let parentTaskID, _):
                 guard let parentTask = allTasks.first(where: { $0.id == parentTaskID }),
                       parentTask.id != task.id else { return }
-                let label: String
-                if let start = task.startMinuteOfDay {
-                    label = "\(DayKeyFormatter.formatTime(minuteOfDay: start)) · \(task.title)"
-                } else {
-                    label = task.title
+                // The ghost flies into the row the card was showing, while the task's own row closes up.
+                let previewFrame = dragCoordinator.lastNestPreviewFrame
+                if !reduceMotion, previewFrame != .zero {
+                    dragCoordinator.landing = NestLanding(
+                        from: dragCoordinator.lastGhostLocation,
+                        to: CGPoint(x: previewFrame.minX + 18, y: previewFrame.midY),
+                        iconName: task.iconName,
+                        colorToken: task.colorToken
+                    )
                 }
-                UndoCenter.shared.record("Added to \(parentTask.title)", before: [task, parentTask])
-                let subtask = TaskSubtask(
-                    title: label,
-                    isCompleted: task.isCompleted,
-                    sortOrder: parentTask.sortedSubtasks.count,
-                    startMinuteOfDay: task.startMinuteOfDay
-                )
-                parentTask.subtasks.append(subtask)
-                if task.isExternal {
-                    task.isHiddenLocally = true
-                } else {
-                    modelContext.delete(task)
+                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                    TaskNesting.nest(task, into: parentTask, on: targetDayKey, in: modelContext)
                 }
-                try? modelContext.save()
-                AudioHapticEngine.shared.playCompletionFeedback()
+                // A soft tap: it moved somewhere, it wasn't completed.
+                AudioHapticEngine.shared.playNudgeFeedback()
 
             case .completeInboxTask:
                 StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {

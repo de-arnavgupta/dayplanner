@@ -133,16 +133,27 @@ struct TimelineDayView: View {
                                                 joinFromAbove: followsTask ? (joinIsPast ? .past : .ahead) : nil,
                                                 accentColor: accent,
                                                 isSubtaskDropEligible: subtaskEligible,
-                                                isSubtaskDropTargeted: subtaskTargeted,
+                                                nestPreview: subtaskTargeted ? nestPreview(tasksByID: tasksByID) : nil,
+                                                nestTargets: nestTargets(for: block, among: layoutSlots),
                                                 onSubtaskDropFrameChanged: { frame in
                                                     if let frame {
-                                                        dragCoordinator.subtaskDropFrames[block.taskID] = SubtaskDropZone(
+                                                        dragCoordinator.nestCandidateFrames[block.taskID] = NestCandidate(
                                                             frame: frame,
                                                             title: block.title
                                                         )
                                                     } else {
-                                                        dragCoordinator.subtaskDropFrames.removeValue(forKey: block.taskID)
+                                                        dragCoordinator.nestCandidateFrames.removeValue(forKey: block.taskID)
                                                     }
+                                                },
+                                                onNestPreviewFrameChanged: { frame in
+                                                    dragCoordinator.nestPreviewFrame = frame
+                                                },
+                                                onNestInto: { parentID in
+                                                    guard let modelTask, let parent = tasksByID[parentID] else { return }
+                                                    StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                                                        TaskNesting.nest(modelTask, into: parent, on: dayKey, in: modelContext)
+                                                    }
+                                                    AudioHapticEngine.shared.playNudgeFeedback()
                                                 },
                                                 onTapCard: {
                                                     if let modelTask { onTapTask(modelTask) }
@@ -381,6 +392,29 @@ struct TimelineDayView: View {
         .padding(28)
         .frame(maxWidth: .infinity)
         .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 24, style: .continuous))
+    }
+
+    /// What the card being held over shows as the row the dragged task would become.
+    private func nestPreview(tasksByID: [UUID: PlannerTask]) -> NestPreview? {
+        guard case .movingTask(let id, let title, _, _, _, _, _)? = dragCoordinator.payload else { return nil }
+        let start = tasksByID[id]?.startMinuteOfDay
+        return NestPreview(title: title, timeText: start.map { DayKeyFormatter.formatTime(minuteOfDay: $0) })
+    }
+
+    /// The other tasks on this day that `block` could go inside, for its VoiceOver actions.
+    private func nestTargets(for block: TimelineRenderBlock, among slots: [TimelineSlot]) -> [NestTarget] {
+        guard !block.isBookendAnchor else { return [] }
+        return slots.compactMap { slot in
+            guard case .task(let parent) = slot,
+                  TaskNesting.canNest(
+                      childID: block.taskID,
+                      childDuration: block.durationMinutes,
+                      parentID: parent.taskID,
+                      parentDuration: parent.durationMinutes,
+                      parentIsBookend: parent.isBookendAnchor
+                  ) else { return nil }
+            return NestTarget(id: parent.taskID, title: parent.title)
+        }
     }
 
     private func isTaskCurrentlyDragged(_ id: UUID) -> Bool {
