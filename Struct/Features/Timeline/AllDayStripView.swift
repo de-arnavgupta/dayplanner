@@ -22,10 +22,9 @@ struct AllDayStripView: View {
             if !allDayTasks.isEmpty || isDropTargeted || dragCoordinator.isDragging {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        Text("ALL-DAY")
-                            .font(.caption2.weight(.bold))
-                            .fontDesign(.rounded)
-                            .foregroundStyle(StructTheme.inkTertiary)
+                        Text("All-day")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(StructTheme.inkSecondary)
                             .padding(.trailing, 2)
 
                         ForEach(allDayTasks) { task in

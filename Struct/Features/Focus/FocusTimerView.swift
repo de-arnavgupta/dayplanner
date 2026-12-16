@@ -107,11 +107,10 @@ struct FocusTimerView: View {
                             }
                         } label: {
                             VStack(spacing: 4) {
-                                Text(isBreakPhase ? "BREAK TIME" : "FOCUSING")
-                                    .font(.caption2.weight(.bold))
+                                Text(isBreakPhase ? "Break" : "Focusing")
+                                    .font(.subheadline.weight(.semibold))
                                     .fontDesign(.rounded)
-                                    .tracking(1.4)
-                                    .foregroundStyle(activeColor)
+                                    .foregroundStyle(activeColor.readable())
 
                                 Text(formattedCountdown(remainingSeconds))
                                     .font(.system(size: countdownSize, weight: .bold, design: .rounded))
