@@ -12,7 +12,6 @@ struct FreeTimeGapRow: View {
     var showsNowTime = true
     let onTapGap: () -> Void
 
-    @State private var isPressed = false
 
     private enum GapPhase { case past, current, upcoming }
 
@@ -110,14 +109,9 @@ struct FreeTimeGapRow: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
-                    .scaleEffect(isPressed ? 0.98 : 1.0)
+                    .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { _ in isPressed = true }
-                        .onEnded { _ in isPressed = false }
-                )
+                .buttonStyle(.pressScale)
                 .accessibilityLabel("\(gapPhase == .past ? "Break" : "Free time"), \(DayKeyFormatter.formatDuration(minutes: gap.durationMinutes)), from \(DayKeyFormatter.formatTime(minuteOfDay: gap.startMinute)). Tap to schedule a task.")
             } else {
                 Spacer()
