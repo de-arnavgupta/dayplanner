@@ -528,6 +528,13 @@ struct RootShellView: View {
                                 selectedDate = day
                                 perspective = .daily
                             }
+                        },
+                        // The toolbar already names the month, so the grid doesn't repeat it; its
+                        // arrows move the date the toolbar shows.
+                        onShiftMonth: { delta in
+                            if let moved = Calendar.current.date(byAdding: .month, value: delta, to: selectedDate) {
+                                selectedDate = moved
+                            }
                         }
                     )
                     .transition(.opacity)
@@ -724,14 +731,10 @@ struct RootShellView: View {
                                     accent: TaskColorStyle(token: preferences.defaultColorToken).badgeColor
                                 )
                                 // Settings has nothing to add to. The + is removed rather than faded (Liquid
-                                // Glass ignores .opacity), and an empty slot keeps its place so the bar doesn't jump.
+                                // Glass ignores .opacity), and the bar widens into the space it leaves.
                                 if showsFAB {
                                     floatingActionFAB
                                         .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
-                                } else {
-                                    Color.clear
-                                        .frame(width: StructTabBar.height, height: StructTabBar.height)
-                                        .accessibilityHidden(true)
                                 }
                             }
                         }
