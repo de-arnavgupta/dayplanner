@@ -43,6 +43,12 @@ struct SubtaskDropZone: Equatable {
     let title: String
 }
 
+/// The edge of the waking day a timeline drop was held at.
+enum DayWindowEdge: Equatable, Sendable {
+    case wake
+    case sleep
+}
+
 @MainActor
 @Observable
 final class SpatialDragCoordinator {
@@ -67,6 +73,11 @@ final class SpatialDragCoordinator {
     var currentSlots: [TimelineSlot] = []
     var continuousTimelineY: CGFloat?
     var autoScrollVelocity: CGFloat = 0
+    /// Set while the drop is being held at wake-up or bedtime, so the marker can say why it stopped.
+    var dayWindowEdge: DayWindowEdge?
+    /// A task whose time the drop would overlap. It's nudged aside on the timeline as a heads-up;
+    /// the drop still lands where it's aimed (overlap is allowed and flagged after the drop).
+    var hoveredOccupiedTaskID: UUID?
 
     private var lastSnappedMinute: Int?
     private var dayHoverTask: Task<Void, Never>?
@@ -155,6 +166,13 @@ final class SpatialDragCoordinator {
         onSwitchDay: @escaping (String) -> Void,
         onOpenInbox: @escaping () -> Void
     ) {
+        // The bedtime tag and the nudged task only make sense while aiming at the timeline.
+        defer {
+            if case .timeline = currentTarget {} else {
+                dayWindowEdge = nil
+                hoveredOccupiedTaskID = nil
+            }
+        }
         let expandedTrash = fabTrashFrame.insetBy(dx: -16, dy: -16)
         if isDraggingExistingTask && expandedTrash.contains(dragLocation) {
             if !isHoveringTrash {
@@ -237,10 +255,33 @@ final class SpatialDragCoordinator {
             let contentY = (aimY - timelineViewportFrame.minY) + timelineScrollOffsetY
             let localY = contentY - timelineContentTopPadding
             continuousTimelineY = max(timelineContentTopPadding, contentY)
-            let snapped = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 5)
+            let rawSnapped = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 5)
+            // A soft limit: the drop stops at wake-up and at bedtime minus the task's length, rather
+            // than letting a task land while you sleep. A firmer tap marks the moment it stops.
+            let preferences = AppPreferences.shared
+            let (snapped, edge) = Self.clampToDayWindow(
+                minute: rawSnapped,
+                durationMinutes: draggedTaskDurationMinutes ?? 15,
+                wakeMinute: preferences.wakeMinuteOfDay,
+                sleepMinute: preferences.sleepMinuteOfDay
+            )
+            if edge != dayWindowEdge {
+                dayWindowEdge = edge
+                if edge != nil { AudioHapticEngine.shared.playPickupFeedback() }
+            }
             if lastSnappedMinute != snapped {
                 lastSnappedMinute = snapped
                 AudioHapticEngine.shared.playSelectionTick()
+            }
+            let occupied = Self.occupiedTaskID(
+                startMinute: snapped,
+                durationMinutes: draggedTaskDurationMinutes ?? 15,
+                in: currentSlots,
+                excluding: draggedTaskID
+            )
+            if occupied != hoveredOccupiedTaskID {
+                hoveredOccupiedTaskID = occupied
+                if occupied != nil { AudioHapticEngine.shared.playNudgeFeedback() }
             }
             currentTarget = .timeline(minuteOfDay: snapped)
 
@@ -259,6 +300,43 @@ final class SpatialDragCoordinator {
         currentTarget = .none
         continuousTimelineY = nil
         autoScrollVelocity = 0
+        dayWindowEdge = nil
+        hoveredOccupiedTaskID = nil
+    }
+
+    /// The first timed task (other than the one being dragged) that a drop at `startMinute` lasting
+    /// `durationMinutes` would overlap. Touching end to start is not an overlap.
+    nonisolated static func occupiedTaskID(
+        startMinute: Int,
+        durationMinutes: Int,
+        in slots: [TimelineSlot],
+        excluding draggedTaskID: UUID?
+    ) -> UUID? {
+        let endMinute = startMinute + max(1, durationMinutes)
+        for slot in slots {
+            guard case .task(let block) = slot, block.taskID != draggedTaskID else { continue }
+            let blockEnd = block.startMinute + max(1, block.durationMinutes)
+            if startMinute < blockEnd && block.startMinute < endMinute {
+                return block.taskID
+            }
+        }
+        return nil
+    }
+
+    /// Keeps a drop between wake-up and bedtime: the task starts no earlier than `wakeMinute` and ends
+    /// no later than `sleepMinute`. Returns the edge it was held at, if any. When bedtime is not after
+    /// wake-up (an overnight or unset window) the minute is left alone.
+    nonisolated static func clampToDayWindow(
+        minute: Int,
+        durationMinutes: Int,
+        wakeMinute: Int,
+        sleepMinute: Int
+    ) -> (minute: Int, edge: DayWindowEdge?) {
+        guard sleepMinute > wakeMinute else { return (minute, nil) }
+        let latestStart = max(wakeMinute, sleepMinute - max(0, durationMinutes))
+        if minute < wakeMinute { return (wakeMinute, .wake) }
+        if minute > latestStart { return (latestStart, .sleep) }
+        return (minute, nil)
     }
 
     private func clearDayHover() {
@@ -282,6 +360,8 @@ final class SpatialDragCoordinator {
         lastSnappedMinute = nil
         continuousTimelineY = nil
         autoScrollVelocity = 0
+        dayWindowEdge = nil
+        hoveredOccupiedTaskID = nil
         subtaskDropFrames.removeAll()
     }
 }

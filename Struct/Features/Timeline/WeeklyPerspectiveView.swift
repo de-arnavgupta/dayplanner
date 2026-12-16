@@ -7,7 +7,9 @@ struct WeeklyPerspectiveView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.floatingChromeClearance) private var floatingChromeClearance
-    @State private var previewedBlock: (day: Date, block: TimelineRenderBlock)?
+    /// The task shown in the bottom card and ringed on its spine. Cards page through the week's tasks
+    /// in order; swiping moves the ring, tapping a node scrolls the card.
+    @State private var selectedItemID: String?
     private var calendar: Calendar { .current }
     private var preferences: AppPreferences { .shared }
 
@@ -49,14 +51,20 @@ struct WeeklyPerspectiveView: View {
                 .padding(.bottom, 120)
             }
 
-            if let selectedPreview = activePreview(for: days) {
-                bottomPreviewCard(day: selectedPreview.day, block: selectedPreview.block)
-                    .padding(.horizontal, 16)
+            let items = weekItems(days: days)
+            if !items.isEmpty {
+                previewPager(items: items)
                     .padding(.top, 8)
                     .padding(.bottom, 8 + floatingChromeClearance)
             }
         }
-        .onAppear { (minHour, maxHour) = range }
+        .onAppear {
+            (minHour, maxHour) = range
+            if selectedItemID == nil { selectedItemID = defaultItemID(days: days) }
+        }
+        .onChange(of: weekStart) { _, _ in
+            selectedItemID = defaultItemID(days: days)
+        }
         .onChange(of: range.0) { _, _ in (minHour, maxHour) = range }
         .onChange(of: range.1) { _, _ in (minHour, maxHour) = range }
     }
@@ -144,18 +152,19 @@ struct WeeklyPerspectiveView: View {
             ForEach(blocks) { block in
                 let style = TaskColorStyle(token: block.colorToken)
                 let y = positions[block.id] ?? 0
-                let isSelectedNode = previewedBlock?.block.id == block.id && calendar.isDate(previewedBlock?.day ?? .distantPast, inSameDayAs: day)
+                let itemID = Self.itemID(day: day, block: block)
+                let isSelectedNode = selectedItemID == itemID
 
                 Button {
-                    AudioHapticEngine.shared.playSelectionTick()
-                    previewedBlock = (day, block)
+                    withAnimation(StructMotion.snappy) { selectedItemID = itemID }
                 } label: {
                     ZStack {
-                        if isSelectedNode {
-                            Circle()
-                                .strokeBorder(StructTheme.inkPrimary, lineWidth: 2)
-                                .frame(width: nodeSize + 6, height: nodeSize + 6)
-                        }
+                        Circle()
+                            .strokeBorder(StructTheme.inkPrimary, lineWidth: 2)
+                            .frame(width: nodeSize + 6, height: nodeSize + 6)
+                            .scaleEffect(isSelectedNode ? 1 : 0.6)
+                            .opacity(isSelectedNode ? 1 : 0)
+                            .animation(StructMotion.snappy, value: isSelectedNode)
 
                         Circle()
                             .fill(style.badgeColor.opacity(block.isCompleted ? 0.55 : 1))
@@ -174,6 +183,7 @@ struct WeeklyPerspectiveView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(block.title), \(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))")
+                .accessibilityAddTraits(isSelectedNode ? .isSelected : [])
                 .offset(y: y - 17)
             }
         }
@@ -200,18 +210,50 @@ struct WeeklyPerspectiveView: View {
         return result
     }
 
-    private func activePreview(for days: [Date]) -> (day: Date, block: TimelineRenderBlock)? {
-        if let previewedBlock {
-            return previewedBlock
-        }
-        let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: anchorDate, calendar: calendar)
-        if let first = blocks.first {
-            return (anchorDate, first)
-        }
-        return nil
+    private struct WeekItem: Identifiable {
+        let id: String
+        let day: Date
+        let block: TimelineRenderBlock
     }
 
-    private func bottomPreviewCard(day: Date, block: TimelineRenderBlock) -> some View {
+    static func itemID(day: Date, block: TimelineRenderBlock) -> String {
+        "\(DayKeyFormatter.string(from: day))-\(block.id.uuidString)"
+    }
+
+    /// Every timed task of the week, day by day and in time order: the order the card pages through.
+    private func weekItems(days: [Date]) -> [WeekItem] {
+        days.flatMap { day in
+            TimelineLayoutEngine.dayBlocks(from: allTasks, on: day, calendar: calendar)
+                .sorted { $0.startMinute < $1.startMinute }
+                .map { WeekItem(id: Self.itemID(day: day, block: $0), day: day, block: $0) }
+        }
+    }
+
+    /// Start on the first task of the focused day, or the week's first task if that day is empty.
+    private func defaultItemID(days: [Date]) -> String? {
+        let items = weekItems(days: days)
+        return (items.first { calendar.isDate($0.day, inSameDayAs: anchorDate) } ?? items.first)?.id
+    }
+
+    private func previewPager(items: [WeekItem]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    bottomPreviewCard(day: item.day, block: item.block, position: index + 1, count: items.count)
+                        .padding(.horizontal, 16)
+                        .containerRelativeFrame(.horizontal)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $selectedItemID)
+        .onChange(of: selectedItemID) { old, new in
+            if old != nil, new != nil { AudioHapticEngine.shared.playSelectionTick() }
+        }
+    }
+
+    private func bottomPreviewCard(day: Date, block: TimelineRenderBlock, position: Int, count: Int) -> some View {
         let style = TaskColorStyle(token: block.colorToken)
         return Button {
             onSelectDay(day)
@@ -239,6 +281,11 @@ struct WeeklyPerspectiveView: View {
 
                 Spacer()
 
+                Text("\(position)/\(count)")
+                    .font(.caption2.weight(.medium).monospacedDigit())
+                    .foregroundStyle(StructTheme.inkTertiary)
+                    .accessibilityHidden(true)
+
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(StructTheme.inkTertiary)
@@ -251,5 +298,6 @@ struct WeeklyPerspectiveView: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityHint("Opens this day. Swipe left or right for other tasks this week.")
     }
 }
