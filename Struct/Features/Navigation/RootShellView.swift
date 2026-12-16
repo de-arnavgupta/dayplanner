@@ -756,6 +756,24 @@ struct RootShellView: View {
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     }
                 }
+                // Content scrolls under the glass bar and stayed readable through it, colliding with
+                // the tab labels. It now fades into the page colour before it gets there.
+                .background(alignment: .bottom) {
+                    if !isKeyboardVisible {
+                        LinearGradient(
+                            stops: [
+                                .init(color: StructTheme.paperCanvas.opacity(0), location: 0),
+                                .init(color: StructTheme.paperCanvas.opacity(0.92), location: 0.45),
+                                .init(color: StructTheme.paperCanvas, location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: StructTabBar.height + 76)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
                 .ignoresSafeArea(.container, edges: .bottom)
                 .ignoresSafeArea(.keyboard)
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
