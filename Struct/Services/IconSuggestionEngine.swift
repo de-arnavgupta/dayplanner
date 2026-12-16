@@ -19,6 +19,19 @@ nonisolated enum IconCategory: String, CaseIterable, Identifiable, Sendable {
     case creative = "Creative & Travel"
 
     var id: String { rawValue }
+
+    /// Each type of task has its own colour, so a day reads at a glance: movement is sage, work is
+    /// sky, and so on.
+    var paletteColor: TaskPaletteColor {
+        switch self {
+        case .routines: .butter
+        case .work: .sky
+        case .wellness: .sage
+        case .home: .clay
+        case .food: .peach
+        case .creative: .plum
+        }
+    }
 }
 
 nonisolated enum IconSuggestionEngine {
@@ -75,8 +88,19 @@ nonisolated enum IconSuggestionEngine {
     ]
 
     nonisolated static func suggestSymbol(for title: String) -> String {
+        suggestion(for: title)?.symbol ?? "checklist"
+    }
+
+    /// The colour for a new task with this title: its type's colour, or the neutral stone when the
+    /// title matches no type.
+    nonisolated static func suggestColorToken(for title: String) -> String {
+        (suggestion(for: title)?.category.paletteColor ?? .stone).rawValue
+    }
+
+    /// The catalog entry that best matches the title, or nil when nothing does.
+    nonisolated static func suggestion(for title: String) -> CuratedIcon? {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !trimmed.isEmpty else { return "checklist" }
+        guard !trimmed.isEmpty else { return nil }
 
         let tokens = trimmed
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
@@ -85,7 +109,7 @@ nonisolated enum IconSuggestionEngine {
         // 1. Direct keyword & substring match (instant, deterministic)
         // On a tie, the keyword that comes later in the title wins: in "Call the dentist" the later
         // word names what the task is about, the first is just how it gets done.
-        var bestExact: (symbol: String, score: Int, lastMatch: Int)?
+        var bestExact: (item: CuratedIcon, score: Int, lastMatch: Int)?
         for item in catalog {
             var score = 0
             var lastMatch = -1
@@ -112,15 +136,15 @@ nonisolated enum IconSuggestionEngine {
                score < best.score || (score == best.score && lastMatch <= best.lastMatch) {
                 continue
             }
-            bestExact = (item.symbol, score, lastMatch)
+            bestExact = (item, score, lastMatch)
         }
         if let bestExact, bestExact.score > 0 {
-            return bestExact.symbol
+            return bestExact.item
         }
 
         // 2. Semantic fallback via Apple NaturalLanguage word embeddings
         if let embedding = NLEmbedding.wordEmbedding(for: .english) {
-            var bestSemantic: (symbol: String, distance: Double)?
+            var bestSemantic: (item: CuratedIcon, distance: Double)?
             for token in tokens {
                 guard embedding.contains(token) else { continue }
                 for item in catalog {
@@ -128,16 +152,16 @@ nonisolated enum IconSuggestionEngine {
                         guard !keyword.contains(" "), embedding.contains(keyword) else { continue }
                         let dist = embedding.distance(between: token, and: keyword)
                         if dist < (bestSemantic?.distance ?? 1.05) {
-                            bestSemantic = (item.symbol, dist)
+                            bestSemantic = (item, dist)
                         }
                     }
                 }
             }
             if let bestSemantic {
-                return bestSemantic.symbol
+                return bestSemantic.item
             }
         }
 
-        return "checklist"
+        return nil
     }
 }
