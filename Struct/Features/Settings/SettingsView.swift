@@ -323,19 +323,11 @@ struct SettingsView: View {
     }
 
     private func recolorTasksByType() {
-        let tasks = fetchAllTasks().filter { !$0.isExternal && !$0.isBookendAnchor }
-        let changes = tasks.compactMap { task -> (PlannerTask, String)? in
-            let token = IconSuggestionEngine.suggestColorToken(for: task.title)
-            return token == task.colorToken ? nil : (task, token)
+        if TaskRecoloring.recolor(fetchAllTasks(), in: modelContext) > 0 {
+            AudioHapticEngine.shared.playSelectionTick()
         }
-        guard !changes.isEmpty else { return }
-        UndoCenter.shared.record(
-            changes.count == 1 ? "Recolored 1 task" : "Recolored \(changes.count) tasks",
-            before: changes.map(\.0)
-        )
-        for (task, token) in changes { task.colorToken = token }
-        try? modelContext.save()
-        AudioHapticEngine.shared.playSelectionTick()
+        // Asked for here, so the timeline has no reason to offer it again.
+        preferences.hasOfferedRecolor = true
     }
 
     private func fetchAllTasks() -> [PlannerTask] {

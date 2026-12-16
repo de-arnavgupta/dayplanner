@@ -1077,3 +1077,18 @@ func energyFollowsType() {
     #expect(IconSuggestionEngine.suggestEnergyImpact(for: "qwertyuiop") == .neutral)
     #expect(IconSuggestionEngine.suggestEnergyImpact(for: "") == .neutral)
 }
+
+@MainActor
+@Test("Recoloring by type skips calendar items, day markers and tasks already the right color")
+func recolorChanges() {
+    let gym = PlannerTask(title: "gym", colorToken: TaskPaletteColor.coral.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 480, durationMinutes: 60)
+    let already = PlannerTask(title: "gym", colorToken: IconSuggestionEngine.suggestColorToken(for: "gym"), dayKey: "2026-12-16", startMinuteOfDay: 600, durationMinutes: 60)
+    let marker = PlannerTask(title: "Rise & Shine", colorToken: TaskPaletteColor.butter.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 390, durationMinutes: 30, isBookendAnchor: true)
+    let event = PlannerTask(title: "gym", colorToken: TaskPaletteColor.coral.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 700, durationMinutes: 60)
+    event.externalSource = .appleCalendar
+
+    let changes = TaskRecoloring.changes(in: [gym, already, marker, event])
+    #expect(changes.count == 1)
+    #expect(changes.first?.task.id == gym.id)
+    #expect(changes.first?.token == IconSuggestionEngine.suggestColorToken(for: "gym"))
+}

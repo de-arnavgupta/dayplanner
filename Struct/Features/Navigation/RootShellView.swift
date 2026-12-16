@@ -641,6 +641,63 @@ struct RootShellView: View {
         }
     }
 
+    /// Tasks made before colours followed a task's type are all still the app colour. This offers,
+    /// once, to bring them in line; either answer puts it away for good. (Settings keeps the action.)
+    private var showsRecolorOffer: Bool {
+        guard preferences.taskColorsByType, !preferences.hasOfferedRecolor, perspective == .daily,
+              !dragCoordinator.isDragging else { return false }
+        return TaskRecoloring.changes(in: allTasks).count >= 3
+    }
+
+    private func recolorOffer(accent: Color) -> some View {
+        let count = TaskRecoloring.changes(in: allTasks).count
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                ForEach([TaskPaletteColor.sage, .sky, .peach, .plum, .clay], id: \.self) { color in
+                    Capsule()
+                        .fill(TaskColorStyle(token: color.rawValue).badgeColor)
+                        .frame(width: 12, height: 18)
+                }
+                .accessibilityHidden(true)
+                Text("Color tasks by type?")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(StructTheme.inkPrimary)
+                    .padding(.leading, 4)
+            }
+            Text("New tasks take a color from what they are, such as green for exercise and blue for work. \(count) older tasks can match.")
+                .font(.footnote)
+                .foregroundStyle(StructTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button("Recolor \(count) Tasks") {
+                    StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                        TaskRecoloring.recolor(allTasks, in: modelContext)
+                        preferences.hasOfferedRecolor = true
+                    }
+                    AudioHapticEngine.shared.playSelectionTick()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(StructTheme.inkPrimary)
+                .foregroundStyle(StructTheme.paperCanvas)
+
+                Button("Not Now") {
+                    StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                        preferences.hasOfferedRecolor = true
+                    }
+                }
+                .buttonStyle(.bordered)
+                .tint(StructTheme.inkPrimary)
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonBorderShape(.capsule)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
     /// The ••• menu: how much each card on the day timeline shows. A system Menu in the toolbar gets
     /// glass and 44pt for free.
     private var timelineOptionsMenu: some View {
