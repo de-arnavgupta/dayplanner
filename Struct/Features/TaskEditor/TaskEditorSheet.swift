@@ -859,16 +859,14 @@ struct TaskEditorSheet: View {
         }
 
         ToolbarItem(placement: .confirmationAction) {
-            Button {
-                saveAndDismiss()
-            } label: {
-                // White on the ink capsule in both modes (the system picks dark text in Dark Mode).
-                Text(editingTask == nil ? "Add" : "Done")
-                    .foregroundStyle(isEmptyTitle ? Color.white.opacity(0.5) : .white)
-            }
-            .confirmationToolbarButton()
-            .tint(barInk)
-            .disabled(isEmptyTitle)
+            // Dark ink in both modes here: the bar behind it is the task's colour, not the page.
+            SheetConfirmButton(
+                title: editingTask == nil ? "Add" : "Done",
+                ink: barInk,
+                onInk: .white,
+                isDisabled: isEmptyTitle,
+                action: saveAndDismiss
+            )
         }
     }
 

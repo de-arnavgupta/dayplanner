@@ -58,8 +58,7 @@ struct IconPickerSheet: View {
             .scrollDismissesKeyboard(.immediately)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .confirmationToolbarButton()
+                    SheetConfirmButton(title: "Done") { dismiss() }
                 }
             }
         }
