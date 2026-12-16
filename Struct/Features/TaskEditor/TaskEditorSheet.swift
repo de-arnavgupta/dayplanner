@@ -53,6 +53,7 @@ struct TaskEditorSheet: View {
     @State private var showFocusCover = false
     @State private var hasLoaded = false
     @State private var detectedParse: ParsedTaskDetails?
+    @FocusState private var isTitleFocused: Bool
 
     private var preferences: AppPreferences { .shared }
 
@@ -140,6 +141,12 @@ struct TaskEditorSheet: View {
         }
         .onAppear {
             loadInitialValuesIfNeeded()
+        }
+        .task {
+            // New tasks start with the keyboard up on the title, like a quick-capture field.
+            guard editingTask == nil else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            isTitleFocused = true
         }
         .onChange(of: title) { _, newValue in
             if !userManuallyPickedIcon && editingTask == nil {
@@ -288,6 +295,7 @@ struct TaskEditorSheet: View {
                     .font(.title3.weight(.bold))
                     .foregroundStyle(headerTextColor)
                     .submitLabel(.done)
+                    .focused($isTitleFocused)
                 }
 
                 if let existing = editingTask {
@@ -864,7 +872,7 @@ struct TaskEditorSheet: View {
             } else {
                 scheduleMode = .timeline
                 selectedDate = DayKeyFormatter.date(from: presentation.prefilledDayKey ?? "") ?? Date()
-                let startMin = presentation.prefilledStartMinute ?? TimelineLayoutEngine.snap(minute: DayKeyFormatter.minuteOfDay(from: Date()))
+                let startMin = presentation.prefilledStartMinute ?? TimelineLayoutEngine.nextStartMinute(after: Date())
                 startTime = Self.dateForMinute(startMin)
                 durationMinutes = Double(max(5, presentation.prefilledDuration))
             }
