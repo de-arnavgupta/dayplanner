@@ -256,7 +256,7 @@ struct TimelineDayView: View {
                     }
                 }
                 .overlay(alignment: .bottomLeading) {
-                    if isToday, let targetNowY, abs(currentScrollY - targetNowY) > 220 {
+                    if isToday, let liveY, let targetNowY, !isNowLineVisible(liveY: liveY) {
                         Button {
                             AudioHapticEngine.shared.playSelectionTick()
                             StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
@@ -265,6 +265,7 @@ struct TimelineDayView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: currentScrollY > targetNowY ? "arrow.up" : "arrow.down")
+                                    .accessibilityHidden(true)
                                     .font(.system(size: 11, weight: .bold))
                                 Text("Now")
                                     .structText(.caption, weight: .bold)
@@ -293,6 +294,14 @@ struct TimelineDayView: View {
                 }
             }
         }
+    }
+
+    /// Only offer "Now" when the live time line is scrolled out of view.
+    private func isNowLineVisible(liveY: CGFloat) -> Bool {
+        let lineY = liveY + dragCoordinator.timelineContentTopPadding
+        let viewportHeight = dragCoordinator.timelineViewportFrame.height
+        guard viewportHeight > 0 else { return true }
+        return lineY >= currentScrollY + 24 && lineY <= currentScrollY + viewportHeight - 120
     }
 
     private func currentTimeIndicator(yOffset: CGFloat) -> some View {
