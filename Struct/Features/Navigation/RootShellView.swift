@@ -62,7 +62,8 @@ struct RootShellView: View {
     /// Bottom safe-area inset inside a tab (includes the system tab bar) and at the root (home indicator only).
     /// The floating + row sits just above the tab bar using the difference.
     @State private var rootBottomInset: CGFloat = 0
-    @State private var isPressingFAB = false
+    /// Set while a drag starts from the +, so lifting the finger doesn't also count as a tap.
+    @State private var fabDragStarted = false
     @State private var isInboxDragInFlight = false
     @Namespace private var chromeNamespace
     @State private var isKeyboardVisible = false
@@ -739,22 +740,25 @@ struct RootShellView: View {
         let fabColor = isTrash ? StructTheme.destructiveRed : accent
         // On iPhone the + is as tall as the bar beside it.
         let fabSize: CGFloat = horizontalSizeClass == .regular ? 56 : StructTabBar.height
-        return Group {
+        // Hovering the trash grows it by scale only, never by frame, so the bar beside it stays put.
+        let fabMotion: Animation? = reduceMotion ? nil : StructMotion.bouncy
+        return Button(action: createTaskFromPlus) {
             if #available(iOS 26.0, *) {
                 Image(systemName: isTrash ? "trash.fill" : "plus")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(.white)
                     .contentTransition(.symbolEffect(.replace))
-                    .scaleEffect(hoveringTrash ? 1.16 : 1.0)
-                    .frame(width: fabSize + (hoveringTrash ? 8 : 0), height: fabSize + (hoveringTrash ? 8 : 0))
+                    .frame(width: fabSize, height: fabSize)
+                    // Interactive glass gives the press response.
                     .glassEffect(.regular.tint(fabColor).interactive(), in: .circle)
+                    .scaleEffect(hoveringTrash ? 1.14 : 1.0)
                     // Inside the bar's glass container, coming and going melts into the tab capsule.
                     .glassEffectID("fab", in: chromeNamespace)
             } else {
                 ZStack {
                     Circle()
                         .fill(isTrash ? (hoveringTrash ? StructTheme.destructiveRed : StructTheme.destructiveRed.opacity(0.85)) : accent)
-                        .frame(width: fabSize + (hoveringTrash ? 8 : 0), height: fabSize + (hoveringTrash ? 8 : 0))
+                        .frame(width: fabSize, height: fabSize)
                         .shadow(
                             color: fabColor.opacity(0.32),
                             radius: hoveringTrash ? 16 : 10,
@@ -765,14 +769,13 @@ struct RootShellView: View {
                         .font(.title2.weight(.bold))
                         .foregroundStyle(.white)
                         .contentTransition(.symbolEffect(.replace))
-                        .scaleEffect(hoveringTrash ? 1.16 : 1.0)
                 }
+                .scaleEffect(hoveringTrash ? 1.14 : 1.0)
             }
         }
-        .scaleEffect(isPressingFAB ? 0.92 : 1.0)
-        .animation(StructMotion.bouncy, value: isTrash)
-        .animation(StructMotion.bouncy, value: hoveringTrash)
-        .animation(StructMotion.crispTap, value: isPressingFAB)
+        .buttonStyle(.pressScale(0.92))
+        .animation(fabMotion, value: isTrash)
+        .animation(fabMotion, value: hoveringTrash)
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
         } action: { newFrame in
@@ -782,12 +785,10 @@ struct RootShellView: View {
             // No + on screen, so no trash to drop on.
             dragCoordinator.fabTrashFrame = .zero
         }
-        .onTapGesture {
-            createTaskFromPlus()
-        }
-        .gesture(
+        .simultaneousGesture(
             DragGesture(minimumDistance: 10, coordinateSpace: .global)
                 .onChanged { drag in
+                    fabDragStarted = true
                     if !dragCoordinator.isDragging {
                         plusFABTip.invalidate(reason: .actionPerformed)
                         dragCoordinator.beginFABDrag(at: drag.location)
@@ -805,13 +806,20 @@ struct RootShellView: View {
                     } else {
                         dragCoordinator.cancelDrag()
                     }
+                    // The button may report its tap just after this; let it see the flag first.
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        fabDragStarted = false
+                    }
                 }
         )
-        .accessibilityLabel("Add task. Tap to create, or press and drag onto your timeline.")
+        .accessibilityLabel("Add task")
+        .accessibilityHint("Or press and drag onto your timeline.")
     }
 
 
     private func createTaskFromPlus() {
+        guard !fabDragStarted, !dragCoordinator.isDragging else { return }
         plusFABTip.invalidate(reason: .actionPerformed)
         AudioHapticEngine.shared.playSelectionTick()
         if selectedTab == .inbox {
