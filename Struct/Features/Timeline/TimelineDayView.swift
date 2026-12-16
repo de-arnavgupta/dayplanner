@@ -37,10 +37,18 @@ struct TimelineDayView: View {
         // the minute (see TimelineLayoutEngine.gapHeight).
         let includeGaps = preferences.densityMode != .minimal
         let isExpandedForDrag = dragCoordinator.isDragging && includeGaps
+        // Open only as far as the screen is tall: at full scale a quiet day grew to twice the
+        // screen and a drop needed scrolling to reach.
+        let dragRate = TimelineLayoutEngine.dragPointsPerMinute(
+            blocks: blocks,
+            availableHeight: dragCoordinator.timelineViewportFrame.height
+                - dragCoordinator.timelineContentTopPadding - 120
+        )
         let layoutSlots = TimelineLayoutEngine.buildSlots(
             blocks: blocks,
             includeGaps: includeGaps,
-            expandedForDrag: isExpandedForDrag
+            expandedForDrag: isExpandedForDrag,
+            dragPointsPerMinute: dragRate
         )
         let slots = TimelineLayoutEngine.applyingMeasuredHeights(
             layoutSlots, measuredRowHeights, measuringGaps: !isExpandedForDrag
@@ -320,7 +328,9 @@ struct TimelineDayView: View {
                         TimelineLayoutEngine.buildSlots(blocks: blocks, includeGaps: true, expandedForDrag: false),
                         measuredRowHeights, measuringGaps: false
                     )
-                    let open = TimelineLayoutEngine.buildSlots(blocks: blocks, includeGaps: true, expandedForDrag: true)
+                    let open = TimelineLayoutEngine.buildSlots(
+                        blocks: blocks, includeGaps: true, expandedForDrag: true, dragPointsPerMinute: dragRate
+                    )
                     let (from, to) = expanded ? (resting, open) : (open, resting)
                     if !expanded {
                         // The gap measurements were taken while open; let them be measured afresh.

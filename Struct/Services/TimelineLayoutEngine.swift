@@ -169,16 +169,46 @@ nonisolated enum TimelineLayoutEngine {
     static let dragGapPointsPerMinute: CGFloat = 1.0
     static let dragGapMaxHeight: CGFloat = 720
 
-    nonisolated static func gapHeight(durationMinutes: Int, expandedForDrag: Bool = false) -> CGFloat {
+    /// The least free time opens to during a drag: 5 minutes is still a couple of points apart.
+    static let dragGapMinPointsPerMinute: CGFloat = 0.45
+
+    nonisolated static func gapHeight(
+        durationMinutes: Int,
+        expandedForDrag: Bool = false,
+        dragPointsPerMinute: CGFloat = dragGapPointsPerMinute
+    ) -> CGFloat {
         let resting = max(46, min(116, 32 + CGFloat(durationMinutes) * 0.35))
         guard expandedForDrag else { return resting }
-        return max(resting, min(dragGapMaxHeight, CGFloat(durationMinutes) * dragGapPointsPerMinute))
+        return max(resting, min(dragGapMaxHeight, CGFloat(durationMinutes) * dragPointsPerMinute))
+    }
+
+    /// How far free time opens while something is dragged, in points per minute: enough for the
+    /// whole day to fill `availableHeight`, so any time can be reached without scrolling. A day
+    /// that would need less than the minimum to fit keeps the minimum and scrolls at the edges.
+    nonisolated static func dragPointsPerMinute(
+        blocks: [TimelineRenderBlock],
+        availableHeight: CGFloat
+    ) -> CGFloat {
+        guard availableHeight > 0 else { return dragGapPointsPerMinute }
+        let resting = buildSlots(blocks: blocks, includeGaps: true)
+        var fixedHeight = slotSpacing * CGFloat(max(0, resting.count - 1))
+        var gapMinutes = 0
+        for slot in resting {
+            switch slot {
+            case .task(let block): fixedHeight += block.height
+            case .gap(let gap): gapMinutes += gap.durationMinutes
+            }
+        }
+        guard gapMinutes > 0 else { return dragGapPointsPerMinute }
+        let fitting = (availableHeight - fixedHeight) / CGFloat(gapMinutes)
+        return max(dragGapMinPointsPerMinute, min(dragGapPointsPerMinute, fitting))
     }
 
     nonisolated static func buildSlots(
         blocks: [TimelineRenderBlock],
         includeGaps: Bool = true,
-        expandedForDrag: Bool = false
+        expandedForDrag: Bool = false,
+        dragPointsPerMinute: CGFloat = dragGapPointsPerMinute
     ) -> [TimelineSlot] {
         let sorted = blocks.sorted {
             if $0.startMinute == $1.startMinute {
@@ -198,7 +228,11 @@ nonisolated enum TimelineLayoutEngine {
                         id: "\(previousEnd)-\(block.startMinute)",
                         startMinute: previousEnd,
                         durationMinutes: gapDuration,
-                        height: gapHeight(durationMinutes: gapDuration, expandedForDrag: expandedForDrag)
+                        height: gapHeight(
+                            durationMinutes: gapDuration,
+                            expandedForDrag: expandedForDrag,
+                            dragPointsPerMinute: dragPointsPerMinute
+                        )
                     )
                     result.append(.gap(gap))
                 }

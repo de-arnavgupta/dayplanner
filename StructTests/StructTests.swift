@@ -1161,3 +1161,27 @@ func oldBackupStillRestores() throws {
     #expect(restored.excludedDayKeys.isEmpty)
     #expect(restored.completedDayKeys.isEmpty)
 }
+
+@Test("While dragging, free time opens just far enough for the day to fill the screen")
+func dragOpensToFitTheScreen() {
+    func block(_ start: Int, _ duration: Int) -> TimelineRenderBlock {
+        TimelineLayoutEngine.dayBlocks(
+            from: [PlannerTask(title: "t\(start)", dayKey: "2026-12-16", startMinuteOfDay: start, durationMinutes: duration)],
+            on: DayKeyFormatter.date(from: "2026-12-16")!
+        )[0]
+    }
+    // A quiet day: 14 hours free between two tasks.
+    let quiet = [block(420, 60), block(1320, 30)]
+    let rate = TimelineLayoutEngine.dragPointsPerMinute(blocks: quiet, availableHeight: 700)
+    #expect(rate >= TimelineLayoutEngine.dragGapMinPointsPerMinute)
+    #expect(rate < 1)
+    let open = TimelineLayoutEngine.buildSlots(blocks: quiet, expandedForDrag: true, dragPointsPerMinute: rate)
+    let total = open.reduce(CGFloat(0)) { $0 + $1.height } + TimelineLayoutEngine.slotSpacing * CGFloat(open.count - 1)
+    #expect(total <= 701)
+
+    // A very tall screen never opens past one point per minute; an unknown height keeps full scale.
+    #expect(TimelineLayoutEngine.dragPointsPerMinute(blocks: quiet, availableHeight: 5000) == 1)
+    #expect(TimelineLayoutEngine.dragPointsPerMinute(blocks: quiet, availableHeight: 0) == 1)
+    // A screen too short for the day keeps the minimum, so 5 minutes can still be aimed at.
+    #expect(TimelineLayoutEngine.dragPointsPerMinute(blocks: quiet, availableHeight: 200) == TimelineLayoutEngine.dragGapMinPointsPerMinute)
+}
