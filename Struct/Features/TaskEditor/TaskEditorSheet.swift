@@ -49,6 +49,7 @@ struct TaskEditorSheet: View {
     @State private var showAlertsTray = false
     @State private var showPresetEditor = false
     @State private var showRecurringDeleteDialog = false
+    @State private var showDeleteConfirmation = false
     @State private var showFocusCover = false
     @State private var hasLoaded = false
     @State private var detectedParse: ParsedTaskDetails?
@@ -149,6 +150,23 @@ struct TaskEditorSheet: View {
             } else {
                 detectedParse = nil
             }
+        }
+        .confirmationDialog(
+            "Delete this task?",
+            isPresented: $showDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            if let existing = editingTask {
+                Button("Delete Task", role: .destructive) {
+                    modelContext.delete(existing)
+                    try? modelContext.save()
+                    AudioHapticEngine.shared.playCompletionFeedback()
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+        } message: {
+            Text("This can't be undone.")
         }
         .confirmationDialog(
             "Delete Recurring Task",
@@ -957,10 +975,7 @@ struct TaskEditorSheet: View {
         } else if existing.recurrence != .none {
             showRecurringDeleteDialog = true
         } else {
-            modelContext.delete(existing)
-            try? modelContext.save()
-            AudioHapticEngine.shared.playCompletionFeedback()
-            dismiss()
+            showDeleteConfirmation = true
         }
     }
 
