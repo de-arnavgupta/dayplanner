@@ -199,6 +199,9 @@ struct SettingsView: View {
                 }
             }
             .contentMargins(.bottom, floatingChromeClearance, for: .scrollContent)
+            // Same warm canvas as the timeline so tabs don't jump between backgrounds.
+            .scrollContentBackground(.hidden)
+            .background(StructTheme.paperCanvas)
             .navigationTitle("Settings")
             .fileExporter(
                 isPresented: $showExporter,

@@ -132,14 +132,7 @@ struct TimelineTaskCardView: View {
                 }
             }
             .contentShape(Rectangle())
-            .overlay {
-                LongPressDragSurface(
-                    onTap: onTapCard,
-                    onDragChanged: onDragChanged,
-                    onDragEnded: onDragEnded
-                )
-            }
-            // Trailing Completion & Focus Buttons + Expandable Subtasks rendered cleanly above drag surface
+            // Trailing Completion & Focus Buttons + Expandable Subtasks (buttons win over the card's tap/drag)
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 8) {
                     if !block.isCompleted && !block.isBookendAnchor && isActiveNow {
@@ -180,12 +173,15 @@ struct TimelineTaskCardView: View {
                         }
                         .scaleEffect(block.isCompleted ? 1.0 : 0.96)
                         .animation(reduceMotion ? .none : StructMotion.bouncy, value: block.isCompleted)
+                        // 44pt hit area around the 24pt circle (HIG minimum touch target).
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(block.isCompleted ? "Mark \(block.title) incomplete" : "Mark \(block.title) complete")
                 }
-                .padding(.top, 14)
-                .padding(.trailing, 6)
+                .padding(.top, 4)
+                .padding(.trailing, -4)
             }
             .overlay(alignment: .bottomLeading) {
                 if !subtasks.isEmpty && density != .minimal {
@@ -290,6 +286,12 @@ struct TimelineTaskCardView: View {
                     }
                 }
             }
+            .contentShape(Rectangle())
+            .tapAndLongPressDrag(
+                onTap: onTapCard,
+                onDragChanged: onDragChanged,
+                onDragEnded: onDragEnded
+            )
             .opacity(isBeingDragged ? 0.14 : (block.isCompleted ? 0.65 : 1.0))
             .scaleEffect(isBeingDragged ? 0.96 : 1.0)
             .animation(StructMotion.snappy, value: isBeingDragged)
@@ -346,7 +348,9 @@ struct TimelineTaskCardView: View {
                 .frame(width: 1.5, height: height)
 
             GeometryReader { geo in
-                let filledHeight = geo.size.height * progress
+                let remainingColor = style.badgeColor.opacity(remainingOpacity)
+                // Soft blend band (in points) between elapsed and remaining time instead of a hard line.
+                let feather = min(0.18, 22 / max(1, geo.size.height))
 
                 ZStack {
                     Capsule()
@@ -354,22 +358,19 @@ struct TimelineTaskCardView: View {
 
                     if isPartiallyActive {
                         Capsule()
-                            .fill(style.badgeColor.opacity(remainingOpacity))
-
-                        VStack(spacing: 0) {
-                            Rectangle()
-                                .fill(filledColor)
-                                .frame(height: filledHeight)
-                            Spacer(minLength: 0)
-                        }
-
-                        VStack(spacing: 0) {
-                            Spacer().frame(height: max(0, filledHeight - 0.75))
-                            Rectangle()
-                                .fill(Color.white.opacity(0.7))
-                                .frame(height: 1.5)
-                            Spacer(minLength: 0)
-                        }
+                            .fill(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: filledColor, location: 0),
+                                        .init(color: filledColor, location: max(0, progress - feather)),
+                                        .init(color: remainingColor, location: min(1, progress + feather)),
+                                        .init(color: remainingColor, location: 1)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .animation(reduceMotion ? nil : .linear(duration: 1), value: progress)
                     } else {
                         Capsule()
                             .fill(filledColor)
@@ -377,7 +378,7 @@ struct TimelineTaskCardView: View {
 
                     Image(systemName: block.iconName)
                         .font(.system(size: symbolSize, weight: .semibold))
-                        .foregroundStyle(colorScheme == .dark ? Color(red: 0.12, green: 0.11, blue: 0.11) : .white)
+                        .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
                 }
                 .clipShape(Capsule())
             }

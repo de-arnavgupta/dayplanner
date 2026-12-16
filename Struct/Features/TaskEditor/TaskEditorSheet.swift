@@ -49,9 +49,11 @@ struct TaskEditorSheet: View {
     @State private var showAlertsTray = false
     @State private var showPresetEditor = false
     @State private var showRecurringDeleteDialog = false
+    @State private var showDeleteConfirmation = false
     @State private var showFocusCover = false
     @State private var hasLoaded = false
     @State private var detectedParse: ParsedTaskDetails?
+    @FocusState private var isTitleFocused: Bool
 
     private var preferences: AppPreferences { .shared }
 
@@ -140,6 +142,12 @@ struct TaskEditorSheet: View {
         .onAppear {
             loadInitialValuesIfNeeded()
         }
+        .task {
+            // New tasks start with the keyboard up on the title, like a quick-capture field.
+            guard editingTask == nil else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            isTitleFocused = true
+        }
         .onChange(of: title) { _, newValue in
             if !userManuallyPickedIcon && editingTask == nil {
                 iconName = IconSuggestionEngine.suggestSymbol(for: newValue)
@@ -149,6 +157,23 @@ struct TaskEditorSheet: View {
             } else {
                 detectedParse = nil
             }
+        }
+        .confirmationDialog(
+            "Delete this task?",
+            isPresented: $showDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            if let existing = editingTask {
+                Button("Delete Task", role: .destructive) {
+                    modelContext.delete(existing)
+                    try? modelContext.save()
+                    AudioHapticEngine.shared.playCompletionFeedback()
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+        } message: {
+            Text("This can't be undone.")
         }
         .confirmationDialog(
             "Delete Recurring Task",
@@ -198,8 +223,10 @@ struct TaskEditorSheet: View {
                     Image(systemName: "xmark")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 36, height: 36)
                         .background(Color.black.opacity(0.28), in: .circle)
+                        .padding(4)
+                        .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close")
@@ -233,8 +260,10 @@ struct TaskEditorSheet: View {
                         Image(systemName: "ellipsis")
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
-                            .frame(width: 32, height: 32)
+                            .frame(width: 36, height: 36)
                             .background(Color.black.opacity(0.28), in: .circle)
+                            .padding(4)
+                            .contentShape(.circle)
                     }
                 }
             }
@@ -270,6 +299,7 @@ struct TaskEditorSheet: View {
                     .font(.title3.weight(.bold))
                     .foregroundStyle(headerTextColor)
                     .submitLabel(.done)
+                    .focused($isTitleFocused)
                 }
 
                 if let existing = editingTask {
@@ -305,8 +335,10 @@ struct TaskEditorSheet: View {
                     Image(systemName: "paintpalette.fill")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 36, height: 36)
                         .background(Color.black.opacity(showColorTray ? 0.45 : 0.25), in: .circle)
+                        .padding(4)
+                        .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Choose task color")
@@ -380,7 +412,12 @@ struct TaskEditorSheet: View {
                 ColorPicker("", selection: $customColor, supportsOpacity: false)
                     .labelsHidden()
                     .onChange(of: customColor) { _, newColor in
-                        colorToken = newColor.toHexString()
+                        // Only a genuinely new custom color replaces the token; re-syncing the picker
+                        // to a palette swatch must keep the named token (e.g. "sage").
+                        let hex = newColor.toHexString()
+                        if hex.caseInsensitiveCompare(TaskColorStyle(token: colorToken).hex) != .orderedSame {
+                            colorToken = hex
+                        }
                     }
                 Button("Save Preset") {
                     let hex = customColor.toHexString()
@@ -418,7 +455,7 @@ struct TaskEditorSheet: View {
         return Button {
             AudioHapticEngine.shared.playSelectionTick()
             colorToken = token
-            customColor = color
+            customColor = Color(hex: TaskColorStyle(token: token).hex)
         } label: {
             Circle()
                 .fill(color)
@@ -811,7 +848,7 @@ struct TaskEditorSheet: View {
             iconName = existing.iconName
             userManuallyPickedIcon = true
             colorToken = existing.colorToken
-            customColor = TaskColorStyle(token: existing.colorToken).badgeColor
+            customColor = Color(hex: TaskColorStyle(token: existing.colorToken).hex)
 
             if existing.isInbox {
                 scheduleMode = .inbox
@@ -841,7 +878,7 @@ struct TaskEditorSheet: View {
             } else {
                 scheduleMode = .timeline
                 selectedDate = DayKeyFormatter.date(from: presentation.prefilledDayKey ?? "") ?? Date()
-                let startMin = presentation.prefilledStartMinute ?? TimelineLayoutEngine.snap(minute: DayKeyFormatter.minuteOfDay(from: Date()))
+                let startMin = presentation.prefilledStartMinute ?? TimelineLayoutEngine.nextStartMinute(after: Date())
                 startTime = Self.dateForMinute(startMin)
                 durationMinutes = Double(max(5, presentation.prefilledDuration))
             }
@@ -952,10 +989,7 @@ struct TaskEditorSheet: View {
         } else if existing.recurrence != .none {
             showRecurringDeleteDialog = true
         } else {
-            modelContext.delete(existing)
-            try? modelContext.save()
-            AudioHapticEngine.shared.playCompletionFeedback()
-            dismiss()
+            showDeleteConfirmation = true
         }
     }
 

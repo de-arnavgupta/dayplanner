@@ -56,7 +56,9 @@ struct MonthlyPerspectiveView: View {
                 .padding(.horizontal, 4)
 
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 12) {
-                    ForEach(calendar.veryShortWeekdaySymbols, id: \.self) { symbol in
+                    // Index-based ids: "T" and "S" appear twice, and duplicate ids made SwiftUI drop them.
+                    // Rotated to the locale's first weekday so headers line up with the date columns.
+                    ForEach(Array(weekdayHeaderSymbols.enumerated()), id: \.offset) { _, symbol in
                         Text(symbol)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(StructTheme.inkSecondary)
@@ -80,13 +82,13 @@ struct MonthlyPerspectiveView: View {
                                         .font(.subheadline.weight(isSelected || isToday ? .bold : .medium).monospacedDigit())
                                         .foregroundStyle(
                                             isSelected
-                                                ? (colorScheme == .dark ? Color.black : Color.white)
+                                                ? StructTheme.paperCanvas
                                                 : (isToday ? accent : StructTheme.inkPrimary)
                                         )
                                         .frame(width: 28, height: 28)
                                         .background {
                                             if isSelected {
-                                                Circle().fill(colorScheme == .dark ? Color.white : StructTheme.inkPrimary)
+                                                Circle().fill(StructTheme.inkPrimary)
                                             }
                                         }
 
@@ -119,6 +121,12 @@ struct MonthlyPerspectiveView: View {
         }
     }
 
+    private var weekdayHeaderSymbols: [String] {
+        let symbols = calendar.veryShortWeekdaySymbols
+        let shift = (calendar.firstWeekday - 1) % symbols.count
+        return Array(symbols[shift...] + symbols[..<shift])
+    }
+
     private func dotColors(for date: Date) -> [Color] {
         let items = allTasks.filter { !$0.isBookendAnchor && $0.occurs(on: date, calendar: calendar) }
         var seen: [String] = []
@@ -139,7 +147,16 @@ struct MonthCalendarSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 8) {
-                Picker("View", selection: $perspective) {
+                // Choosing a perspective applies it to the main timeline and closes the sheet,
+                // so the change is visible immediately instead of only behind the sheet.
+                Picker("View", selection: Binding(
+                    get: { perspective },
+                    set: { newValue in
+                        AudioHapticEngine.shared.playSelectionTick()
+                        perspective = newValue
+                        dismiss()
+                    }
+                )) {
                     ForEach(TimelinePerspective.allCases) { mode in
                         Text(mode.displayName).tag(mode)
                     }

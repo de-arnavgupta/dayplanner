@@ -6,19 +6,25 @@ struct WeeklyPerspectiveView: View {
     let onSelectDay: (Date) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.floatingChromeClearance) private var floatingChromeClearance
     @State private var previewedBlock: (day: Date, block: TimelineRenderBlock)?
     private var calendar: Calendar { .current }
     private var preferences: AppPreferences { .shared }
 
-    private let minHour = 6
-    private let maxHour = 22
-    private let pointsPerMinute: CGFloat = 0.56
-    private let leadingRailWidth: CGFloat = 34
+    /// Hour range shown; recomputed per week so early/late tasks (e.g. a 23:00 bedtime) are never clamped.
+    @State private var minHour = 6
+    @State private var maxHour = 23
+    private let pointsPerMinute: CGFloat = 0.8
+    private let leadingRailWidth: CGFloat = 40
+    private let nodeSize: CGFloat = 26
+    /// Minimum vertical distance between two task nodes in one column so their icons never overlap.
+    private let minNodeSpacing: CGFloat = 30
 
     var body: some View {
         let weekStart = calendar.dateInterval(of: .weekOfYear, for: anchorDate)?.start ?? calendar.startOfDay(for: anchorDate)
         let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: weekStart) }
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
+        let range = hourRange(for: days)
 
         VStack(spacing: 0) {
             dayHeaderStrip(days: days, accent: accent)
@@ -46,9 +52,25 @@ struct WeeklyPerspectiveView: View {
             if let selectedPreview = activePreview(for: days) {
                 bottomPreviewCard(day: selectedPreview.day, block: selectedPreview.block)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+                    .padding(.top, 8)
+                    .padding(.bottom, 8 + floatingChromeClearance)
             }
         }
+        .onAppear { (minHour, maxHour) = range }
+        .onChange(of: range.0) { _, _ in (minHour, maxHour) = range }
+        .onChange(of: range.1) { _, _ in (minHour, maxHour) = range }
+    }
+
+    private func hourRange(for days: [Date]) -> (Int, Int) {
+        var lowest = min(6, preferences.wakeMinuteOfDay / 60)
+        var highest = max(22, Int(ceil(Double(preferences.sleepMinuteOfDay + 30) / 60.0)))
+        for day in days {
+            for block in TimelineLayoutEngine.dayBlocks(from: allTasks, on: day, calendar: calendar) {
+                lowest = min(lowest, block.startMinute / 60)
+                highest = max(highest, Int(ceil(Double(block.startMinute + 1) / 60.0)))
+            }
+        }
+        return (max(0, lowest), min(24, max(highest, lowest + 1)))
     }
 
     private func dayHeaderStrip(days: [Date], accent: Color) -> some View {
@@ -71,13 +93,13 @@ struct WeeklyPerspectiveView: View {
                             .font(.subheadline.weight(isSelected || isToday ? .bold : .semibold).monospacedDigit())
                             .foregroundStyle(
                                 isSelected
-                                    ? (colorScheme == .dark ? Color.black : Color.white)
+                                    ? StructTheme.paperCanvas
                                     : (isToday ? accent : StructTheme.inkPrimary)
                             )
                             .frame(width: 28, height: 28)
                             .background {
                                 if isSelected {
-                                    Circle().fill(colorScheme == .dark ? Color.white : StructTheme.inkPrimary)
+                                    Circle().fill(StructTheme.inkPrimary)
                                 }
                             }
                     }
@@ -94,11 +116,13 @@ struct WeeklyPerspectiveView: View {
         return ZStack(alignment: .topLeading) {
             ForEach(minHour...maxHour, id: \.self) { hour in
                 let y = CGFloat((hour - minHour) * 60) * pointsPerMinute
-                Text(String(format: "%02d⁰⁰", hour))
-                    .font(.system(size: 9, weight: .medium, design: .monospaced))
+                Text(DayKeyFormatter.formatTime(minuteOfDay: hour % 24 * 60))
+                    .font(.caption2.weight(.medium).monospacedDigit())
                     .foregroundStyle(StructTheme.inkTertiary)
-                    .frame(width: leadingRailWidth, alignment: .trailing)
-                    .offset(y: y - 5)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: leadingRailWidth - 4, alignment: .trailing)
+                    .offset(y: y - 7)
             }
         }
         .padding(.horizontal, 12)
@@ -116,10 +140,10 @@ struct WeeklyPerspectiveView: View {
                 .fill(StructTheme.spineLine)
                 .frame(width: 1.5, height: totalHeight)
 
+            let positions = nodePositions(for: blocks, totalHeight: totalHeight)
             ForEach(blocks) { block in
                 let style = TaskColorStyle(token: block.colorToken)
-                let clampedStart = max(minHour * 60, min(maxHour * 60, block.startMinute))
-                let y = CGFloat(clampedStart - minHour * 60) * pointsPerMinute
+                let y = positions[block.id] ?? 0
                 let isSelectedNode = previewedBlock?.block.id == block.id && calendar.isDate(previewedBlock?.day ?? .distantPast, inSameDayAs: day)
 
                 Button {
@@ -130,21 +154,27 @@ struct WeeklyPerspectiveView: View {
                         if isSelectedNode {
                             Circle()
                                 .strokeBorder(StructTheme.inkPrimary, lineWidth: 2)
-                                .frame(width: 30, height: 30)
+                                .frame(width: nodeSize + 6, height: nodeSize + 6)
                         }
 
                         Circle()
-                            .fill(style.badgeColor)
-                            .frame(width: 22, height: 22)
+                            .fill(style.badgeColor.opacity(block.isCompleted ? 0.55 : 1))
+                            .frame(width: nodeSize, height: nodeSize)
                             .overlay {
                                 Image(systemName: block.iconName)
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(colorScheme == .dark ? Color(red: 0.12, green: 0.11, blue: 0.11) : .white)
+                                    .font(.caption2.weight(.bold))
+                                    .imageScale(.small)
+                                    .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
                             }
+                            // Separates adjacent nodes from the spine and from each other.
+                            .overlay(Circle().strokeBorder(StructTheme.paperCanvas, lineWidth: 2))
                     }
+                    .frame(width: 34, height: 34)
+                    .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .offset(y: max(0, y - 11))
+                .accessibilityLabel("\(block.title), \(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))")
+                .offset(y: y - 17)
             }
         }
         .frame(maxWidth: .infinity)
@@ -153,6 +183,21 @@ struct WeeklyPerspectiveView: View {
         .onTapGesture {
             onSelectDay(day)
         }
+    }
+
+    /// Places each node at its true time, then nudges later nodes down just enough that no two icons
+    /// in the same column overlap (tasks 15–30 minutes apart used to stack on top of each other).
+    private func nodePositions(for blocks: [TimelineRenderBlock], totalHeight: CGFloat) -> [UUID: CGFloat] {
+        var result: [UUID: CGFloat] = [:]
+        var lastY: CGFloat = -.infinity
+        for block in blocks.sorted(by: { $0.startMinute < $1.startMinute }) {
+            let clampedStart = max(minHour * 60, min(maxHour * 60, block.startMinute))
+            let trueY = CGFloat(clampedStart - minHour * 60) * pointsPerMinute
+            let y = max(trueY, lastY + minNodeSpacing, nodeSize / 2)
+            result[block.id] = y
+            lastY = y
+        }
+        return result
     }
 
     private func activePreview(for days: [Date]) -> (day: Date, block: TimelineRenderBlock)? {
