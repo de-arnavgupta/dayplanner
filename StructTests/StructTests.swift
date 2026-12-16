@@ -559,6 +559,31 @@ struct StructDomainTests {
         coordinator.cancelDrag()
     }
 
+    @Test("A timeline task goes to the Inbox only after resting on the Inbox tab has opened it")
+    @MainActor
+    func timelineTaskToInboxViaTab() {
+        let coordinator = SpatialDragCoordinator()
+        coordinator.timelineViewportFrame = CGRect(x: 0, y: 100, width: 393, height: 600)
+        coordinator.inboxTabFrame = CGRect(x: 20, y: 780, width: 90, height: 54)
+        let task = PlannerTask(title: "Reading", dayKey: "2026-12-16", startMinuteOfDay: 1200, durationMinutes: 60)
+        coordinator.beginTaskDrag(task: task, at: CGPoint(x: 200, y: 400))
+        #expect(!coordinator.isDraggingFromInbox)
+
+        // Over the tab: it's being held, not dropped there.
+        coordinator.updateDrag(to: CGPoint(x: 60, y: 800), onSwitchDay: { _ in }, onOpenInbox: {})
+        #expect(coordinator.isHoveringInboxTab)
+        #expect(coordinator.currentTarget == .none)
+
+        // Once the Inbox is open, anywhere over it is a drop into the Inbox.
+        coordinator.isInboxRevealedForTimelineDrag = true
+        coordinator.updateDrag(to: CGPoint(x: 200, y: 400), onSwitchDay: { _ in }, onOpenInbox: {})
+        #expect(coordinator.currentTarget == .inbox)
+
+        coordinator.cancelDrag()
+        #expect(!coordinator.isInboxRevealedForTimelineDrag)
+        #expect(!coordinator.isHoveringInboxTab)
+    }
+
     @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")
     @MainActor
     func duplicateCleanupRemovesRepeatedAnchorsAndImports() throws {

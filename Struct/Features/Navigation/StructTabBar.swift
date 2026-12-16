@@ -2,11 +2,12 @@ import SwiftUI
 
 /// The bottom bar on iPhone: the tabs in one Liquid Glass capsule, with room on the same row for the
 /// + button (as Structured lays it out). The system tab bar is centred and can't leave that room,
-/// so it is hidden and this takes its place. Reporting its own tab frames also gives drags an exact
-/// target for resting on the Timeline tab.
+/// so it is hidden and this takes its place. Reporting its own tab frames also gives drags exact
+/// targets for resting on the Inbox and Timeline tabs.
 struct StructTabBar: View {
     @Binding var selection: RootTab
-    /// The tab drawn as selected. Differs from `selection` while an Inbox drag has opened the timeline.
+    /// The tab drawn as selected. Differs from `selection` while a drag has opened the other screen
+    /// (the timeline over the Inbox, or the Inbox over the timeline).
     let displayedTab: RootTab
     let dragCoordinator: SpatialDragCoordinator
     let accent: Color
@@ -30,7 +31,8 @@ struct StructTabBar: View {
 
     private func item(_ tab: RootTab) -> some View {
         let isSelected = displayedTab == tab
-        let isDragHover = tab == .timeline && dragCoordinator.isHoveringTimelineTab
+        let isDragHover = (tab == .inbox && dragCoordinator.isHoveringInboxTab)
+            || (tab == .timeline && dragCoordinator.isHoveringTimelineTab)
 
         return Button {
             selection = tab
@@ -60,8 +62,9 @@ struct StructTabBar: View {
         .animation(reduceMotion ? nil : StructMotion.snappy, value: isDragHover)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
             switch tab {
+            case .inbox: dragCoordinator.inboxTabFrame = frame
             case .timeline: dragCoordinator.timelineTabFrame = frame
-            case .inbox, .settings: break
+            case .settings: break
             }
         }
         .accessibilityLabel(tab.title)
