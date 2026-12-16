@@ -511,7 +511,11 @@ struct StructDomainTests {
         }
 
         // Holding still on it switches the drop to "put it inside".
-        try await Task.sleep(for: .milliseconds(550))
+        // The hold timer runs on the main actor, which a busy test run can delay: wait for it
+        // rather than for a fixed time.
+        for _ in 0..<60 where !coordinator.isNestArmed {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         #expect(coordinator.currentTarget == .nestAsSubtask(parentTaskID: academy.id, parentTitle: "Academy"))
         #expect(coordinator.isNestArmed)
 
