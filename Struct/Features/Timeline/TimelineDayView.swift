@@ -16,7 +16,8 @@ struct TimelineDayView: View {
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var hasTriggeredPullToWeek = false
     @State private var didAutoScrollToNow = false
-    @State private var currentScrollY: CGFloat = 0
+    /// Each row's drawn height, by slot id (see `slots`).
+    @State private var measuredRowHeights: [String: CGFloat] = [:]
 
     private var preferences: AppPreferences { .shared }
     private var calendar: Calendar { .current }
@@ -28,10 +29,13 @@ struct TimelineDayView: View {
             .filter { $0.isAllDay && $0.occurs(on: date, calendar: calendar) }
             .sorted { $0.allDayOrder < $1.allDayOrder }
         let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: date, calendar: calendar)
-        let slots = TimelineLayoutEngine.buildSlots(
+        // Rows are laid out from these estimates; positions (now, drop marker, drag aim) use the
+        // heights the rows were actually drawn at, so they line up with what's on screen.
+        let layoutSlots = TimelineLayoutEngine.buildSlots(
             blocks: blocks,
             includeGaps: preferences.densityMode != .minimal
         )
+        let slots = TimelineLayoutEngine.applyingMeasuredHeights(layoutSlots, measuredRowHeights)
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         VStack(spacing: 0) {
@@ -70,9 +74,17 @@ struct TimelineDayView: View {
                                 .padding(.horizontal, 20)
                         } else {
                             LazyVStack(spacing: TimelineLayoutEngine.slotSpacing) {
-                                ForEach(slots) { slot in
+                                ForEach(Array(layoutSlots.enumerated()), id: \.element.id) { index, slot in
+                                    Group {
                                     switch slot {
                                     case .task(let block):
+                                        // Back-to-back with the task above (no free-time row between): draw the
+                                        // spine across the small gap, solid if that moment has passed.
+                                        let followsTask: Bool = {
+                                            guard index > 0, case .task = layoutSlots[index - 1] else { return false }
+                                            return true
+                                        }()
+                                        let joinIsPast = relation == .past || (isToday && nowMinute >= block.startMinute)
                                         let modelTask = allTasks.first { $0.id == block.taskID }
                                         let isActiveNow = isToday && nowMinute >= block.startMinute && nowMinute < block.endMinute
                                         let progress = TimelineLayoutEngine.progressFraction(
@@ -88,12 +100,7 @@ struct TimelineDayView: View {
                                             durationMinutes: block.durationMinutes,
                                             isBookendAnchor: block.isBookendAnchor
                                         )
-                                        let subtaskTargeted: Bool = {
-                                            if case .nestAsSubtask(let parentID, _) = dragCoordinator.currentTarget {
-                                                return parentID == block.taskID
-                                            }
-                                            return false
-                                        }()
+                                        let subtaskTargeted = dragCoordinator.nestTargetTaskID == block.taskID
 
                                         TimelineTaskCardView(
                                             block: block,
@@ -104,6 +111,8 @@ struct TimelineDayView: View {
                                             progress: progress,
                                             isBeingDragged: isDragged,
                                             isNudgedByDrop: dragCoordinator.hoveredOccupiedTaskID == block.taskID,
+                                            joinFromAbove: followsTask ? (joinIsPast ? .past : .ahead) : nil,
+                                            accentColor: accent,
                                             isSubtaskDropEligible: subtaskEligible,
                                             isSubtaskDropTargeted: subtaskTargeted,
                                             onSubtaskDropFrameChanged: { frame in
@@ -200,6 +209,12 @@ struct TimelineDayView: View {
                                             onTapGap: { onTapGap(gap) }
                                         )
                                     }
+                                    }
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                        if abs((measuredRowHeights[slot.id] ?? 0) - height) > 0.5 {
+                                            measuredRowHeights[slot.id] = height
+                                        }
+                                    }
                                 }
                             }
                             .padding(.top, dragCoordinator.timelineContentTopPadding)
@@ -209,31 +224,20 @@ struct TimelineDayView: View {
                         // The now marker (dot, tick, bold time) is drawn by the gap row or active card that
                         // contains "now", using that row's real height, so it lines up with the spine colour.
 
-                        // Live Drag Drop Insertion Indicator (continuous glide + solid logo circle)
-                        if case .timeline(let snappedMinute) = dragCoordinator.currentTarget {
-                            let snappedY = TimelineLayoutEngine.yOffset(forMinute: snappedMinute, in: slots).map {
-                                $0 + dragCoordinator.timelineContentTopPadding
-                            } ?? dragCoordinator.timelineContentTopPadding
-                            // Draw the marker exactly where the task will land (the snapped minute),
-                            // so what the user sees is what they get on release.
-                            let previewDuration = max(15, dragCoordinator.draggedTaskDurationMinutes ?? 15)
-                            let endY = TimelineLayoutEngine.yOffset(forMinute: min(1440, snappedMinute + previewDuration), in: slots).map {
-                                $0 + dragCoordinator.timelineContentTopPadding
-                            } ?? snappedY
-                            dropPreviewIndicator(
-                                yOffset: snappedY,
-                                endYOffset: endY,
-                                minute: snappedMinute,
-                                accent: accent
-                            )
-                        }
+                        // Where a drag will land. Its own view: it follows every 5-minute step of the drag,
+                        // and reading the drop target here would rebuild all of the day's rows each step.
+                        DropPreviewLayer(
+                            dragCoordinator: dragCoordinator,
+                            slots: slots,
+                            accent: accent,
+                            isMinimal: preferences.densityMode == .minimal
+                        )
                     }
                 }
                 .scrollPosition($scrollPosition)
                 .onScrollGeometryChange(for: CGFloat.self) { geo in
                     geo.contentOffset.y
                 } action: { _, newOffset in
-                    currentScrollY = newOffset
                     dragCoordinator.timelineScrollOffsetY = newOffset
                     if newOffset < -72 && !hasTriggeredPullToWeek && !dragCoordinator.isDragging {
                         hasTriggeredPullToWeek = true
@@ -253,6 +257,7 @@ struct TimelineDayView: View {
                 }
                 .onChange(of: dayKey) { _, _ in
                     didAutoScrollToNow = false
+                    measuredRowHeights = [:]
                 }
                 .onAppear {
                     dragCoordinator.currentSlots = slots
@@ -262,31 +267,19 @@ struct TimelineDayView: View {
                     }
                 }
                 .overlay(alignment: .bottomLeading) {
-                    if isToday, let liveY, let targetNowY, !isNowLineVisible(liveY: liveY) {
-                        Button {
+                    if isToday, let liveY, let targetNowY {
+                        // Its own view: it reads the scroll offset, which changes every frame of a
+                        // scroll; reading it here re-rendered every row of the day on each frame.
+                        JumpToNowButton(
+                            dragCoordinator: dragCoordinator,
+                            liveY: liveY,
+                            targetNowY: targetNowY
+                        ) {
                             AudioHapticEngine.shared.playSelectionTick()
                             StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
                                 scrollPosition.scrollTo(y: targetNowY)
                             }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: currentScrollY > targetNowY ? "arrow.up" : "arrow.down")
-                                    .accessibilityHidden(true)
-                                    .font(.system(size: 11, weight: .bold))
-                                Text("Now")
-                                    .structText(.caption, weight: .bold)
-                            }
-                            .foregroundStyle(StructTheme.liveIndicator)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .adaptiveGlass(in: Capsule(), interactive: true)
-                            .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
                         }
-                        .buttonStyle(.plain)
-                        .padding(.leading, 18)
-                        .padding(.bottom, 92)
-                        .transition(.scale(scale: 0.9).combined(with: .opacity))
-                        .accessibilityLabel("Jump to current time")
                     }
                 }
                 .task(id: dragCoordinator.autoScrollVelocity) {
@@ -302,14 +295,6 @@ struct TimelineDayView: View {
         }
     }
 
-    /// Only offer "Now" when the live time line is scrolled out of view.
-    private func isNowLineVisible(liveY: CGFloat) -> Bool {
-        let lineY = liveY + dragCoordinator.timelineContentTopPadding
-        let viewportHeight = dragCoordinator.timelineViewportFrame.height
-        guard viewportHeight > 0 else { return true }
-        return lineY >= currentScrollY + 24 && lineY <= currentScrollY + viewportHeight - 120
-    }
-
     nonisolated static func elapsedFraction(of gap: FreeTimeGap, relation: DayRelation, nowSecond: Int) -> Double {
         switch relation {
         case .past: return 1
@@ -319,97 +304,6 @@ struct TimelineDayView: View {
             guard gap.durationMinutes > 0 else { return exactNow >= Double(gap.endMinute) ? 1 : 0 }
             return min(1, max(0, (exactNow - Double(gap.startMinute)) / Double(gap.durationMinutes)))
         }
-    }
-
-    private func dropPreviewIndicator(yOffset: CGFloat, endYOffset: CGFloat, minute: Int, accent: Color) -> some View {
-        let isMinimal = preferences.densityMode == .minimal
-        let duration = max(15, dragCoordinator.draggedTaskDurationMinutes ?? 15)
-        let endMinute = min(1440, minute + duration)
-        let payloadIcon = dragCoordinator.payload?.iconName ?? "plus"
-        let payloadAccent = dragCoordinator.payload.map { TaskColorStyle(token: $0.colorToken).badgeColor } ?? accent
-
-        return HStack(alignment: .center, spacing: 8) {
-            if !isMinimal {
-                Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
-                    .font(.caption2.weight(.bold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(payloadAccent, in: .capsule)
-                    .frame(width: 46, alignment: .trailing)
-            }
-
-            Circle()
-                .fill(payloadAccent)
-                .frame(width: 40, height: 40)
-                .overlay {
-                    Image(systemName: payloadIcon)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                .shadow(color: payloadAccent.opacity(0.32), radius: 8, y: 3)
-                .frame(width: 44, alignment: .center)
-
-            HStack(spacing: 8) {
-                Text("\(DayKeyFormatter.formatTime(minuteOfDay: minute))–\(DayKeyFormatter.formatTime(minuteOfDay: endMinute))")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(payloadAccent)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 4)
-                    .background(StructTheme.paperCanvas, in: .rect(cornerRadius: 4))
-
-                if let edge = dragCoordinator.dayWindowEdge {
-                    Label(
-                        edge == .sleep
-                            ? "Bedtime \(DayKeyFormatter.formatTime(minuteOfDay: preferences.sleepMinuteOfDay))"
-                            : "Wake-up \(DayKeyFormatter.formatTime(minuteOfDay: preferences.wakeMinuteOfDay))",
-                        systemImage: edge == .sleep ? "moon.fill" : "sunrise.fill"
-                    )
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(StructTheme.inkPrimary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(StructTheme.elevatedSurface, in: .capsule)
-                    .transition(.scale(scale: 0.8).combined(with: .opacity))
-                    .accessibilityLabel(edge == .sleep ? "Held at bedtime" : "Held at wake-up")
-                }
-
-                Rectangle()
-                    .fill(payloadAccent.opacity(0.45))
-                    .frame(height: 1.5)
-            }
-            .animation(reduceMotion ? nil : StructMotion.snappy, value: dragCoordinator.dayWindowEdge)
-        }
-        .padding(.leading, isMinimal ? 10 : 8)
-        .padding(.trailing, 16)
-        .offset(y: max(6, yOffset - 20))
-        .background(alignment: .topLeading) {
-            // The landing slot: a hollow capsule as long as the task on the spine, with the end time
-            // in the time column, so the whole block's placement is visible before letting go.
-            let outlineHeight = max(40, endYOffset - yOffset)
-            HStack(alignment: .top, spacing: 8) {
-                if !isMinimal {
-                    Text(DayKeyFormatter.formatTime(minuteOfDay: endMinute))
-                        .font(.caption2.weight(.bold).monospacedDigit())
-                        .foregroundStyle(payloadAccent)
-                        .frame(width: 46, alignment: .trailing)
-                        .offset(y: outlineHeight - 8)
-                        .opacity(endYOffset - yOffset > 44 ? 1 : 0)
-                }
-                Capsule()
-                    .strokeBorder(payloadAccent.opacity(0.9), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
-                    .background(Capsule().fill(payloadAccent.opacity(0.10)))
-                    .frame(width: 40, height: outlineHeight)
-                    .frame(width: 44)
-            }
-            .padding(.leading, isMinimal ? 10 : 8)
-            .offset(y: max(6, yOffset - 20) + 20)
-            .animation(reduceMotion ? nil : StructMotion.snappy, value: outlineHeight)
-        }
-        .allowsHitTesting(false)
     }
 
     private func emptyDayCard(accent: Color) -> some View {
@@ -435,5 +329,42 @@ struct TimelineDayView: View {
             return draggedID == id
         }
         return false
+    }
+}
+
+/// Offers "Now" only while the live time line is scrolled out of view.
+private struct JumpToNowButton: View {
+    let dragCoordinator: SpatialDragCoordinator
+    let liveY: CGFloat
+    let targetNowY: CGFloat
+    let action: () -> Void
+
+    var body: some View {
+        let scrollY = dragCoordinator.timelineScrollOffsetY
+        let lineY = liveY + dragCoordinator.timelineContentTopPadding
+        let viewportHeight = dragCoordinator.timelineViewportFrame.height
+        let isVisible = viewportHeight <= 0
+            || (lineY >= scrollY + 24 && lineY <= scrollY + viewportHeight - 120)
+        if !isVisible {
+            Button(action: action) {
+                HStack(spacing: 6) {
+                    Image(systemName: scrollY > targetNowY ? "arrow.up" : "arrow.down")
+                        .accessibilityHidden(true)
+                        .font(.system(size: 11, weight: .bold))
+                    Text("Now")
+                        .structText(.caption, weight: .bold)
+                }
+                .foregroundStyle(StructTheme.liveIndicator)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .adaptiveGlass(in: Capsule(), interactive: true)
+                .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 18)
+            .padding(.bottom, 92)
+            .transition(.scale(scale: 0.9).combined(with: .opacity))
+            .accessibilityLabel("Jump to current time")
+        }
     }
 }

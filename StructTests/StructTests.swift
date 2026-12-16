@@ -547,6 +547,13 @@ struct StructDomainTests {
         let fingerY = 100 + ghostContentY + SpatialDragCoordinator.ghostLift
         coordinator.beginTaskDrag(task: task, at: CGPoint(x: 200, y: fingerY))
 
+        // An Inbox task doesn't land on the timeline until the Timeline tab has opened it.
+        #expect(coordinator.isDraggingFromInbox)
+        #expect(coordinator.currentTarget == .none)
+
+        coordinator.isTimelineRevealedForInboxDrag = true
+        coordinator.updateDrag(to: CGPoint(x: 200, y: fingerY), onSwitchDay: { _ in }, onOpenInbox: {})
+
         let expected = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: 200, in: [], stepMinutes: 5)
         #expect(coordinator.currentTarget == .timeline(minuteOfDay: expected))
         coordinator.cancelDrag()
@@ -632,6 +639,36 @@ struct StructDomainTests {
         #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 765, durationMinutes: 30, in: slots, excluding: dragged.taskID) == nil)
         // Hovering over its own old slot isn't flagged.
         #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 610, durationMinutes: 60, in: slots, excluding: dragged.taskID) == nil)
+    }
+
+    @Test("A task picked up and put down without moving keeps its own time, even off the 5-minute grid")
+    @MainActor
+    func dropAtOriginalTime() {
+        let coordinator = SpatialDragCoordinator()
+        coordinator.timelineViewportFrame = CGRect(x: 0, y: 100, width: 393, height: 700)
+        coordinator.timelineScrollOffsetY = 0
+        let task = PlannerTask(title: "Reading", dayKey: "2026-12-16", startMinuteOfDay: 1262, durationMinutes: 60) // 21:02
+        let block = TimelineRenderBlock(
+            id: UUID(), taskID: task.id, title: task.title, notes: "",
+            iconName: "book.fill", colorToken: "sky",
+            startMinute: 1262, durationMinutes: 60,
+            isCompleted: false, isBookendAnchor: false, isExternal: false,
+            energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+            height: TimelineLayoutEngine.cardHeight(durationMinutes: 60, visibleSubtasksCount: 0)
+        )
+        coordinator.currentSlots = TimelineLayoutEngine.buildSlots(blocks: [block], includeGaps: true)
+
+        // Grab it 30pt below its start and hold still.
+        let startY = TimelineLayoutEngine.yOffset(forStartMinute: 1262, in: coordinator.currentSlots)!
+        let fingerY = 100 + coordinator.timelineContentTopPadding + startY + 30
+        coordinator.beginTaskDrag(task: task, at: CGPoint(x: 200, y: fingerY))
+        #expect(coordinator.currentTarget == .timeline(minuteOfDay: 1262))
+        coordinator.cancelDrag()
+
+        #expect(SpatialDragCoordinator.dropMinute(rawMinute: 1264, originalStartMinute: 1262) == 1262)
+        #expect(SpatialDragCoordinator.dropMinute(rawMinute: 1260, originalStartMinute: 1262) == 1262)
+        #expect(SpatialDragCoordinator.dropMinute(rawMinute: 1266, originalStartMinute: 1262) == 1265)
+        #expect(SpatialDragCoordinator.dropMinute(rawMinute: 1263, originalStartMinute: nil) == 1265)
     }
 
     @Test("New tasks default to the next quarter hour, never a time already past")

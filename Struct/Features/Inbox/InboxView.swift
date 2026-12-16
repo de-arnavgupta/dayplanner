@@ -4,10 +4,11 @@ import SwiftUI
 struct InboxView: View {
     let onCreateInboxTask: () -> Void
     let onEditTask: (PlannerTask) -> Void
-    /// Long-press + drag on a row: reports the finger in global coordinates so the shell can
-    /// reveal the timeline underneath and schedule the task where it is dropped.
+    /// Long-press + drag on a row: reports the finger in global coordinates. The drag can end on the
+    /// Completed box, the trash, or (after resting on the Timeline tab) the timeline.
     let onDragTask: (PlannerTask, CGPoint) -> Void
     let onDragTaskEnded: () -> Void
+    var dragCoordinator: SpatialDragCoordinator? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -23,6 +24,9 @@ struct InboxView: View {
     private var inboxTasks: [PlannerTask] {
         allTasks.filter { $0.isInbox && !$0.isHiddenLocally }
     }
+
+    private var openTasks: [PlannerTask] { inboxTasks.filter { !$0.isCompleted } }
+    private var completedTasks: [PlannerTask] { inboxTasks.filter(\.isCompleted) }
 
     var body: some View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
@@ -61,10 +65,108 @@ struct InboxView: View {
                     }
                 }
 
-                Section(inboxTasks.isEmpty ? "" : "Unscheduled") {
-                    ForEach(inboxTasks) { task in
+                Section(openTasks.isEmpty ? "" : "Unscheduled") {
+                    ForEach(openTasks) { task in
+                        inboxRow(task)
+                    }
+                }
+
+                completedSection(accent: accent)
+            }
+            .listStyle(.insetGrouped)
+            .animation(reduceMotion ? nil : StructMotion.snappy, value: completedTasks.map(\.id))
+            .contentMargins(.bottom, floatingChromeClearance, for: .scrollContent)
+            // Same warm canvas as the timeline so tabs don't jump between backgrounds.
+            .scrollContentBackground(.hidden)
+            .background(StructTheme.paperCanvas)
+            .navigationTitle("Inbox")
+            .confirmationDialog(
+                "Delete this task?",
+                isPresented: Binding(
+                    get: { pendingDeleteTask != nil },
+                    set: { if !$0 { pendingDeleteTask = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingDeleteTask
+            ) { task in
+                Button("Delete Task", role: .destructive) {
+                    modelContext.delete(task)
+                    try? modelContext.save()
+                    AudioHapticEngine.shared.playCompletionFeedback()
+                    pendingDeleteTask = nil
+                }
+                Button("Cancel", role: .cancel) { pendingDeleteTask = nil }
+            } message: { task in
+                Text("\"\(task.title)\" will be removed. This can't be undone.")
+            }
+            .toolbar {
+                // On iPhone the floating + button already creates Inbox tasks here; one "+" per screen.
+                if horizontalSizeClass == .regular {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            onCreateInboxTask()
+                        } label: {
+                            Label("New Inbox Task", systemImage: "plus")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Completed box
+
+    /// Always on screen: a box to drop an Inbox task on to mark it done, followed by the tasks already
+    /// completed (struck through; tap the circle to bring one back).
+    @ViewBuilder
+    private func completedSection(accent: Color) -> some View {
+        let isDragging = dragCoordinator?.isDraggingFromInbox == true
+            && dragCoordinator?.isTimelineRevealedForInboxDrag == false
+        let isTargeted = dragCoordinator?.currentTarget == .completeInboxTask
+        Section("Completed Tasks") {
+            HStack(spacing: 10) {
+                Image(systemName: isTargeted ? "checkmark.circle.fill" : "checkmark.circle")
+                    .font(.title3)
+                    .foregroundStyle(isTargeted || isDragging ? StructTheme.energyRecharge : Color(uiColor: .tertiaryLabel))
+                    .symbolEffect(.bounce, value: isTargeted)
+                Text(isTargeted ? "Release to complete" : (isDragging ? "Drop here to complete" : "Drag a task here to complete it"))
+                    .font(.subheadline.weight(isDragging ? .semibold : .regular))
+                    .foregroundStyle(isDragging ? StructTheme.inkPrimary : StructTheme.inkTertiary)
+                Spacer()
+            }
+            .frame(minHeight: 44)
+            .padding(.horizontal, 12)
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(StructTheme.energyRecharge.opacity(isTargeted ? 0.18 : (isDragging ? 0.08 : 0)))
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        isTargeted || isDragging ? StructTheme.energyRecharge.opacity(0.8) : StructTheme.spineLine,
+                        style: StrokeStyle(lineWidth: 1.5, dash: isTargeted ? [] : [5, 4])
+                    )
+            }
+            .scaleEffect(isTargeted && !reduceMotion ? 1.02 : 1)
+            .animation(reduceMotion ? nil : StructMotion.snappy, value: isTargeted)
+            .animation(reduceMotion ? nil : StructMotion.snappy, value: isDragging)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                dragCoordinator?.inboxCompleteFrame = frame
+            }
+            .onDisappear { dragCoordinator?.inboxCompleteFrame = .zero }
+            .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Drag an Inbox task here, or swipe right on a task, to complete it.")
+
+            ForEach(completedTasks) { task in
+                inboxRow(task)
+            }
+        }
+    }
+
+    // MARK: - Row
+
+    private func inboxRow(_ task: PlannerTask) -> some View {
                         let style = TaskColorStyle(token: task.colorToken)
-                        HStack(spacing: 12) {
+                        return HStack(spacing: 12) {
                             Image(systemName: task.iconName)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.white)
@@ -138,47 +240,6 @@ struct InboxView: View {
                             }
                             .tint(TaskPaletteColor.sky.baseColor)
                         }
-                    }
-                }
-            }
-            .listStyle(.insetGrouped)
-            .contentMargins(.bottom, floatingChromeClearance, for: .scrollContent)
-            // Same warm canvas as the timeline so tabs don't jump between backgrounds.
-            .scrollContentBackground(.hidden)
-            .background(StructTheme.paperCanvas)
-            .navigationTitle("Inbox")
-            .confirmationDialog(
-                "Delete this task?",
-                isPresented: Binding(
-                    get: { pendingDeleteTask != nil },
-                    set: { if !$0 { pendingDeleteTask = nil } }
-                ),
-                titleVisibility: .visible,
-                presenting: pendingDeleteTask
-            ) { task in
-                Button("Delete Task", role: .destructive) {
-                    modelContext.delete(task)
-                    try? modelContext.save()
-                    AudioHapticEngine.shared.playCompletionFeedback()
-                    pendingDeleteTask = nil
-                }
-                Button("Cancel", role: .cancel) { pendingDeleteTask = nil }
-            } message: { task in
-                Text("\"\(task.title)\" will be removed. This can't be undone.")
-            }
-            .toolbar {
-                // On iPhone the floating + button already creates Inbox tasks here; one "+" per screen.
-                if horizontalSizeClass == .regular {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            onCreateInboxTask()
-                        } label: {
-                            Label("New Inbox Task", systemImage: "plus")
-                        }
-                    }
-                }
-            }
-        }
     }
 
     private func quickAdd() {

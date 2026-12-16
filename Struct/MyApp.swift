@@ -120,7 +120,41 @@ struct MyApp: App {
             durationMinutes: 30
         )
 
-        for t in [allDay, rise, deepWork, walk, windDown, inboxIdea] {
+        // Back-to-back pairs (one before now, one later) for the spine joins between tasks.
+        let review = PlannerTask(
+            title: "Review & Notes",
+            iconName: "note.text",
+            colorToken: TaskPaletteColor.butter.rawValue,
+            dayKey: todayKey,
+            startMinuteOfDay: 630,
+            durationMinutes: 30
+        )
+        let dinner = PlannerTask(
+            title: "Dinner",
+            iconName: "fork.knife",
+            colorToken: TaskPaletteColor.peach.rawValue,
+            dayKey: todayKey,
+            startMinuteOfDay: 1170,
+            durationMinutes: 30
+        )
+        let reading = PlannerTask(
+            title: "Reading",
+            iconName: "book.fill",
+            colorToken: TaskPaletteColor.sky.rawValue,
+            dayKey: todayKey,
+            startMinuteOfDay: 1200,
+            durationMinutes: 60
+        )
+        let inboxGroceries = PlannerTask(
+            title: "Buy groceries",
+            iconName: "cart.fill",
+            colorToken: TaskPaletteColor.sage.rawValue,
+            dayKey: nil,
+            startMinuteOfDay: nil,
+            durationMinutes: 45
+        )
+
+        for t in [allDay, rise, deepWork, review, walk, dinner, reading, windDown, inboxIdea, inboxGroceries] {
             context.insert(t)
         }
         try? context.save()
