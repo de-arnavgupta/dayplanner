@@ -104,6 +104,7 @@ struct InboxView: View {
                 presenting: pendingDeleteTask
             ) { task in
                 Button("Delete Task", role: .destructive) {
+                    UndoCenter.shared.record("Deleted \(task.title)", before: [task])
                     modelContext.delete(task)
                     try? modelContext.save()
                     AudioHapticEngine.shared.playDeleteFeedback()
@@ -111,7 +112,7 @@ struct InboxView: View {
                 }
                 Button("Cancel", role: .cancel) { pendingDeleteTask = nil }
             } message: { task in
-                Text("\"\(task.title)\" will be removed. This can't be undone.")
+                Text("\"\(task.title)\" will be removed.")
             }
             .toolbar {
                 // On iPhone the floating + button already creates Inbox tasks here; one "+" per screen.

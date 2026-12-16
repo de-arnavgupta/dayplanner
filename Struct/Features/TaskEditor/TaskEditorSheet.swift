@@ -196,6 +196,7 @@ struct TaskEditorSheet: View {
         ) {
             if let existing = editingTask {
                 Button("Delete Task", role: .destructive) {
+                    UndoCenter.shared.record("Deleted \(existing.title)", before: [existing])
                     modelContext.delete(existing)
                     try? modelContext.save()
                     AudioHapticEngine.shared.playDeleteFeedback()
@@ -203,8 +204,6 @@ struct TaskEditorSheet: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
-        } message: {
-            Text("This can't be undone.")
         }
         .recurringDeleteDialog(
             isPresented: $showRecurringDeleteDialog,

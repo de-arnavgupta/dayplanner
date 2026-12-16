@@ -856,6 +856,40 @@ struct StructDomainTests {
         #expect(Array(schedule.entries(from: base + 900, mode: .normal).prefix(5)) == [base + 900])
     }
 
+    @Test("Undo puts a moved task back, and brings a deleted one back with its subtasks")
+    @MainActor
+    func undoRestoresMovesAndDeletes() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        let task = PlannerTask(title: "gym", dayKey: "2026-12-16", startMinuteOfDay: 1080, recurrence: .daily)
+        task.excludedDayKeys = ["2026-12-20"]
+        task.subtasks.append(TaskSubtask(title: "stretch", sortOrder: 0))
+        context.insert(task)
+        try context.save()
+        let center = UndoCenter()
+
+        center.record("Moved to 08:00", before: [task])
+        task.startMinuteOfDay = 480
+        task.dayKey = "2026-12-17"
+        try context.save()
+        center.undo(in: context)
+        #expect(task.startMinuteOfDay == 1080)
+        #expect(task.dayKey == "2026-12-16")
+        #expect(center.entry == nil)
+
+        let id = task.id
+        center.record("Deleted gym", before: [task])
+        context.delete(task)
+        try context.save()
+        center.undo(in: context)
+        let restored = try context.fetch(FetchDescriptor<PlannerTask>(predicate: #Predicate { $0.id == id }))
+        #expect(restored.count == 1)
+        #expect(restored.first?.startMinuteOfDay == 1080)
+        #expect(restored.first?.recurrence == .daily)
+        #expect(restored.first?.excludedDayKeys == ["2026-12-20"])
+        #expect(restored.first?.subtasks.map(\.title) == ["stretch"])
+    }
+
     @Test("Calendar dots show each day's task colours once, leaving out bookends")
     func dotColorTokensPerDay() {
         let calendar = Calendar(identifier: .gregorian)

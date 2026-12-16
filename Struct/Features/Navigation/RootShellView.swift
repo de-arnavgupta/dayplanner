@@ -190,6 +190,7 @@ struct RootShellView: View {
             }
             Button("Delete Task", role: .destructive) {
                 if let task = pendingSingleDeleteTask {
+                    UndoCenter.shared.record("Deleted \(task.title)", before: [task])
                     modelContext.delete(task)
                     try? modelContext.save()
                     AudioHapticEngine.shared.playDeleteFeedback()
@@ -660,11 +661,35 @@ struct RootShellView: View {
         }
     }
 
+    /// "Moved to 08:00 · Undo" after a drop or delete, above the bar.
+    @ViewBuilder
+    private var undoToastView: some View {
+        if let entry = UndoCenter.shared.entry, !dragCoordinator.isDragging {
+            UndoToast(
+                entry: entry,
+                onUndo: {
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                        UndoCenter.shared.undo(in: modelContext)
+                    }
+                    AudioHapticEngine.shared.playSelectionTick()
+                },
+                onExpire: {
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                        UndoCenter.shared.dismiss(entry.id)
+                    }
+                }
+            )
+            .padding(.bottom, 10)
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
     private var floatingChromeOverlay: some View {
         Group {
             if horizontalSizeClass == .regular {
                 VStack {
                     Spacer()
+                    undoToastView
                     HStack {
                         Spacer(minLength: 0)
                         floatingActionFAB
@@ -677,6 +702,7 @@ struct RootShellView: View {
                 // while the keyboard is up (as system tab bars do) instead of riding on top of it.
                 VStack {
                     Spacer()
+                    undoToastView
                     if !isKeyboardVisible || dragCoordinator.isDragging {
                         AdaptiveGlassContainer(spacing: 10) {
                             HStack(spacing: 10) {
@@ -871,6 +897,7 @@ struct RootShellView: View {
             case .trash:
                 // Hovering the trash already warned; the delete feedback comes from the confirmation.
                 if task.isExternal {
+                    UndoCenter.shared.record("Hid \(task.title)", before: [task])
                     task.isHiddenLocally = true
                     try? modelContext.save()
                     AudioHapticEngine.shared.playDeleteFeedback()
@@ -881,6 +908,7 @@ struct RootShellView: View {
                 }
 
             case .timeline(let minute):
+                UndoCenter.shared.record("Moved to \(DayKeyFormatter.formatTime(minuteOfDay: minute))", before: [task])
                 task.dayKey = targetDayKey
                 task.isAllDay = false
                 task.startMinuteOfDay = minute
@@ -888,6 +916,7 @@ struct RootShellView: View {
                 AudioHapticEngine.shared.playSelectionTick()
 
             case .allDay:
+                UndoCenter.shared.record("Moved to all-day", before: [task])
                 task.dayKey = targetDayKey
                 task.isAllDay = true
                 task.startMinuteOfDay = nil
@@ -895,6 +924,7 @@ struct RootShellView: View {
                 AudioHapticEngine.shared.playSelectionTick()
 
             case .inbox:
+                UndoCenter.shared.record("Moved to Inbox", before: [task])
                 task.dayKey = nil
                 task.isAllDay = false
                 task.startMinuteOfDay = nil
@@ -904,6 +934,8 @@ struct RootShellView: View {
                 selectedTab = .inbox
 
             case .dayChip(let dayKey):
+                let dayName = DayKeyFormatter.date(from: dayKey)?.formatted(.dateTime.weekday(.wide)) ?? dayKey
+                UndoCenter.shared.record("Moved to \(dayName)", before: [task])
                 task.dayKey = dayKey
                 // An unscheduled (Inbox) task has no time yet; make it an all-day item so it stays visible.
                 if task.startMinuteOfDay == nil && !task.isAllDay {
@@ -924,6 +956,7 @@ struct RootShellView: View {
                 } else {
                     label = task.title
                 }
+                UndoCenter.shared.record("Added to \(parentTask.title)", before: [task, parentTask])
                 let subtask = TaskSubtask(
                     title: label,
                     isCompleted: task.isCompleted,

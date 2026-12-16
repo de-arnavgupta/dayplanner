@@ -205,6 +205,7 @@ struct TimelineDayView: View {
                                                 },
                                                 onDeleteTask: {
                                                     guard let modelTask, !modelTask.isExternal else { return }
+                                                    UndoCenter.shared.record("Deleted \(modelTask.title)", before: [modelTask])
                                                     if modelTask.recurrence != .none {
                                                         if !modelTask.excludedDayKeys.contains(dayKey) {
                                                             modelTask.excludedDayKeys.append(dayKey)
