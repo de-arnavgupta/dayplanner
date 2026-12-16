@@ -682,9 +682,20 @@ struct StructDomainTests {
         let exactlyFits = SpatialDragCoordinator.clampToDayWindow(minute: 1320, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
         #expect(exactlyFits.minute == 1320 && exactlyFits.edge == nil)
 
-        // An overnight window (bed before wake) is left alone.
-        let overnight = SpatialDragCoordinator.clampToDayWindow(minute: 120, durationMinutes: 30, wakeMinute: 600, sleepMinute: 120)
-        #expect(overnight.minute == 120 && overnight.edge == nil)
+        // A bedtime after midnight (0:30) holds drops at the end of the day, and still at wake-up.
+        let lateNight = SpatialDragCoordinator.clampToDayWindow(minute: 1430, durationMinutes: 30, wakeMinute: 420, sleepMinute: 30)
+        #expect(lateNight.minute == 1410 && lateNight.edge == .sleep)
+        let beforeWake = SpatialDragCoordinator.clampToDayWindow(minute: 120, durationMinutes: 30, wakeMinute: 420, sleepMinute: 30)
+        #expect(beforeWake.minute == 420 && beforeWake.edge == .wake)
+        let evening = SpatialDragCoordinator.clampToDayWindow(minute: 1320, durationMinutes: 60, wakeMinute: 420, sleepMinute: 30)
+        #expect(evening.minute == 1320 && evening.edge == nil)
+
+        // Onboarding keeps a bedtime after midnight as chosen, and Wind Down closes the day.
+        #expect(DayWindow.normalizedSleepMinute(wake: 420, sleep: 30) == 30)
+        #expect(DayWindow.normalizedSleepMinute(wake: 420, sleep: 480) == 540)
+        #expect(DayWindow.windDownStartMinute(wake: 420, sleep: 30) == 1410)
+        #expect(DayWindow.windDownStartMinute(wake: 420, sleep: 1380) == 1380)
+        #expect(WeekTimeScale(blocks: [], wakeMinute: 420, sleepMinute: 30).endMinute == 1440)
     }
 
     @Test("A drop flags the task whose time it would overlap, ignoring the dragged task")
@@ -766,6 +777,62 @@ struct StructDomainTests {
         // Ten points into the open gap is ten minutes in, not ~50.
         let minute = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: gapTop + 10, in: open, stepMinutes: 1)
         #expect(abs(minute - 610) <= 1)
+    }
+
+    @Test("The focus countdown keeps time from its deadline, through pauses and time away")
+    func focusCountdownKeepsDeadline() {
+        let start = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        var countdown = FocusCountdown(seconds: 900, startingAt: start)
+        #expect(countdown.remainingSeconds(at: start) == 900)
+        // Half a second in still reads 15:00, and 30s away in the background counts.
+        #expect(countdown.remainingSeconds(at: start + 0.5) == 900)
+        #expect(countdown.remainingSeconds(at: start + 30) == 870)
+
+        countdown.pause(at: start + 30)
+        #expect(!countdown.isRunning)
+        #expect(countdown.remainingSeconds(at: start + 500) == 870)
+
+        countdown.resume(at: start + 500)
+        #expect(countdown.remainingSeconds(at: start + 510) == 860)
+        #expect(!countdown.isFinished(at: start + 1369))
+        #expect(countdown.isFinished(at: start + 1370))
+        #expect(countdown.remainingSeconds(at: start + 2000) == 0)
+    }
+
+    @Test("A full focus block runs to the block's end once it's under way")
+    func fullBlockUsesTimeLeft() {
+        // 18:00-19:00, focusing at 18:20.
+        #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: true, nowSecond: 1100 * 60) == 40 * 60)
+        // Before it starts, or on another day: the whole block.
+        #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: true, nowSecond: 1000 * 60) == 3600)
+        #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: false, nowSecond: 1100 * 60) == 3600)
+        // Never less than a minute in its last moments.
+        #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: true, nowSecond: 1139 * 60 + 50) == 60)
+    }
+
+    @Test("Deleting a repeating task removes one day, the days after it, or the series")
+    @MainActor
+    func recurringDeleteScopes() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        let calendar = Calendar(identifier: .gregorian)
+        let monday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 12))!
+        let wednesday = calendar.date(byAdding: .day, value: 2, to: monday)!
+        let thursday = calendar.date(byAdding: .day, value: 3, to: monday)!
+
+        let task = PlannerTask(title: "Stretch", dayKey: DayKeyFormatter.string(from: monday, calendar: calendar), startMinuteOfDay: 480, durationMinutes: 15, recurrence: .daily)
+        context.insert(task)
+
+        task.deleteRecurring(.thisOccurrence, on: wednesday, in: context, calendar: calendar)
+        #expect(!task.occurs(on: wednesday, calendar: calendar))
+        #expect(task.occurs(on: thursday, calendar: calendar))
+
+        task.deleteRecurring(.futureOccurrences, on: thursday, in: context, calendar: calendar)
+        #expect(task.occurs(on: monday, calendar: calendar))
+        #expect(!task.occurs(on: thursday, calendar: calendar))
+
+        task.deleteRecurring(.entireSeries, on: monday, in: context, calendar: calendar)
+        #expect(try context.fetch(FetchDescriptor<PlannerTask>()).isEmpty)
     }
 
     @Test("New tasks default to the next quarter hour, never a time already past")

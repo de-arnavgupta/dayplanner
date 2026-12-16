@@ -488,16 +488,16 @@ final class SpatialDragCoordinator {
     }
 
     /// Keeps a drop between wake-up and bedtime: the task starts no earlier than `wakeMinute` and ends
-    /// no later than `sleepMinute`. Returns the edge it was held at, if any. When bedtime is not after
-    /// wake-up (an overnight or unset window) the minute is left alone.
+    /// no later than `sleepMinute`. Returns the edge it was held at, if any. A bedtime after midnight
+    /// holds drops at the end of the day.
     nonisolated static func clampToDayWindow(
         minute: Int,
         durationMinutes: Int,
         wakeMinute: Int,
         sleepMinute: Int
     ) -> (minute: Int, edge: DayWindowEdge?) {
-        guard sleepMinute > wakeMinute else { return (minute, nil) }
-        let latestStart = max(wakeMinute, sleepMinute - max(0, durationMinutes))
+        let bedtime = min(1440, DayWindow.sleepMinuteAfterWake(wake: wakeMinute, sleep: sleepMinute))
+        let latestStart = max(wakeMinute, bedtime - max(0, durationMinutes))
         if minute < wakeMinute { return (wakeMinute, .wake) }
         if minute > latestStart { return (latestStart, .sleep) }
         return (minute, nil)

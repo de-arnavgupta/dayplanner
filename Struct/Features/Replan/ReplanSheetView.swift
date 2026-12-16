@@ -14,6 +14,14 @@ struct ReplanSheetView: View {
     @State private var cardOffset: CGSize = .zero
     @State private var customRescheduleDate = Date()
     @State private var showDatePicker = false
+    @State private var pendingDeleteTask: PlannerTask?
+
+    /// Tasks move to the day the timeline is showing, so name that day rather than always "Today".
+    private var targetDayName: String {
+        Calendar.current.isDateInToday(selectedTargetDate)
+            ? "Today"
+            : selectedTargetDate.formatted(.dateTime.weekday(.wide))
+    }
 
     private var pendingTasks: [PlannerTask] {
         TimelineLayoutEngine.pastIncompleteTasks(from: allTasks)
@@ -50,7 +58,7 @@ struct ReplanSheetView: View {
                                 }
                         )
 
-                    Text("Swipe right for Today · Swipe left for Inbox")
+                    Text("Swipe right for \(targetDayName) · Swipe left for Inbox")
                         .structText(.caption)
                         .foregroundStyle(StructTheme.inkTertiary)
 
@@ -60,7 +68,7 @@ struct ReplanSheetView: View {
                             actionButton(title: "Mark Done", icon: "checkmark.circle.fill", color: TaskPaletteColor.sage.baseColor) {
                                 markDone(current)
                             }
-                            actionButton(title: "Move to Today", icon: "calendar", color: accent) {
+                            actionButton(title: "Move to \(targetDayName)", icon: "calendar", color: accent) {
                                 moveToToday(current)
                             }
                         }
@@ -73,7 +81,7 @@ struct ReplanSheetView: View {
                             }
                         }
                         Button(role: .destructive) {
-                            deleteTask(current)
+                            pendingDeleteTask = current
                         } label: {
                             Text("Let It Go (Delete)")
                                 .structText(.subheadline, weight: .semibold)
@@ -85,7 +93,12 @@ struct ReplanSheetView: View {
 
                     if showDatePicker {
                         VStack(spacing: 10) {
-                            DatePicker("Choose Date", selection: $customRescheduleDate, displayedComponents: .date)
+                            DatePicker(
+                                "Choose Date",
+                                selection: $customRescheduleDate,
+                                in: Calendar.current.startOfDay(for: Date())...,
+                                displayedComponents: .date
+                            )
                                 .datePickerStyle(.compact)
                             Button("Move Here") {
                                 current.dayKey = DayKeyFormatter.string(from: customRescheduleDate)
@@ -129,6 +142,24 @@ struct ReplanSheetView: View {
             }
             .padding(.top, 12)
             .background(StructTheme.paperCanvas.ignoresSafeArea())
+            .confirmationDialog(
+                "Delete \u{201C}\(pendingDeleteTask?.title ?? "")\u{201D}?",
+                isPresented: Binding(
+                    get: { pendingDeleteTask != nil },
+                    set: { if !$0 { pendingDeleteTask = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let task = pendingDeleteTask {
+                    Button("Delete Task", role: .destructive) {
+                        deleteTask(task)
+                        pendingDeleteTask = nil
+                    }
+                    Button("Keep", role: .cancel) { pendingDeleteTask = nil }
+                }
+            } message: {
+                Text("This can't be undone.")
+            }
             .navigationTitle("Replan")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -198,6 +229,7 @@ struct ReplanSheetView: View {
         AudioHapticEngine.shared.playCompletionFeedback()
     }
 
+    /// Moves the task to the day the timeline is showing (today, unless another day is open).
     private func moveToToday(_ task: PlannerTask) {
         StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
             task.dayKey = DayKeyFormatter.string(from: selectedTargetDate)
@@ -224,6 +256,6 @@ struct ReplanSheetView: View {
             try? modelContext.save()
             cardOffset = .zero
         }
-        AudioHapticEngine.shared.playSelectionTick()
+        AudioHapticEngine.shared.playDeleteFeedback()
     }
 }

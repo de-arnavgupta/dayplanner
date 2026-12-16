@@ -105,7 +105,7 @@ struct InboxView: View {
                 Button("Delete Task", role: .destructive) {
                     modelContext.delete(task)
                     try? modelContext.save()
-                    AudioHapticEngine.shared.playCompletionFeedback()
+                    AudioHapticEngine.shared.playDeleteFeedback()
                     pendingDeleteTask = nil
                 }
                 Button("Cancel", role: .cancel) { pendingDeleteTask = nil }

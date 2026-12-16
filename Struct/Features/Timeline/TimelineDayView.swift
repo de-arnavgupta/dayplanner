@@ -201,7 +201,7 @@ struct TimelineDayView: View {
                                                     modelContext.delete(modelTask)
                                                 }
                                                 try? modelContext.save()
-                                                AudioHapticEngine.shared.playCompletionFeedback()
+                                                AudioHapticEngine.shared.playDeleteFeedback()
                                             }
                                         )
 

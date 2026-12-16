@@ -27,14 +27,22 @@ struct WeekHeaderStripView: View {
         .frame(height: 68)
         .padding(.bottom, 4)
         .background(StructTheme.paperCanvas)
-        .onChange(of: selectedDate) { _, newDate in
-            let todayWeek = weekStart(for: Date())
-            let targetWeek = weekStart(for: newDate)
-            let diff = calendar.dateComponents([.weekOfYear], from: todayWeek, to: targetWeek).weekOfYear ?? 0
-            if diff != weekOffset {
-                weekOffset = diff
-            }
-        }
+        // The strip is rebuilt when coming back from the week or month view; start it on the
+        // selected day's week, not this week.
+        .onAppear { syncWeekOffset(to: selectedDate) }
+        .onChange(of: selectedDate) { _, newDate in syncWeekOffset(to: newDate) }
+    }
+
+    private func syncWeekOffset(to date: Date) {
+        let offset = weekOffset(for: date)
+        if offset != weekOffset { weekOffset = offset }
+    }
+
+    /// How many weeks the week holding `date` is from this week.
+    func weekOffset(for date: Date) -> Int {
+        let todayWeek = weekStart(for: Date())
+        let targetWeek = weekStart(for: date)
+        return calendar.dateComponents([.weekOfYear], from: todayWeek, to: targetWeek).weekOfYear ?? 0
     }
 
     private func weekRow(forOffset offset: Int) -> some View {

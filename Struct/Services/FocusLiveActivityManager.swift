@@ -9,30 +9,23 @@ final class FocusLiveActivityManager {
 
     private init() {}
 
-    func start(task: PlannerTask, durationSeconds: Int, isBreakPhase: Bool = false) {
+    func start(task: PlannerTask, countdown: FocusCountdown, isBreakPhase: Bool = false) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
 
         endAll()
 
-        let now = Date()
-        let end = now.addingTimeInterval(TimeInterval(max(1, durationSeconds)))
         let attributes = FocusActivityAttributes(
             taskID: task.id.uuidString,
             taskTitle: task.title,
             iconName: task.iconName,
             colorToken: task.colorToken
         )
-        let state = FocusActivityAttributes.ContentState(
-            timerInterval: now...end,
-            isPaused: false,
-            isBreakPhase: isBreakPhase,
-            pausedRemainingSeconds: durationSeconds
-        )
+        let (state, staleDate) = Self.contentState(for: countdown, isBreakPhase: isBreakPhase)
 
         do {
             currentActivity = try Activity.request(
                 attributes: attributes,
-                content: .init(state: state, staleDate: end),
+                content: .init(state: state, staleDate: staleDate),
                 pushType: nil
             )
         } catch {
@@ -40,19 +33,29 @@ final class FocusLiveActivityManager {
         }
     }
 
-    func update(remainingSeconds: Int, isPaused: Bool, isBreakPhase: Bool) {
+    func update(countdown: FocusCountdown, isBreakPhase: Bool) {
         guard let activity = currentActivity else { return }
-        let now = Date()
-        let end = now.addingTimeInterval(TimeInterval(max(1, remainingSeconds)))
-        let state = FocusActivityAttributes.ContentState(
-            timerInterval: now...end,
-            isPaused: isPaused,
-            isBreakPhase: isBreakPhase,
-            pausedRemainingSeconds: remainingSeconds
-        )
+        let (state, staleDate) = Self.contentState(for: countdown, isBreakPhase: isBreakPhase)
         Task {
-            await activity.update(.init(state: state, staleDate: isPaused ? nil : end))
+            await activity.update(.init(state: state, staleDate: staleDate))
         }
+    }
+
+    /// The activity counts down to the same deadline as the app, so the two never disagree.
+    private static func contentState(
+        for countdown: FocusCountdown,
+        isBreakPhase: Bool,
+        now: Date = Date()
+    ) -> (FocusActivityAttributes.ContentState, Date?) {
+        let remaining = countdown.remainingSeconds(at: now)
+        let end = countdown.endDate ?? now.addingTimeInterval(TimeInterval(max(1, remaining)))
+        let state = FocusActivityAttributes.ContentState(
+            timerInterval: now...max(now, end),
+            isPaused: !countdown.isRunning,
+            isBreakPhase: isBreakPhase,
+            pausedRemainingSeconds: remaining
+        )
+        return (state, countdown.isRunning ? end : nil)
     }
 
     func endAll() {

@@ -20,22 +20,22 @@ struct FocusTimerView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var preset: FocusIntervalPreset = .block
     @State private var totalSeconds: Int = 900
-    @State private var remainingSeconds: Int = 900
-    @State private var isRunning = true
+    /// The phase's deadline. The display reads it on each tick, so the time left stays right while
+    /// the app is in the background, and it matches the Live Activity, which counts to the same date.
+    @State private var countdown = FocusCountdown(seconds: 900, startingAt: .now)
     @State private var isBreakPhase = false
     @State private var showSeconds = true
     @State private var keepScreenAwake = true
-    @State private var lastTickDate = Date()
 
     private var secondsTip: TapSecondsHideTip { TapSecondsHideTip() }
 
     var body: some View {
         let style = TaskColorStyle(token: task.colorToken)
         let activeColor = isBreakPhase ? TaskPaletteColor.sage.baseColor : style.badgeColor
-        let progress = totalSeconds > 0 ? 1.0 - (Double(remainingSeconds) / Double(totalSeconds)) : 1.0
 
         ZStack {
             LinearGradient(
@@ -93,53 +93,60 @@ struct FocusTimerView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
 
-                // Tap-to-Hide-Seconds Countdown
-                Button {
-                    secondsTip.invalidate(reason: .actionPerformed)
-                    AudioHapticEngine.shared.playSelectionTick()
-                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                        showSeconds.toggle()
+                // Redraws only the digits and the ring, on the whole seconds of the deadline.
+                TimelineView(.periodic(from: tickAnchor, by: 1)) { context in
+                    let remainingSeconds = countdown.remainingSeconds(at: context.date)
+                    let progress = totalSeconds > 0 ? 1.0 - (Double(remainingSeconds) / Double(totalSeconds)) : 1.0
+                    VStack(spacing: 20) {
+                        // Tap-to-Hide-Seconds Countdown
+                        Button {
+                            secondsTip.invalidate(reason: .actionPerformed)
+                            AudioHapticEngine.shared.playSelectionTick()
+                            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                                showSeconds.toggle()
+                            }
+                        } label: {
+                            VStack(spacing: 4) {
+                                Text(isBreakPhase ? "BREAK TIME" : "FOCUSING")
+                                    .font(.caption2.weight(.bold))
+                                    .fontDesign(.rounded)
+                                    .tracking(1.4)
+                                    .foregroundStyle(activeColor)
+
+                                Text(formattedCountdown(remainingSeconds))
+                                    .font(.system(size: countdownSize, weight: .bold, design: .rounded))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.5)
+                                    .monospacedDigit()
+                                    .foregroundStyle(StructTheme.inkPrimary)
+                                    .contentTransition(.numericText())
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remaining time \(formattedCountdown(remainingSeconds)). Tap to toggle seconds.")
+
+                        // Circular Progress Ring around Task Icon
+                        ZStack {
+                            Circle()
+                                .stroke(activeColor.opacity(0.18), lineWidth: 16)
+                                .frame(width: 210, height: 210)
+
+                            Circle()
+                                .trim(from: 0, to: CGFloat(max(0, min(1, progress))))
+                                .stroke(activeColor, style: StrokeStyle(lineWidth: 16, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                                .frame(width: 210, height: 210)
+                                .animation(.linear(duration: 0.5), value: progress)
+
+                            Circle()
+                                .fill(activeColor.opacity(0.14))
+                                .frame(width: 152, height: 152)
+
+                            Image(systemName: isBreakPhase ? "cup.and.saucer.fill" : task.iconName)
+                                .font(.system(size: 46, weight: .semibold))
+                                .foregroundStyle(activeColor)
+                        }
                     }
-                } label: {
-                    VStack(spacing: 4) {
-                        Text(isBreakPhase ? "BREAK TIME" : "FOCUSING")
-                            .font(.caption2.weight(.bold))
-                            .fontDesign(.rounded)
-                            .tracking(1.4)
-                            .foregroundStyle(activeColor)
-
-                        Text(formattedCountdown)
-                            .font(.system(size: countdownSize, weight: .bold, design: .rounded))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.5)
-                            .monospacedDigit()
-                            .foregroundStyle(StructTheme.inkPrimary)
-                            .contentTransition(.numericText())
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remaining time \(formattedCountdown). Tap to toggle seconds.")
-
-                // Circular Progress Ring around Task Icon
-                ZStack {
-                    Circle()
-                        .stroke(activeColor.opacity(0.18), lineWidth: 16)
-                        .frame(width: 210, height: 210)
-
-                    Circle()
-                        .trim(from: 0, to: CGFloat(max(0, min(1, progress))))
-                        .stroke(activeColor, style: StrokeStyle(lineWidth: 16, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .frame(width: 210, height: 210)
-                        .animation(.linear(duration: 0.5), value: progress)
-
-                    Circle()
-                        .fill(activeColor.opacity(0.14))
-                        .frame(width: 152, height: 152)
-
-                    Image(systemName: isBreakPhase ? "cup.and.saucer.fill" : task.iconName)
-                        .font(.system(size: 46, weight: .semibold))
-                        .foregroundStyle(activeColor)
                 }
 
                 VStack(spacing: 6) {
@@ -200,15 +207,15 @@ struct FocusTimerView: View {
                 HStack(spacing: 14) {
                     Button {
                         AudioHapticEngine.shared.playSelectionTick()
-                        isRunning.toggle()
-                        lastTickDate = Date()
-                        FocusLiveActivityManager.shared.update(
-                            remainingSeconds: remainingSeconds,
-                            isPaused: !isRunning,
-                            isBreakPhase: isBreakPhase
-                        )
+                        let now = Date()
+                        if countdown.isRunning {
+                            countdown.pause(at: now)
+                        } else {
+                            countdown.resume(at: now)
+                        }
+                        FocusLiveActivityManager.shared.update(countdown: countdown, isBreakPhase: isBreakPhase)
                     } label: {
-                        Label(isRunning ? "Pause" : "Resume", systemImage: isRunning ? "pause.fill" : "play.fill")
+                        Label(countdown.isRunning ? "Pause" : "Resume", systemImage: countdown.isRunning ? "pause.fill" : "play.fill")
                             .font(.headline.weight(.semibold))
                             .frame(maxWidth: .infinity)
                     }
@@ -242,42 +249,46 @@ struct FocusTimerView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             FocusLiveActivityManager.shared.endAll()
         }
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard isRunning else { continue }
-                if remainingSeconds > 0 {
-                    remainingSeconds -= 1
-                    // Offer the hide-seconds tip once the session has settled in.
-                    if totalSeconds - remainingSeconds == 10 {
-                        TapSecondsHideTip.hasRunFocusForAWhile = true
-                    }
-                } else {
-                    AudioHapticEngine.shared.playFocusBell()
-                    if preset != .block {
-                        isBreakPhase.toggle()
-                        let nextMins = breakOrWorkMinutes(for: preset, isBreak: isBreakPhase)
-                        totalSeconds = nextMins * 60
-                        remainingSeconds = totalSeconds
-                        FocusLiveActivityManager.shared.update(
-                            remainingSeconds: remainingSeconds,
-                            isPaused: false,
-                            isBreakPhase: isBreakPhase
-                        )
-                    } else {
-                        isRunning = false
-                        FocusLiveActivityManager.shared.update(
-                            remainingSeconds: 0,
-                            isPaused: true,
-                            isBreakPhase: isBreakPhase
-                        )
-                    }
-                }
+        .task(id: countdown) {
+            guard countdown.isRunning else { return }
+            // Offer the hide-seconds tip once the session has settled in.
+            let elapsed = Double(totalSeconds) - countdown.remaining(at: .now)
+            if elapsed < 10, !TapSecondsHideTip.hasRunFocusForAWhile {
+                try? await Task.sleep(for: .seconds(10 - elapsed))
+                guard !Task.isCancelled else { return }
+                TapSecondsHideTip.hasRunFocusForAWhile = true
             }
+            try? await Task.sleep(for: .seconds(countdown.remaining(at: .now)))
+            guard !Task.isCancelled else { return }
+            finishPhaseIfDue()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // The sleep above doesn't fire while suspended; catch a phase that ended in the background.
+            if phase == .active { finishPhaseIfDue() }
         }
     }
 
-    private var formattedCountdown: String {
+    /// The last whole second of the deadline, so ticks land exactly when the digits change.
+    private var tickAnchor: Date {
+        guard let end = countdown.endDate else { return .now }
+        return end.addingTimeInterval(-ceil(end.timeIntervalSinceNow))
+    }
+
+    private func finishPhaseIfDue() {
+        let now = Date()
+        guard countdown.isRunning, countdown.isFinished(at: now) else { return }
+        AudioHapticEngine.shared.playFocusBell()
+        if preset != .block {
+            isBreakPhase.toggle()
+            totalSeconds = breakOrWorkMinutes(for: preset, isBreak: isBreakPhase) * 60
+            countdown = FocusCountdown(seconds: totalSeconds, startingAt: now)
+        } else {
+            countdown.pause(at: now)
+        }
+        FocusLiveActivityManager.shared.update(countdown: countdown, isBreakPhase: isBreakPhase)
+    }
+
+    private func formattedCountdown(_ remainingSeconds: Int) -> String {
         if showSeconds {
             let mins = remainingSeconds / 60
             let secs = remainingSeconds % 60
@@ -290,11 +301,30 @@ struct FocusTimerView: View {
 
     private func configurePreset(_ preset: FocusIntervalPreset) {
         isBreakPhase = false
-        let mins = breakOrWorkMinutes(for: preset, isBreak: false)
-        totalSeconds = mins * 60
-        remainingSeconds = totalSeconds
-        isRunning = true
-        FocusLiveActivityManager.shared.start(task: task, durationSeconds: totalSeconds, isBreakPhase: false)
+        if preset == .block {
+            let now = Date()
+            totalSeconds = Self.fullBlockSeconds(
+                startMinute: task.startMinuteOfDay,
+                durationMinutes: task.durationMinutes,
+                isToday: dayKey == DayKeyFormatter.string(from: now),
+                nowSecond: DayKeyFormatter.secondOfDay(from: now)
+            )
+        } else {
+            totalSeconds = breakOrWorkMinutes(for: preset, isBreak: false) * 60
+        }
+        countdown = FocusCountdown(seconds: totalSeconds, startingAt: .now)
+        FocusLiveActivityManager.shared.start(task: task, countdown: countdown, isBreakPhase: false)
+    }
+
+    /// A full block runs to the block's end when it's already under way (focusing at 18:20 on an
+    /// 18:00-19:00 block gives 40 minutes), otherwise for the block's whole length.
+    nonisolated static func fullBlockSeconds(startMinute: Int?, durationMinutes: Int, isToday: Bool, nowSecond: Int) -> Int {
+        let whole = max(1, durationMinutes) * 60
+        guard isToday, let startMinute else { return whole }
+        let startSecond = startMinute * 60
+        let endSecond = startSecond + whole
+        guard nowSecond >= startSecond, nowSecond < endSecond else { return whole }
+        return max(60, endSecond - nowSecond)
     }
 
     private func breakOrWorkMinutes(for preset: FocusIntervalPreset, isBreak: Bool) -> Int {

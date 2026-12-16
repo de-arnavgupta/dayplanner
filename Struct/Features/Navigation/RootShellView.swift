@@ -175,44 +175,20 @@ struct RootShellView: View {
                 if let task = pendingSingleDeleteTask {
                     modelContext.delete(task)
                     try? modelContext.save()
-                    AudioHapticEngine.shared.playCompletionFeedback()
+                    AudioHapticEngine.shared.playDeleteFeedback()
                 }
                 pendingSingleDeleteTask = nil
             }
         }
-        .confirmationDialog(
-            "Delete Recurring Task",
+        .recurringDeleteDialog(
             isPresented: Binding(
                 get: { pendingRecurringDeleteTask != nil },
                 set: { if !$0 { pendingRecurringDeleteTask = nil } }
             ),
-            titleVisibility: .visible
+            task: pendingRecurringDeleteTask,
+            on: selectedDate
         ) {
-            if let task = pendingRecurringDeleteTask {
-                Button("Delete This Occurrence Only", role: .destructive) {
-                    let key = DayKeyFormatter.string(from: selectedDate)
-                    if !task.excludedDayKeys.contains(key) {
-                        task.excludedDayKeys.append(key)
-                    }
-                    try? modelContext.save()
-                    pendingRecurringDeleteTask = nil
-                }
-                Button("Delete All Future Occurrences", role: .destructive) {
-                    if let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: selectedDate) {
-                        task.recurrenceEndDayKey = DayKeyFormatter.string(from: yesterday)
-                    }
-                    try? modelContext.save()
-                    pendingRecurringDeleteTask = nil
-                }
-                Button("Delete Entire Series", role: .destructive) {
-                    modelContext.delete(task)
-                    try? modelContext.save()
-                    pendingRecurringDeleteTask = nil
-                }
-                Button("Cancel", role: .cancel) {
-                    pendingRecurringDeleteTask = nil
-                }
-            }
+            pendingRecurringDeleteTask = nil
         }
         .task {
             TaskDeduplicator.removeDuplicates(in: modelContext)
@@ -333,9 +309,7 @@ struct RootShellView: View {
             }
 
             Tab(RootTab.settings.title, systemImage: RootTab.settings.iconName, value: RootTab.settings) {
-                SettingsView(onSyncTriggered: {
-                    Task { await refreshExternalAndNotifications() }
-                })
+                SettingsView(onSync: { await refreshExternalAndNotifications() })
                 .compactTabContent()
             }
         }
@@ -426,9 +400,7 @@ struct RootShellView: View {
                                 get: { selectedTab == .settings },
                                 set: { if !$0 { selectedTab = .timeline } }
                             )) {
-                                SettingsView(onSyncTriggered: {
-                                    Task { await refreshExternalAndNotifications() }
-                                })
+                                SettingsView(onSync: { await refreshExternalAndNotifications() })
                             }
                         }
                     }
@@ -878,15 +850,16 @@ struct RootShellView: View {
             guard let task = allTasks.first(where: { $0.id == taskID }) else { return }
             switch target {
             case .trash:
+                // Hovering the trash already warned; the delete feedback comes from the confirmation.
                 if task.isExternal {
                     task.isHiddenLocally = true
                     try? modelContext.save()
+                    AudioHapticEngine.shared.playDeleteFeedback()
                 } else if task.recurrence != .none {
                     pendingRecurringDeleteTask = task
                 } else {
                     pendingSingleDeleteTask = task
                 }
-                AudioHapticEngine.shared.playCompletionFeedback()
 
             case .timeline(let minute):
                 task.dayKey = targetDayKey
