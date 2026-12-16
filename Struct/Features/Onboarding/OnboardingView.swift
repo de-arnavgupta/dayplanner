@@ -99,7 +99,7 @@ struct OnboardingView: View {
                     .foregroundStyle(StructTheme.inkPrimary)
                     .multilineTextAlignment(.center)
 
-                Text("One calm timeline combining your calendar, tasks, and energy—designed so you always know what's next without overwhelm.")
+                Text("Your calendar, tasks and energy on one calm timeline, so you always know what's next.")
                     .structText(.body)
                     .foregroundStyle(StructTheme.inkSecondary)
                     .multilineTextAlignment(.center)
@@ -198,7 +198,7 @@ struct OnboardingView: View {
                     .foregroundStyle(StructTheme.inkPrimary)
                     .multilineTextAlignment(.center)
 
-                Text("Struct reads your Apple Calendar events and Reminders one-way so meetings sit side-by-side with tasks—without modifying your external calendars.")
+                Text("Struct shows your Calendar events and Reminders beside your tasks. It only reads them and never changes your calendars.")
                     .structText(.body)
                     .foregroundStyle(StructTheme.inkSecondary)
                     .multilineTextAlignment(.center)
