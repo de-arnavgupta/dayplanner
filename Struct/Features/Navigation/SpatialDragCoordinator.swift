@@ -36,6 +36,8 @@ enum DragDropTarget: Equatable {
     case trash
     case dayChip(dayKey: String)
     case nestAsSubtask(parentTaskID: UUID, parentTitle: String)
+    /// The Inbox's Completed box: marks an Inbox task done.
+    case completeInboxTask
 }
 
 struct SubtaskDropZone: Equatable {
@@ -64,6 +66,14 @@ final class SpatialDragCoordinator {
     var allDayZoneFrame: CGRect = .zero
     var inboxDropFrame: CGRect = .zero
     var fabTrashFrame: CGRect = .zero
+    /// The Inbox's Completed box, while it's on screen.
+    var inboxCompleteFrame: CGRect = .zero
+    /// Where the Timeline tab sits in the tab bar: holding an Inbox drag over it opens the timeline.
+    var timelineTabFrame: CGRect = .zero
+    /// True once an Inbox drag has opened the timeline; from then on it drops like any timeline drag.
+    var isTimelineRevealedForInboxDrag = false
+    /// An Inbox drag is resting on the Timeline tab, about to open it.
+    var isHoveringTimelineTab = false
     var dayChipFrames: [String: CGRect] = [:]
     var subtaskDropFrames: [UUID: SubtaskDropZone] = [:]
 
@@ -88,6 +98,7 @@ final class SpatialDragCoordinator {
     private var originalStartMinute: Int?
     private var dayHoverTask: Task<Void, Never>?
     private var inboxHoverTask: Task<Void, Never>?
+    private var timelineTabHoverTask: Task<Void, Never>?
 
     var isDragging: Bool { payload != nil }
 
@@ -97,6 +108,12 @@ final class SpatialDragCoordinator {
 
     var isDraggingExistingTask: Bool {
         if case .movingTask = payload { return true }
+        return false
+    }
+
+    /// A task picked up in the Inbox list.
+    var isDraggingFromInbox: Bool {
+        if case .movingTask(_, _, _, _, _, _, let wasInbox) = payload { return wasInbox }
         return false
     }
 
@@ -173,10 +190,11 @@ final class SpatialDragCoordinator {
     func updateDrag(
         to location: CGPoint,
         onSwitchDay: @escaping (String) -> Void,
-        onOpenInbox: @escaping () -> Void
+        onOpenInbox: @escaping () -> Void,
+        onOpenTimeline: @escaping () -> Void = {}
     ) {
         dragLocation = location
-        evaluateTarget(onSwitchDay: onSwitchDay, onOpenInbox: onOpenInbox)
+        evaluateTarget(onSwitchDay: onSwitchDay, onOpenInbox: onOpenInbox, onOpenTimeline: onOpenTimeline)
     }
 
     func endDrag() -> (ActiveDragPayload, DragDropTarget)? {
@@ -191,7 +209,8 @@ final class SpatialDragCoordinator {
 
     private func evaluateTarget(
         onSwitchDay: @escaping (String) -> Void,
-        onOpenInbox: @escaping () -> Void
+        onOpenInbox: @escaping () -> Void,
+        onOpenTimeline: @escaping () -> Void = {}
     ) {
         // The bedtime tag and the nudged task only make sense while aiming at the timeline.
         defer {
@@ -216,6 +235,42 @@ final class SpatialDragCoordinator {
             isHoveringTrash = false
         }
 
+        // Dragging inside the Inbox: the task doesn't drop onto the timeline from here. It can go to
+        // the Completed box, to the trash (above), or rest on the Timeline tab to open the timeline;
+        // once that's open it drops like any timeline drag.
+        if isDraggingFromInbox && !isTimelineRevealedForInboxDrag {
+            continuousTimelineY = nil
+            autoScrollVelocity = 0
+            if timelineTabFrame.insetBy(dx: -6, dy: -6).contains(dragLocation) {
+                if !isHoveringTimelineTab {
+                    isHoveringTimelineTab = true
+                    AudioHapticEngine.shared.playSelectionTick()
+                    timelineTabHoverTask?.cancel()
+                    timelineTabHoverTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(600))
+                        guard !Task.isCancelled else { return }
+                        self.isHoveringTimelineTab = false
+                        self.isTimelineRevealedForInboxDrag = true
+                        AudioHapticEngine.shared.playPickupFeedback()
+                        onOpenTimeline()
+                    }
+                }
+                currentTarget = .none
+                return
+            }
+            clearTimelineTabHover()
+            if inboxCompleteFrame.insetBy(dx: -8, dy: -8).contains(dragLocation) {
+                if currentTarget != .completeInboxTask {
+                    AudioHapticEngine.shared.playSelectionTick()
+                }
+                currentTarget = .completeInboxTask
+                return
+            }
+            currentTarget = .none
+            return
+        }
+        clearTimelineTabHover()
+
         if let (dayKey, _) = dayChipFrames.first(where: { $0.value.insetBy(dx: -4, dy: -6).contains(dragLocation) }) {
             currentTarget = .dayChip(dayKey: dayKey)
             continuousTimelineY = nil
@@ -236,7 +291,7 @@ final class SpatialDragCoordinator {
             clearDayHover()
         }
 
-        if inboxDropFrame.insetBy(dx: -10, dy: -10).contains(dragLocation) {
+        if !isDraggingFromInbox, inboxDropFrame.insetBy(dx: -10, dy: -10).contains(dragLocation) {
             if currentTarget != .inbox {
                 AudioHapticEngine.shared.playSelectionTick()
             }
@@ -379,6 +434,12 @@ final class SpatialDragCoordinator {
         dayHoverTask = nil
     }
 
+    private func clearTimelineTabHover() {
+        isHoveringTimelineTab = false
+        timelineTabHoverTask?.cancel()
+        timelineTabHoverTask = nil
+    }
+
     private func clearInboxHover() {
         inboxHoverTask?.cancel()
         inboxHoverTask = nil
@@ -387,6 +448,8 @@ final class SpatialDragCoordinator {
     private func cancelHoverTimersAndReset() {
         clearDayHover()
         clearInboxHover()
+        clearTimelineTabHover()
+        isTimelineRevealedForInboxDrag = false
         payload = nil
         dragLocation = .zero
         currentTarget = .none
