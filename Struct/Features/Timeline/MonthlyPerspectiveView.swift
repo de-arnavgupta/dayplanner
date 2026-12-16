@@ -139,7 +139,16 @@ struct MonthCalendarSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 8) {
-                Picker("View", selection: $perspective) {
+                // Choosing a perspective applies it to the main timeline and closes the sheet,
+                // so the change is visible immediately instead of only behind the sheet.
+                Picker("View", selection: Binding(
+                    get: { perspective },
+                    set: { newValue in
+                        AudioHapticEngine.shared.playSelectionTick()
+                        perspective = newValue
+                        dismiss()
+                    }
+                )) {
                     ForEach(TimelinePerspective.allCases) { mode in
                         Text(mode.displayName).tag(mode)
                     }
