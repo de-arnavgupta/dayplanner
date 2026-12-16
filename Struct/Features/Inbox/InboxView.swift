@@ -12,6 +12,7 @@ struct InboxView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.floatingChromeClearance) private var floatingChromeClearance
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @Query(sort: \PlannerTask.createdAt, order: .reverse) private var allTasks: [PlannerTask]
     @State private var quickCaptureText = ""
@@ -27,148 +28,124 @@ struct InboxView: View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         NavigationStack {
-            Group {
+            List {
+                Section {
+                    HStack(spacing: 10) {
+                        Image(systemName: "tray.and.arrow.down.fill")
+                            .foregroundStyle(accent)
+                        TextField("Quick capture to Inbox…", text: $quickCaptureText)
+                            .submitLabel(.done)
+                            .onSubmit { quickAdd() }
+
+                        if !quickCaptureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button {
+                                quickAdd()
+                            } label: {
+                                Image(systemName: "arrow.up.circle.fill")
+                                    .font(.title3)
+                            }
+                            .tint(accent)
+                        }
+                    }
+                }
+
                 if inboxTasks.isEmpty {
-                    VStack(spacing: 14) {
-                        Spacer()
+                    // Quick capture stays available above; the empty state just explains the Inbox.
+                    Section {
+                        ContentUnavailableView {
+                            Label("Inbox Zero", systemImage: "tray")
+                        } description: {
+                            Text("Capture ideas here, then long-press and drag one onto your timeline when you're ready to schedule it.")
+                        }
+                        .listRowBackground(Color.clear)
+                    }
+                }
 
-                        Image(systemName: "tray.fill")
-                            .font(.system(size: 54))
-                            .foregroundStyle(accent.opacity(0.85))
-                            .padding(.bottom, 4)
-
-                        Text("Your Unstructured Thoughts")
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(StructTheme.inkPrimary)
-
-                        Text("Capture tasks and thoughts as they come. Move them to your timeline when you're ready to schedule.")
-                            .font(.subheadline)
-                            .foregroundStyle(StructTheme.inkSecondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 36)
-
-                        Button {
-                            AudioHapticEngine.shared.playSelectionTick()
-                            onCreateInboxTask()
-                        } label: {
-                            Label("New Inbox Task", systemImage: "plus")
+                Section(inboxTasks.isEmpty ? "" : "Unscheduled") {
+                    ForEach(inboxTasks) { task in
+                        let style = TaskColorStyle(token: task.colorToken)
+                        HStack(spacing: 12) {
+                            Image(systemName: task.iconName)
                                 .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2)
-                        }
-                        .nativeSecondaryButton()
-                        .padding(.top, 6)
+                                .foregroundStyle(.white)
+                                .frame(width: 34, height: 34)
+                                .background(style.badgeColor, in: .circle)
 
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(StructTheme.paperCanvas)
-                } else {
-                    List {
-                        Section {
-                            HStack(spacing: 10) {
-                                Image(systemName: "tray.and.arrow.down.fill")
-                                    .foregroundStyle(accent)
-                                TextField("Quick capture to Inbox…", text: $quickCaptureText)
-                                    .submitLabel(.done)
-                                    .onSubmit { quickAdd() }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(task.title)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(task.isCompleted ? .secondary : .primary)
+                                    .strikethrough(task.isCompleted)
 
-                                if !quickCaptureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    Button {
-                                        quickAdd()
-                                    } label: {
-                                        Image(systemName: "arrow.up.circle.fill")
-                                            .font(.title3)
-                                    }
-                                    .tint(accent)
+                                if !task.sortedSubtasks.isEmpty {
+                                    Text("\(task.sortedSubtasks.count) subtasks")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
-                        }
 
-                        Section("Unscheduled") {
-                            ForEach(inboxTasks) { task in
-                                let style = TaskColorStyle(token: task.colorToken)
-                                HStack(spacing: 12) {
-                                    Image(systemName: task.iconName)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 34, height: 34)
-                                        .background(style.badgeColor, in: .circle)
+                            Spacer()
 
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(task.title)
-                                            .font(.body.weight(.medium))
-                                            .foregroundStyle(task.isCompleted ? .secondary : .primary)
-                                            .strikethrough(task.isCompleted)
-
-                                        if !task.sortedSubtasks.isEmpty {
-                                            Text("\(task.sortedSubtasks.count) subtasks")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-
-                                    Spacer()
-
-                                    Button {
-                                        StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                                            task.isCompleted.toggle()
-                                            try? modelContext.save()
-                                        }
-                                        if task.isCompleted {
-                                            AudioHapticEngine.shared.playCompletionFeedback()
-                                        } else {
-                                            AudioHapticEngine.shared.playSelectionTick()
-                                        }
-                                    } label: {
-                                        Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
-                                            .font(.title3)
-                                            .foregroundStyle(task.isCompleted ? style.badgeColor : Color(uiColor: .tertiaryLabel))
-                                    }
-                                    .buttonStyle(.plain)
+                            Button {
+                                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                                    task.isCompleted.toggle()
+                                    try? modelContext.save()
                                 }
-                                .contentShape(Rectangle())
-                                .tapAndLongPressDrag(
-                                    onTap: { onEditTask(task) },
-                                    onDragChanged: { location in onDragTask(task, location) },
-                                    onDragEnded: onDragTaskEnded
-                                )
-                                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                    Button {
-                                        StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                                            task.isCompleted.toggle()
-                                            try? modelContext.save()
-                                        }
-                                        AudioHapticEngine.shared.playCompletionFeedback()
-                                    } label: {
-                                        Label(task.isCompleted ? "Undo" : "Done", systemImage: "checkmark")
-                                    }
-                                    .tint(style.badgeColor)
+                                if task.isCompleted {
+                                    AudioHapticEngine.shared.playCompletionFeedback()
+                                } else {
+                                    AudioHapticEngine.shared.playSelectionTick()
                                 }
-                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    Button(role: .destructive) {
-                                        pendingDeleteTask = task
-                                    } label: {
-                                        Label("Delete", systemImage: "trash")
-                                    }
-
-                                    Button {
-                                        task.dayKey = DayKeyFormatter.string(from: Date())
-                                        task.startMinuteOfDay = TimelineLayoutEngine.snap(minute: DayKeyFormatter.minuteOfDay(from: Date()))
-                                        try? modelContext.save()
-                                        AudioHapticEngine.shared.playSelectionTick()
-                                    } label: {
-                                        Label("Today", systemImage: "calendar")
-                                    }
-                                    .tint(TaskPaletteColor.sky.baseColor)
-                                }
+                            } label: {
+                                Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(task.isCompleted ? style.badgeColor : Color(uiColor: .tertiaryLabel))
                             }
+                            .buttonStyle(.plain)
+                        }
+                        .contentShape(Rectangle())
+                        .tapAndLongPressDrag(
+                            onTap: { onEditTask(task) },
+                            onDragChanged: { location in onDragTask(task, location) },
+                            onDragEnded: onDragTaskEnded
+                        )
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                            Button {
+                                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                                    task.isCompleted.toggle()
+                                    try? modelContext.save()
+                                }
+                                AudioHapticEngine.shared.playCompletionFeedback()
+                            } label: {
+                                Label(task.isCompleted ? "Undo" : "Done", systemImage: "checkmark")
+                            }
+                            .tint(style.badgeColor)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                pendingDeleteTask = task
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+
+                            Button {
+                                task.dayKey = DayKeyFormatter.string(from: Date())
+                                task.startMinuteOfDay = TimelineLayoutEngine.snap(minute: DayKeyFormatter.minuteOfDay(from: Date()))
+                                try? modelContext.save()
+                                AudioHapticEngine.shared.playSelectionTick()
+                            } label: {
+                                Label("Today", systemImage: "calendar")
+                            }
+                            .tint(TaskPaletteColor.sky.baseColor)
                         }
                     }
-                    .listStyle(.insetGrouped)
-                    .contentMargins(.bottom, floatingChromeClearance, for: .scrollContent)
                 }
             }
+            .listStyle(.insetGrouped)
+            .contentMargins(.bottom, floatingChromeClearance, for: .scrollContent)
+            // Same warm canvas as the timeline so tabs don't jump between backgrounds.
+            .scrollContentBackground(.hidden)
+            .background(StructTheme.paperCanvas)
             .navigationTitle("Inbox")
             .confirmationDialog(
                 "Delete this task?",
@@ -190,11 +167,14 @@ struct InboxView: View {
                 Text("\"\(task.title)\" will be removed. This can't be undone.")
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        onCreateInboxTask()
-                    } label: {
-                        Label("New Inbox Task", systemImage: "plus")
+                // On iPhone the floating + button already creates Inbox tasks here; one "+" per screen.
+                if horizontalSizeClass == .regular {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            onCreateInboxTask()
+                        } label: {
+                            Label("New Inbox Task", systemImage: "plus")
+                        }
                     }
                 }
             }
