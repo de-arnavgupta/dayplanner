@@ -1018,3 +1018,32 @@ func nestingRepeatingTaskKeepsSeries() throws {
     #expect(child.excludedDayKeys == ["2026-12-16"])
     #expect(try context.fetch(FetchDescriptor<PlannerTask>()).count == 2)
 }
+
+@MainActor
+@Test("A day's drop limits follow its own Rise & Shine and Wind Down, and the anchors move freely")
+func dayWindowFollowsAnchors() {
+    func block(_ title: String, start: Int, bookend: Bool) -> TimelineRenderBlock {
+        TimelineLayoutEngine.dayBlocks(
+            from: [PlannerTask(title: title, dayKey: "2026-12-16", startMinuteOfDay: start, durationMinutes: 30, isBookendAnchor: bookend)],
+            on: DayKeyFormatter.date(from: "2026-12-16")!
+        )[0]
+    }
+    let rise = block("Rise & Shine", start: 390, bookend: true)
+    let wind = block("Wind Down", start: 1380, bookend: true)
+    let slots: [TimelineSlot] = [.task(rise), .task(wind)]
+
+    let window = SpatialDragCoordinator.dayWindow(in: slots, draggedTaskID: nil, fallbackWake: 450, fallbackSleep: 1350)
+    #expect(window.wake == 390)
+    #expect(window.sleep == 1380)
+
+    let none = SpatialDragCoordinator.dayWindow(in: [], draggedTaskID: nil, fallbackWake: 450, fallbackSleep: 1350)
+    #expect(none.wake == 450 && none.sleep == 1350)
+
+    let draggingAnchor = SpatialDragCoordinator.dayWindow(in: slots, draggedTaskID: rise.taskID, fallbackWake: 450, fallbackSleep: 1350)
+    #expect(draggingAnchor.wake == 0 && draggingAnchor.sleep == 1440)
+}
+
+@Test("Swim gets a swimming icon")
+func swimIcon() {
+    #expect(IconSuggestionEngine.suggestSymbol(for: "swim") == "figure.pool.swim")
+}
