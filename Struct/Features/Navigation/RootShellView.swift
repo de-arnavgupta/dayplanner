@@ -957,7 +957,16 @@ struct RootShellView: View {
                 }
 
             case .timeline(let minute):
-                UndoCenter.shared.record("Moved to \(DayKeyFormatter.formatTime(minuteOfDay: minute))", before: [task])
+                // The drop is allowed outside the waking day; the bar says so, with Undo beside it.
+                let window = dragCoordinator.dayWindow
+                let outside = task.isBookendAnchor ? nil : SpatialDragCoordinator.outsideDay(
+                    startMinute: minute,
+                    durationMinutes: task.durationMinutes,
+                    wakeMinute: window.wake,
+                    sleepMinute: window.sleep
+                )
+                let note = outside == .wake ? ", before wake-up" : (outside == .sleep ? ", after bedtime" : "")
+                UndoCenter.shared.record("Moved to \(DayKeyFormatter.formatTime(minuteOfDay: minute))\(note)", before: [task])
                 task.dayKey = targetDayKey
                 task.isAllDay = false
                 task.startMinuteOfDay = minute

@@ -32,6 +32,8 @@ struct TimelineTaskCardView: View {
     var nestTargets: [NestTarget] = []
     var onSubtaskDropFrameChanged: (CGRect?) -> Void = { _ in }
     var onNestPreviewFrameChanged: (CGRect) -> Void = { _ in }
+    /// Set when the task sits before wake-up or after bedtime: allowed, and pointed out.
+    var outsideDay: DayWindowEdge? = nil
     var onNestInto: (UUID) -> Void = { _ in }
     let onTapCard: () -> Void
     let onToggleComplete: () -> Void
@@ -120,6 +122,13 @@ struct TimelineTaskCardView: View {
                                     Image(systemName: "calendar.badge.clock")
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(StructTheme.inkTertiary)
+                                }
+
+                                if let outsideDay {
+                                    Image(systemName: "moon.zzz.fill")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(StructTheme.inkTertiary)
+                                        .accessibilityLabel(outsideDay == .wake ? "Before wake-up" : "After bedtime")
                                 }
 
                                 if block.energyImpact != .neutral {
@@ -366,6 +375,9 @@ struct TimelineTaskCardView: View {
         }
         if block.isOverlapping && !block.isCompleted {
             parts.append("overlaps another task")
+        }
+        if let outsideDay {
+            parts.append(outsideDay == .wake ? "before wake-up" : "after bedtime")
         }
         if block.energyImpact != .neutral {
             parts.append(block.energyPoints > 0

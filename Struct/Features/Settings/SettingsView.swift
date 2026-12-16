@@ -130,7 +130,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Your Day")
                 } footer: {
-                    Text("Rise & Shine and Wind Down move to match. Drops on the timeline stay between them; to plan outside them on one day, move that day's Rise & Shine or Wind Down.")
+                    Text("Rise & Shine and Wind Down move to match. You can still plan a task outside them; Struct points it out.")
                 }
 
                 Section("Planning & Energy") {
