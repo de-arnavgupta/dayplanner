@@ -73,6 +73,14 @@ final class AudioHapticEngine {
         }
     }
 
+    /// A light tap for a task being nudged aside by a drag hovering over its time.
+    func playNudgeFeedback() {
+        if hapticsEnabled {
+            lightImpact.impactOccurred(intensity: 0.5)
+            lightImpact.prepare()
+        }
+    }
+
     func playTrashHoverWarning() {
         if hapticsEnabled {
             notificationGenerator.notificationOccurred(.warning)

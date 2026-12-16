@@ -588,6 +588,52 @@ struct StructDomainTests {
         #expect(remaining.filter { $0.title == "Read" }.count == 2)
     }
 
+    @Test("Timeline drops are held between wake-up and bedtime")
+    func dayWindowClamp() {
+        // Wake 07:30, bed 23:00.
+        let inside = SpatialDragCoordinator.clampToDayWindow(minute: 600, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        #expect(inside.minute == 600 && inside.edge == nil)
+
+        let early = SpatialDragCoordinator.clampToDayWindow(minute: 300, durationMinutes: 30, wakeMinute: 450, sleepMinute: 1380)
+        #expect(early.minute == 450 && early.edge == .wake)
+
+        // A 60m task can start at 22:00 at the latest, so it ends by bedtime.
+        let late = SpatialDragCoordinator.clampToDayWindow(minute: 1350, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        #expect(late.minute == 1320 && late.edge == .sleep)
+
+        let exactlyFits = SpatialDragCoordinator.clampToDayWindow(minute: 1320, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        #expect(exactlyFits.minute == 1320 && exactlyFits.edge == nil)
+
+        // An overnight window (bed before wake) is left alone.
+        let overnight = SpatialDragCoordinator.clampToDayWindow(minute: 120, durationMinutes: 30, wakeMinute: 600, sleepMinute: 120)
+        #expect(overnight.minute == 120 && overnight.edge == nil)
+    }
+
+    @Test("A drop flags the task whose time it would overlap, ignoring the dragged task")
+    func occupiedSlotDetection() {
+        func block(_ start: Int, _ duration: Int) -> TimelineRenderBlock {
+            TimelineRenderBlock(
+                id: UUID(), taskID: UUID(), title: "T", notes: "",
+                iconName: "circle", colorToken: "sage",
+                startMinute: start, durationMinutes: duration,
+                isCompleted: false, isBookendAnchor: false, isExternal: false,
+                energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+                height: TimelineLayoutEngine.cardHeight(durationMinutes: duration, visibleSubtasksCount: 0)
+            )
+        }
+        let walk = block(720, 45)   // 12:00–12:45
+        let dragged = block(600, 60) // 10:00–11:00
+        let slots = TimelineLayoutEngine.buildSlots(blocks: [walk, dragged], includeGaps: true)
+
+        // 11:50 for 30m runs into the walk.
+        #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 710, durationMinutes: 30, in: slots, excluding: dragged.taskID) == walk.taskID)
+        // Ending exactly at 12:00, or starting exactly at 12:45, doesn't overlap.
+        #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 690, durationMinutes: 30, in: slots, excluding: dragged.taskID) == nil)
+        #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 765, durationMinutes: 30, in: slots, excluding: dragged.taskID) == nil)
+        // Hovering over its own old slot isn't flagged.
+        #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 610, durationMinutes: 60, in: slots, excluding: dragged.taskID) == nil)
+    }
+
     @Test("New tasks default to the next quarter hour, never a time already past")
     func nextStartMinuteRoundsUp() {
         var calendar = Calendar(identifier: .gregorian)
