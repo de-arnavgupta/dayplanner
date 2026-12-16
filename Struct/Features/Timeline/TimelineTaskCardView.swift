@@ -348,6 +348,9 @@ struct TimelineTaskCardView: View {
         progress: Double
     ) -> some View {
         let isPartiallyActive = progress > 0.01 && progress < 0.99 && !block.isCompleted
+        // Not started yet (later today, or a future day): a tinted pill with the icon in the task's
+        // colour. It fills in as the task runs, so "started" and "upcoming" read apart at a glance.
+        let isUpcoming = progress <= 0.01 && !block.isCompleted
         let filledColor = style.badgeColor.opacity(block.isCompleted ? 0.55 : 0.92)
         let remainingOpacity = style.spineRemainingOpacity(colorScheme: colorScheme)
         let symbolSize: CGFloat = height >= 96 ? 18 : 16
@@ -381,6 +384,11 @@ struct TimelineTaskCardView: View {
                                 )
                             )
                             .animation(reduceMotion ? nil : .linear(duration: 1), value: progress)
+                    } else if isUpcoming {
+                        Capsule()
+                            .fill(remainingColor)
+                        Capsule()
+                            .strokeBorder(style.badgeColor.opacity(0.35), lineWidth: 1)
                     } else {
                         Capsule()
                             .fill(filledColor)
@@ -391,7 +399,7 @@ struct TimelineTaskCardView: View {
                     Image(systemName: block.iconName)
                         .font(.system(size: symbolSize, weight: .semibold))
                         .foregroundStyle(
-                            isPartiallyActive && progress < 0.5
+                            (isPartiallyActive && progress < 0.5) || isUpcoming
                                 ? style.badgeColor
                                 : style.onBadgeColor(colorScheme: colorScheme)
                         )
