@@ -376,9 +376,16 @@ struct TimelineTaskCardView: View {
                             .fill(filledColor)
                     }
 
+                    // The icon sits at the pill's middle. Until the fill passes it, it's on the pale
+                    // "remaining" tint, where a white glyph nearly disappears, so use the task color there.
                     Image(systemName: block.iconName)
                         .font(.system(size: symbolSize, weight: .semibold))
-                        .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
+                        .foregroundStyle(
+                            isPartiallyActive && progress < 0.5
+                                ? style.badgeColor
+                                : style.onBadgeColor(colorScheme: colorScheme)
+                        )
+                        .animation(reduceMotion ? nil : StructMotion.gentle, value: progress < 0.5)
                 }
                 .clipShape(Capsule())
             }
