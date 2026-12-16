@@ -232,10 +232,22 @@ struct TimelineTaskCardView: View {
                             Text(block.title)
                                 .structText(.body, weight: .semibold)
                                 .foregroundStyle(block.isCompleted ? StructTheme.inkSecondary : StructTheme.inkPrimary)
-                                // Text's own strikethrough crosses every line of a two-line title; the drawn
-                                // line it replaces crossed only the middle of the block.
-                                .strikethrough(block.isCompleted, color: StructTheme.inkSecondary)
                                 .lineLimit(2)
+                                // The line is drawn by a clear copy of the title, so it crosses every
+                                // line of a two-line title, and is revealed from the left, so ticking
+                                // a task off strikes it through rather than switching the line on.
+                                .overlay(alignment: .topLeading) {
+                                    Text(block.title)
+                                        .structText(.body, weight: .semibold)
+                                        .foregroundStyle(.clear)
+                                        .strikethrough(true, color: StructTheme.inkSecondary)
+                                        .lineLimit(2)
+                                        .mask(alignment: .leading) {
+                                            Rectangle().scaleEffect(x: block.isCompleted ? 1 : 0, anchor: .leading)
+                                        }
+                                        .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: block.isCompleted)
+                                        .accessibilityHidden(true)
+                                }
                         }
 
                         Spacer(minLength: 4)
@@ -528,14 +540,19 @@ struct TimelineTaskCardView: View {
                                 )
                             )
                             .animation(reduceMotion ? nil : .linear(duration: 1), value: progress)
-                    } else if isUpcoming {
+                    } else {
+                        // Upcoming: the pale tint. Done or past: the full colour, which pours in
+                        // from the top when the task is ticked off.
                         Capsule()
                             .fill(remainingColor)
                         Capsule()
                             .strokeBorder(style.badgeColor.opacity(0.35), lineWidth: 1)
-                    } else {
                         Capsule()
                             .fill(filledColor)
+                            .mask(alignment: .top) {
+                                Rectangle().scaleEffect(y: isUpcoming ? 0 : 1, anchor: .top)
+                            }
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.34), value: isUpcoming)
                     }
 
                     // The icon sits at the pill's middle. Until the fill passes it, it's on the pale
