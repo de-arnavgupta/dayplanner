@@ -323,7 +323,7 @@ struct InboxView: View {
         let task = PlannerTask(
             title: trimmed,
             iconName: IconSuggestionEngine.suggestSymbol(for: trimmed),
-            colorToken: preferences.defaultColorToken,
+            colorToken: preferences.colorToken(forNewTaskTitled: trimmed),
             dayKey: nil,
             startMinuteOfDay: nil,
             durationMinutes: 15

@@ -956,3 +956,21 @@ func timesFollowLocaleClock() {
     #expect(text.contains("11") == uses12Hour, "\(text)")
     #expect(text.contains("23") == !uses12Hour, "\(text)")
 }
+
+@Test("New tasks take their type's colour, a neutral when nothing matches, and the app colour when asked")
+func taskColoursFollowType() {
+    #expect(IconSuggestionEngine.suggestColorToken(for: "gym") == TaskPaletteColor.sage.rawValue)
+    #expect(IconSuggestionEngine.suggestColorToken(for: "call mom") == IconCategory.food.paletteColor.rawValue)
+    #expect(IconSuggestionEngine.suggestColorToken(for: "qzxv") == TaskPaletteColor.stone.rawValue)
+    #expect(!TaskPaletteColor.appColorChoices.contains(.stone))
+
+    let preferences = AppPreferences.shared
+    let savedMode = preferences.taskColorsByType
+    defer { preferences.taskColorsByType = savedMode }
+
+    preferences.taskColorsByType = true
+    #expect(preferences.colorToken(forNewTaskTitled: "   ") == preferences.defaultColorToken)
+    #expect(preferences.colorToken(forNewTaskTitled: "gym") == TaskPaletteColor.sage.rawValue)
+    preferences.taskColorsByType = false
+    #expect(preferences.colorToken(forNewTaskTitled: "gym") == preferences.defaultColorToken)
+}

@@ -20,8 +20,24 @@ final class AppPreferences {
         didSet { defaults.set(fontStyle.rawValue, forKey: "fontStyle") }
     }
 
+    /// The app colour: buttons, today, the + and selection. New tasks use it only when
+    /// `taskColorsByType` is off.
     var defaultColorToken: String {
         didSet { defaults.set(defaultColorToken, forKey: "defaultColorToken") }
+    }
+
+    /// New tasks take their type's colour ("gym" sage, "call mom" peach) instead of the app colour.
+    var taskColorsByType: Bool {
+        didSet { defaults.set(taskColorsByType, forKey: "taskColorsByType") }
+    }
+
+    /// The colour a new task with this title starts with.
+    /// An empty title keeps the app colour, so a new editor doesn't open grey.
+    func colorToken(forNewTaskTitled title: String) -> String {
+        guard taskColorsByType, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return defaultColorToken
+        }
+        return IconSuggestionEngine.suggestColorToken(for: title)
     }
 
     var energyMonitorEnabled: Bool {
@@ -94,6 +110,7 @@ final class AppPreferences {
         self.densityMode = TimelineDensityMode(rawValue: defaults.string(forKey: "densityMode") ?? "") ?? .full
         self.fontStyle = AppFontStyle(rawValue: defaults.string(forKey: "fontStyle") ?? "") ?? .rounded
         self.defaultColorToken = defaults.string(forKey: "defaultColorToken") ?? TaskPaletteColor.coral.rawValue
+        self.taskColorsByType = defaults.object(forKey: "taskColorsByType") as? Bool ?? true
         self.energyMonitorEnabled = defaults.object(forKey: "energyMonitorEnabled") as? Bool ?? true
 
         let storedLimit = defaults.integer(forKey: "dailyEnergyLimit")
