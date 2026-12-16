@@ -128,24 +128,30 @@ struct FocusTimerView: View {
                         // Circular Progress Ring around Task Icon
                         ZStack {
                             Circle()
+                                .inset(by: 8)
                                 .stroke(activeColor.opacity(0.18), lineWidth: 16)
-                                .frame(width: 210, height: 210)
 
                             Circle()
+                                .inset(by: 8)
                                 .trim(from: 0, to: CGFloat(max(0, min(1, progress))))
                                 .stroke(activeColor, style: StrokeStyle(lineWidth: 16, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
-                                .frame(width: 210, height: 210)
                                 // Ticks once a second; a one-second linear move makes the ring run smoothly between ticks.
                                 .animation(reduceMotion ? nil : .linear(duration: 1), value: progress)
 
                             Circle()
+                                .inset(by: 37)
                                 .fill(activeColor.opacity(0.14))
-                                .frame(width: 152, height: 152)
 
                             Image(systemName: isBreakPhase ? "cup.and.saucer.fill" : task.iconName)
                                 .font(.system(size: 46, weight: .semibold))
                                 .foregroundStyle(activeColor)
+                        }
+                        // Sized from the screen rather than a fixed 210pt: a bit over half the width,
+                        // at most 260pt, and no more than a quarter of the height so it fits in
+                        // landscape. Circles draw at the smaller side, so the ring stays round.
+                        .containerRelativeFrame([.horizontal, .vertical]) { length, axis in
+                            min(260, axis == .horizontal ? length * 0.56 : length * 0.27)
                         }
                     }
                 }
