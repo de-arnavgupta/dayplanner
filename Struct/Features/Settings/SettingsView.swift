@@ -28,6 +28,23 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                // Five groups, by what they are about: your day, how Struct looks, what it tells you,
+                // what it imports, and your data.
+                Section {
+                    DatePicker("Wake-up", selection: dayTimeBinding(\.wakeMinuteOfDay), displayedComponents: .hourAndMinute)
+                    DatePicker("Bedtime", selection: dayTimeBinding(\.sleepMinuteOfDay), displayedComponents: .hourAndMinute)
+                    Toggle("Track Energy", isOn: $preferences.energyMonitorEnabled)
+                    if preferences.energyMonitorEnabled {
+                        Stepper("Daily Energy Limit: \(preferences.dailyEnergyLimit)", value: $preferences.dailyEnergyLimit, in: 30...250, step: 10)
+                    }
+                } header: {
+                    Text("Day")
+                } footer: {
+                    Text(preferences.energyMonitorEnabled
+                        ? "Rise & Shine and Wind Down move to match your wake-up and bedtime. You can still plan a task outside them; Struct points it out. Energy adds up what a day's tasks take and give back, against your daily limit."
+                        : "Rise & Shine and Wind Down move to match your wake-up and bedtime. You can still plan a task outside them; Struct points it out.")
+                }
+
                 Section {
                     Picker("App Color", selection: $preferences.defaultColorToken) {
                         ForEach(TaskPaletteColor.appColorChoices) { palette in
@@ -48,15 +65,6 @@ struct SettingsView: View {
                                 Text("Colors you picked yourself are replaced. Calendar items and your wake-up and bedtime keep theirs. You can undo this right after.")
                             }
                     }
-                } header: {
-                    Text("Colors")
-                } footer: {
-                    Text(preferences.taskColorsByType
-                        ? "The app color is used for buttons and today. New tasks take their type's color, such as green for exercise and blue for work; you can still pick one in the task."
-                        : "New tasks use the app color.")
-                }
-
-                Section("Customization") {
                     Picker("Timeline Layout", selection: $preferences.densityMode) {
                         ForEach(TimelineDensityMode.allCases) { mode in
                             Text(mode.displayName).tag(mode)
@@ -68,9 +76,6 @@ struct SettingsView: View {
                             Text(style.displayName).tag(style)
                         }
                     }
-
-                    Toggle("Sound Effects", isOn: $audioHaptics.soundEffectsEnabled)
-                    Toggle("Haptic Feedback", isOn: $audioHaptics.hapticsEnabled)
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("App Icon")
@@ -122,24 +127,19 @@ struct SettingsView: View {
                         }
                     }
                     .padding(.vertical, 4)
-                }
-
-                Section {
-                    DatePicker("Wake-up", selection: dayTimeBinding(\.wakeMinuteOfDay), displayedComponents: .hourAndMinute)
-                    DatePicker("Bedtime", selection: dayTimeBinding(\.sleepMinuteOfDay), displayedComponents: .hourAndMinute)
                 } header: {
-                    Text("Your Day")
+                    Text("Look")
                 } footer: {
-                    Text("Rise & Shine and Wind Down move to match. You can still plan a task outside them; Struct points it out.")
+                    Text(preferences.taskColorsByType
+                        ? "The app color is used for buttons and today. New tasks take their type's color, such as green for exercise and blue for work; you can still pick one in the task."
+                        : "New tasks use the app color.")
                 }
 
-                Section("Planning & Energy") {
-                    Toggle("Energy Monitor", isOn: $preferences.energyMonitorEnabled)
-                    if preferences.energyMonitorEnabled {
-                        Stepper("Daily Energy Limit: \(preferences.dailyEnergyLimit) pts", value: $preferences.dailyEnergyLimit, in: 30...250, step: 10)
-                    }
+                Section("Alerts") {
                     Toggle("Morning Planning Reminder", isOn: $preferences.morningPlanningEnabled)
                     Toggle("Remind Me About 4+ Overdue Tasks", isOn: $preferences.overdueNudgeEnabled)
+                    Toggle("Sound Effects", isOn: $audioHaptics.soundEffectsEnabled)
+                    Toggle("Haptic Feedback", isOn: $audioHaptics.hapticsEnabled)
                 }
 
                 Section {
@@ -185,7 +185,7 @@ struct SettingsView: View {
                     }
                     .disabled(isSyncing)
                 } header: {
-                    Text("Apple Integrations")
+                    Text("Calendars")
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         if let deniedAccessSource {
@@ -243,19 +243,17 @@ struct SettingsView: View {
                             }
                         }
                     }
+
+                    Button("Show the Welcome Tour Again") {
+                        preferences.hasCompletedOnboarding = false
+                    }
                 } header: {
-                    Text("Backups & Data")
+                    Text("Data")
                 } footer: {
                     if let backupStatus {
                         Text(backupStatus)
                     } else if !backups.isEmpty {
                         Text("Restoring replaces your current tasks. Struct asks first and keeps a copy.")
-                    }
-                }
-
-                Section("Setup") {
-                    Button("Show the Welcome Tour Again") {
-                        preferences.hasCompletedOnboarding = false
                     }
                 }
 
@@ -323,19 +321,11 @@ struct SettingsView: View {
     }
 
     private func recolorTasksByType() {
-        let tasks = fetchAllTasks().filter { !$0.isExternal && !$0.isBookendAnchor }
-        let changes = tasks.compactMap { task -> (PlannerTask, String)? in
-            let token = IconSuggestionEngine.suggestColorToken(for: task.title)
-            return token == task.colorToken ? nil : (task, token)
+        if TaskRecoloring.recolor(fetchAllTasks(), in: modelContext) > 0 {
+            AudioHapticEngine.shared.playSelectionTick()
         }
-        guard !changes.isEmpty else { return }
-        UndoCenter.shared.record(
-            changes.count == 1 ? "Recolored 1 task" : "Recolored \(changes.count) tasks",
-            before: changes.map(\.0)
-        )
-        for (task, token) in changes { task.colorToken = token }
-        try? modelContext.save()
-        AudioHapticEngine.shared.playSelectionTick()
+        // Asked for here, so the timeline has no reason to offer it again.
+        preferences.hasOfferedRecolor = true
     }
 
     private func fetchAllTasks() -> [PlannerTask] {

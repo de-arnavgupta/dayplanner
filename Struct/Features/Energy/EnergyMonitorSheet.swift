@@ -28,45 +28,52 @@ struct EnergyMonitorSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 18) {
-                    VStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 12) {
                         Gauge(value: min(Double(summary.dailyLimit), Double(summary.netUsedPoints)), in: 0...Double(summary.dailyLimit)) {
-                            Text("Daily Energy Load")
+                            Text("Energy Used Today")
                                 .structText(.headline, weight: .bold)
                         } currentValueLabel: {
-                            Text("\(summary.netUsedPoints) / \(summary.dailyLimit) pts")
+                            Text("\(summary.netUsedPoints) of \(summary.dailyLimit)")
                                 .structText(.title3, weight: .bold, monospacedDigits: true)
                         }
                         .gaugeStyle(.accessoryLinearCapacity)
                         .tint(summary.isOverloaded ? StructTheme.destructiveRed : TaskPaletteColor.sage.baseColor)
 
+                        // How the number is reached, so "0 of 100" beside a recharge isn't a riddle.
                         if summary.isOverloaded {
-                            Label("Today exceeds your energy budget. Consider adding a recharging break or moving a block to Inbox.", systemImage: "exclamationmark.triangle.fill")
+                            Label("Today takes more than your daily limit. Add a break, or move a task to the Inbox.", systemImage: "exclamationmark.triangle.fill")
                                 .structText(.caption, weight: .medium)
                                 .foregroundStyle(StructTheme.destructiveRed)
+                        } else if draining.isEmpty && recharging.isEmpty {
+                            Text("No task today has an energy level. New tasks get one from their type, such as work or exercise; set it for any task under Energy.")
+                                .structText(.caption)
+                                .foregroundStyle(StructTheme.inkSecondary)
                         } else {
-                            Text("Drained: \(summary.drainedPoints) pts · Recharged: +\(summary.rechargedPoints) pts")
+                            Text("Tasks that take effort use energy; breaks and rest give it back. Today's tasks use \(summary.drainedPoints) and give back \(summary.rechargedPoints), which leaves \(summary.netUsedPoints) of your \(summary.dailyLimit) used.")
                                 .structText(.caption, monospacedDigits: true)
                                 .foregroundStyle(StructTheme.inkSecondary)
                         }
 
-                        Stepper("Daily Limit: \(preferences.dailyEnergyLimit) pts", value: $preferences.dailyEnergyLimit, in: 30...250, step: 10)
-                            .structText(.subheadline, weight: .medium)
+                        Text("Your daily limit is set in Settings, under Day.")
+                            .structText(.caption)
+                            .foregroundStyle(StructTheme.inkTertiary)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(18)
                     .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 20, style: .continuous))
 
                     if !draining.isEmpty {
-                        energyBreakdownSection(title: "Draining Blocks", blocks: draining, isRecharge: false)
+                        energyBreakdownSection(title: "Uses Energy", blocks: draining, isRecharge: false)
                     }
 
                     if !recharging.isEmpty {
-                        energyBreakdownSection(title: "Recharging Blocks", blocks: recharging, isRecharge: true)
+                        energyBreakdownSection(title: "Gives Energy Back", blocks: recharging, isRecharge: true)
                     }
                 }
                 .padding(18)
             }
             .background(StructTheme.paperCanvas.ignoresSafeArea())
-            .navigationTitle("Energy Monitor")
+            .navigationTitle("Energy")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -84,9 +91,9 @@ struct EnergyMonitorSheet: View {
 
             ForEach(blocks) { block in
                 HStack(spacing: 12) {
-                    Circle()
+                    Capsule()
                         .fill(TaskColorStyle(token: block.colorToken).badgeColor)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 28, height: 36)
                         .overlay {
                             Image(systemName: block.iconName)
                                 .font(.system(size: 12, weight: .semibold))

@@ -1069,3 +1069,40 @@ func dayWindowFollowsAnchors() {
 func swimIcon() {
     #expect(IconSuggestionEngine.suggestSymbol(for: "swim") == "figure.pool.swim")
 }
+
+@Test("A new task's type gives it a starting energy level; unknown titles stay neutral")
+func energyFollowsType() {
+    #expect(IconSuggestionEngine.suggestEnergyImpact(for: "gym") == .rechargingLow)
+    #expect(IconSuggestionEngine.suggestEnergyImpact(for: "team standup") == .drainingMedium)
+    #expect(IconSuggestionEngine.suggestEnergyImpact(for: "qwertyuiop") == .neutral)
+    #expect(IconSuggestionEngine.suggestEnergyImpact(for: "") == .neutral)
+}
+
+@MainActor
+@Test("Recoloring by type skips calendar items, day markers and tasks already the right color")
+func recolorChanges() {
+    let gym = PlannerTask(title: "gym", colorToken: TaskPaletteColor.coral.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 480, durationMinutes: 60)
+    let already = PlannerTask(title: "gym", colorToken: IconSuggestionEngine.suggestColorToken(for: "gym"), dayKey: "2026-12-16", startMinuteOfDay: 600, durationMinutes: 60)
+    let marker = PlannerTask(title: "Rise & Shine", colorToken: TaskPaletteColor.butter.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 390, durationMinutes: 30, isBookendAnchor: true)
+    let event = PlannerTask(title: "gym", colorToken: TaskPaletteColor.coral.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 700, durationMinutes: 60)
+    event.externalSource = .appleCalendar
+
+    let changes = TaskRecoloring.changes(in: [gym, already, marker, event])
+    #expect(changes.count == 1)
+    #expect(changes.first?.task.id == gym.id)
+    #expect(changes.first?.token == IconSuggestionEngine.suggestColorToken(for: "gym"))
+}
+
+@Test("The Inbox plan sheet opens on the next quarter hour")
+func planSheetStartsAhead() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9, minute: 7, second: 30))!
+    let next = InboxPlanSheet.nextQuarterHour(after: now, calendar: calendar)
+    #expect(calendar.component(.hour, from: next) == 9)
+    #expect(calendar.component(.minute, from: next) == 15)
+    #expect(calendar.component(.second, from: next) == 0)
+    // On the quarter hour it moves to the next one, so the time is always ahead.
+    let onTheDot = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9, minute: 45))!
+    #expect(calendar.component(.minute, from: InboxPlanSheet.nextQuarterHour(after: onTheDot, calendar: calendar)) == 0)
+}

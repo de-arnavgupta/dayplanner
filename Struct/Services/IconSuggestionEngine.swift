@@ -32,6 +32,20 @@ nonisolated enum IconCategory: String, CaseIterable, Identifiable, Sendable {
         case .creative: .plum
         }
     }
+
+    /// The energy a new task of this type starts with, so the day's energy shows something before
+    /// anyone has set a level by hand. Work and chores take some; movement, meals and rest give some
+    /// back. It is a starting guess, changed in the task.
+    var defaultEnergyImpact: EnergyImpact {
+        switch self {
+        case .routines: .neutral
+        case .work: .drainingMedium
+        case .wellness: .rechargingLow
+        case .home: .drainingLow
+        case .food: .rechargingLow
+        case .creative: .drainingLow
+        }
+    }
 }
 
 nonisolated enum IconSuggestionEngine {
@@ -94,6 +108,10 @@ nonisolated enum IconSuggestionEngine {
 
     /// The colour for a new task with this title: its type's colour, or the neutral stone when the
     /// title matches no type.
+    nonisolated static func suggestEnergyImpact(for title: String) -> EnergyImpact {
+        suggestion(for: title)?.category.defaultEnergyImpact ?? .neutral
+    }
+
     nonisolated static func suggestColorToken(for title: String) -> String {
         (suggestion(for: title)?.category.paletteColor ?? .stone).rawValue
     }

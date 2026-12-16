@@ -40,6 +40,16 @@ final class AppPreferences {
         return IconSuggestionEngine.suggestColorToken(for: title)
     }
 
+    /// The energy level a new task with this title starts with: its type's, while energy is on.
+    func energyImpact(forNewTaskTitled title: String) -> EnergyImpact {
+        energyMonitorEnabled ? IconSuggestionEngine.suggestEnergyImpact(for: title) : .neutral
+    }
+
+    /// Set once the timeline has offered to recolour older tasks by type, whatever the answer.
+    var hasOfferedRecolor: Bool {
+        didSet { defaults.set(hasOfferedRecolor, forKey: "hasOfferedRecolor") }
+    }
+
     var energyMonitorEnabled: Bool {
         didSet { defaults.set(energyMonitorEnabled, forKey: "energyMonitorEnabled") }
     }
@@ -111,6 +121,7 @@ final class AppPreferences {
         self.fontStyle = AppFontStyle(rawValue: defaults.string(forKey: "fontStyle") ?? "") ?? .rounded
         self.defaultColorToken = defaults.string(forKey: "defaultColorToken") ?? TaskPaletteColor.coral.rawValue
         self.taskColorsByType = defaults.object(forKey: "taskColorsByType") as? Bool ?? true
+        self.hasOfferedRecolor = defaults.bool(forKey: "hasOfferedRecolor")
         self.energyMonitorEnabled = defaults.object(forKey: "energyMonitorEnabled") as? Bool ?? true
 
         let storedLimit = defaults.integer(forKey: "dailyEnergyLimit")
