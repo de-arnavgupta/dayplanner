@@ -768,6 +768,26 @@ struct StructDomainTests {
         #expect(abs(minute - 610) <= 1)
     }
 
+    @Test("The focus countdown keeps time from its deadline, through pauses and time away")
+    func focusCountdownKeepsDeadline() {
+        let start = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        var countdown = FocusCountdown(seconds: 900, startingAt: start)
+        #expect(countdown.remainingSeconds(at: start) == 900)
+        // Half a second in still reads 15:00, and 30s away in the background counts.
+        #expect(countdown.remainingSeconds(at: start + 0.5) == 900)
+        #expect(countdown.remainingSeconds(at: start + 30) == 870)
+
+        countdown.pause(at: start + 30)
+        #expect(!countdown.isRunning)
+        #expect(countdown.remainingSeconds(at: start + 500) == 870)
+
+        countdown.resume(at: start + 500)
+        #expect(countdown.remainingSeconds(at: start + 510) == 860)
+        #expect(!countdown.isFinished(at: start + 1369))
+        #expect(countdown.isFinished(at: start + 1370))
+        #expect(countdown.remainingSeconds(at: start + 2000) == 0)
+    }
+
     @Test("New tasks default to the next quarter hour, never a time already past")
     func nextStartMinuteRoundsUp() {
         var calendar = Calendar(identifier: .gregorian)
