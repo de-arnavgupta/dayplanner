@@ -63,6 +63,7 @@ struct EnergyMonitorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .confirmationToolbarButton()
                 }
             }
         }
