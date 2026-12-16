@@ -181,7 +181,8 @@ struct InboxView: View {
 
     private func inboxRow(_ task: PlannerTask) -> some View {
                         let style = TaskColorStyle(token: task.colorToken)
-                        return HStack(spacing: 12) {
+                        // The row is a button, so the list highlights it on touch like any other row.
+                        return Button { onEditTask(task) } label: { HStack(spacing: 12) {
                             Image(systemName: task.iconName)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.white)
@@ -191,13 +192,14 @@ struct InboxView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(task.title)
                                     .font(.body.weight(.medium))
-                                    .foregroundStyle(task.isCompleted ? .secondary : .primary)
+                                    // Explicit ink: inside a button, .primary would take the tint.
+                                    .foregroundStyle(task.isCompleted ? StructTheme.inkSecondary : StructTheme.inkPrimary)
                                     .strikethrough(task.isCompleted)
 
                                 if !task.sortedSubtasks.isEmpty {
                                     Text("\(task.sortedSubtasks.count) subtasks")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(StructTheme.inkSecondary)
                                 }
                             }
 
@@ -217,15 +219,19 @@ struct InboxView: View {
                                 Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
                                     .font(.title3)
                                     .foregroundStyle(task.isCompleted ? style.badgeColor : Color(uiColor: .tertiaryLabel))
+                                    // 44pt to touch, without making the row taller.
+                                    .contentShape(.circle.inset(by: -10))
                             }
-                            .buttonStyle(.plain)
+                            // Borderless keeps it a separate target inside the row's button.
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(task.isCompleted ? "Mark incomplete" : "Mark complete")
                         }
                         .contentShape(Rectangle())
-                        .tapAndLongPressDrag(
-                            onTap: { onEditTask(task) },
+                        }
+                        .gesture(LongPressDragRecognizer(
                             onDragChanged: { location in onDragTask(task, location) },
                             onDragEnded: onDragTaskEnded
-                        )
+                        ))
                         .swipeActions(edge: .leading, allowsFullSwipe: true) {
                             Button {
                                 StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
