@@ -206,8 +206,11 @@ struct TimelineDayView: View {
                         // line would cut through the task's icon and title, and the active card already
                         // shows the moment through its progress fill, red start time and "remaining" label.
                         let nowIsInsideTask = blocks.contains { nowMinute >= $0.startMinute && nowMinute < $0.endMinute }
+                        // The line runs beneath the rows (so it passes behind a free-time label); only the dot sits on top.
                         if let liveY, !nowIsInsideTask {
-                            currentTimeIndicator(yOffset: liveY + dragCoordinator.timelineContentTopPadding)
+                            currentTimeIndicator(yOffset: liveY + dragCoordinator.timelineContentTopPadding, part: .line)
+                                .zIndex(-1)
+                            currentTimeIndicator(yOffset: liveY + dragCoordinator.timelineContentTopPadding, part: .dot)
                                 .zIndex(2)
                         }
 
@@ -307,13 +310,16 @@ struct TimelineDayView: View {
         return lineY >= currentScrollY + 24 && lineY <= currentScrollY + viewportHeight - 120
     }
 
-    private func currentTimeIndicator(yOffset: CGFloat) -> some View {
+    private enum NowIndicatorPart { case dot, line }
+
+    private func currentTimeIndicator(yOffset: CGFloat, part: NowIndicatorPart) -> some View {
         let leadingX: CGFloat = preferences.densityMode == .minimal ? 29 : 87
         return HStack(spacing: 0) {
             Spacer().frame(width: leadingX)
             Circle()
                 .fill(StructTheme.liveIndicator)
                 .frame(width: 10, height: 10)
+                .opacity(part == .dot ? 1 : 0)
             Rectangle()
                 .fill(
                     LinearGradient(
@@ -323,6 +329,7 @@ struct TimelineDayView: View {
                     )
                 )
                 .frame(height: 1.5)
+                .opacity(part == .line ? 1 : 0)
         }
         .padding(.trailing, 18)
         .offset(y: max(4, yOffset - 5))
