@@ -55,6 +55,7 @@ struct IconPickerSheet: View {
             .navigationTitle("Choose Icon")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: "Search icons or activities")
+            .scrollDismissesKeyboard(.immediately)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

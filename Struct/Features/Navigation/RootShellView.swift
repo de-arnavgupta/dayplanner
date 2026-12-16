@@ -64,6 +64,10 @@ struct RootShellView: View {
     @State private var rootBottomInset: CGFloat = 0
     @State private var isPressingFAB = false
     @State private var isInboxDragInFlight = false
+    @Namespace private var chromeNamespace
+    @State private var isKeyboardVisible = false
+    /// The day a task was just saved to, so the timeline can move there once the editor closes.
+    @State private var savedTaskDayKey: String?
 
     private var preferences: AppPreferences { .shared }
     private var plusFABTip: DragPlusFABTip { DragPlusFABTip() }
@@ -113,8 +117,10 @@ struct RootShellView: View {
             dragCoordinator.rootGlobalFrame = newFrame
         }
         .environment(\.appFontStyle, preferences.fontStyle)
-        .sheet(item: $editorPresentation) { presentation in
-            TaskEditorSheet(presentation: presentation)
+        .sheet(item: $editorPresentation, onDismiss: followSavedTask) { presentation in
+            TaskEditorSheet(presentation: presentation) { dayKey in
+                savedTaskDayKey = dayKey
+            }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
@@ -560,6 +566,10 @@ struct RootShellView: View {
                 }
                 .tint(accent)
             }
+            // Today is a text action: its own capsule, apart from the symbol buttons.
+            if #available(iOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
         }
 
         ToolbarItemGroup(placement: .topBarTrailing) {
@@ -637,22 +647,17 @@ struct RootShellView: View {
             showMonthCalendarSheet = true
         } label: {
             HStack(spacing: 5) {
-                Group {
-                    if perspective == .daily {
-                        Text("\(selectedDate.formatted(.dateTime.day())) \(selectedDate.formatted(.dateTime.month(.wide))) ")
-                            .foregroundStyle(StructTheme.inkPrimary)
-                        + Text(selectedDate.formatted(.dateTime.year()))
-                            .foregroundStyle(accent)
-                    } else {
-                        Text("\(selectedDate.formatted(.dateTime.month(.wide))) ")
-                            .foregroundStyle(StructTheme.inkPrimary)
-                        + Text(selectedDate.formatted(.dateTime.year()))
-                            .foregroundStyle(accent)
-                    }
-                }
-                .font(.title3.weight(.bold))
-                .lineLimit(1)
-                .fixedSize()
+                // One formatted run per part (no deprecated Text +): the date in ink, the year in the accent.
+                // Abbreviated month so Today, energy and ••• still fit beside it on narrow phones.
+                let datePart = perspective == .daily
+                    ? selectedDate.formatted(.dateTime.day().month(.abbreviated))
+                    : selectedDate.formatted(.dateTime.month(.wide))
+                Text("\(Text(datePart).foregroundStyle(StructTheme.inkPrimary)) \(Text(selectedDate.formatted(.dateTime.year())).foregroundStyle(accent))")
+                    .font(.title3.weight(.bold))
+                    .lineLimit(1)
+                    // A toolbar title gets only the leftover width and would truncate to "…",
+                    // so it keeps its size; the short month is what leaves room for the actions.
+                    .fixedSize()
 
                 Image(systemName: "chevron.down")
                     .font(.footnote.weight(.bold))
@@ -684,32 +689,68 @@ struct RootShellView: View {
                     .padding(.bottom, 8)
                 }
             } else {
-                // Tabs and + on one row at the bottom, where the system tab bar sat.
+                // Tabs and + on one row at the bottom, where the system tab bar sat. It steps aside
+                // while the keyboard is up (as system tab bars do) instead of riding on top of it.
                 VStack {
                     Spacer()
-                    AdaptiveGlassContainer(spacing: 10) {
-                        HStack(spacing: 10) {
-                            StructTabBar(
-                                selection: $selectedTab,
-                                displayedTab: displayedTab,
-                                dragCoordinator: dragCoordinator,
-                                accent: TaskColorStyle(token: preferences.defaultColorToken).badgeColor
-                            )
-                            // Settings has nothing to add to; the + keeps its place so the bar doesn't jump.
-                            let showsFAB = selectedTab != .settings || dragCoordinator.isDragging
-                            floatingActionFAB
-                                .opacity(showsFAB ? 1 : 0)
-                                .allowsHitTesting(showsFAB)
-                                .accessibilityHidden(!showsFAB)
+                    if !isKeyboardVisible || dragCoordinator.isDragging {
+                        AdaptiveGlassContainer(spacing: 10) {
+                            HStack(spacing: 10) {
+                                StructTabBar(
+                                    selection: $selectedTab,
+                                    displayedTab: displayedTab,
+                                    dragCoordinator: dragCoordinator,
+                                    accent: TaskColorStyle(token: preferences.defaultColorToken).badgeColor
+                                )
+                                // Settings has nothing to add to. The + is removed rather than faded (Liquid
+                                // Glass ignores .opacity), and an empty slot keeps its place so the bar doesn't jump.
+                                if showsFAB {
+                                    floatingActionFAB
+                                        .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                                } else {
+                                    Color.clear
+                                        .frame(width: StructTabBar.height, height: StructTabBar.height)
+                                        .accessibilityHidden(true)
+                                }
+                            }
                         }
+                        .animation(reduceMotion ? .easeInOut(duration: 0.16) : StructMotion.snappy, value: showsFAB)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, rootBottomInset > 0 ? max(8, rootBottomInset - 13) : 12)
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, rootBottomInset > 0 ? max(8, rootBottomInset - 13) : 12)
                 }
                 .ignoresSafeArea(.container, edges: .bottom)
                 .ignoresSafeArea(.keyboard)
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { isKeyboardVisible = true }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { isKeyboardVisible = false }
+                }
             }
         }
+    }
+
+    /// After the editor closes, show the day a task was just saved to if it's not the one on screen,
+    /// so "gym tomorrow" doesn't seem to vanish. Inbox saves stay put: no tab jump.
+    private func followSavedTask() {
+        defer { savedTaskDayKey = nil }
+        guard selectedTab == .timeline,
+              let key = savedTaskDayKey,
+              key != DayKeyFormatter.string(from: selectedDate),
+              let day = DayKeyFormatter.date(from: key) else { return }
+        let target = Calendar.current.startOfDay(for: day)
+        dateTransitionForward = target >= selectedDate
+        StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+            selectedDate = target
+        }
+    }
+
+    /// Whether the + is on the bar: everywhere but Settings, and always while something is dragged
+    /// (it turns into the trash).
+    private var showsFAB: Bool {
+        selectedTab != .settings || dragCoordinator.isDragging
     }
 
     private var floatingActionFAB: some View {
@@ -729,6 +770,8 @@ struct RootShellView: View {
                     .scaleEffect(hoveringTrash ? 1.16 : 1.0)
                     .frame(width: fabSize + (hoveringTrash ? 8 : 0), height: fabSize + (hoveringTrash ? 8 : 0))
                     .glassEffect(.regular.tint(fabColor).interactive(), in: .circle)
+                    // Inside the bar's glass container, coming and going melts into the tab capsule.
+                    .glassEffectID("fab", in: chromeNamespace)
             } else {
                 ZStack {
                     Circle()
@@ -756,6 +799,10 @@ struct RootShellView: View {
             proxy.frame(in: .global)
         } action: { newFrame in
             dragCoordinator.fabTrashFrame = newFrame
+        }
+        .onDisappear {
+            // No + on screen, so no trash to drop on.
+            dragCoordinator.fabTrashFrame = .zero
         }
         .onTapGesture {
             createTaskFromPlus()

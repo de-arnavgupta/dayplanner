@@ -12,6 +12,7 @@ struct InboxView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var isCaptureFocused: Bool
     @Environment(\.floatingChromeClearance) private var floatingChromeClearance
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
@@ -38,8 +39,17 @@ struct InboxView: View {
                         Image(systemName: "tray.and.arrow.down.fill")
                             .foregroundStyle(accent)
                         TextField("Quick capture to Inbox…", text: $quickCaptureText)
-                            .submitLabel(.done)
-                            .onSubmit { quickAdd() }
+                            .focused($isCaptureFocused)
+                            // "Next": the field stays ready for the next idea. An empty Return puts it away.
+                            .submitLabel(.next)
+                            .onSubmit {
+                                if quickCaptureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    isCaptureFocused = false
+                                } else {
+                                    quickAdd()
+                                    isCaptureFocused = true
+                                }
+                            }
 
                         if !quickCaptureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Button {
@@ -74,7 +84,10 @@ struct InboxView: View {
                 completedSection(accent: accent)
             }
             .listStyle(.insetGrouped)
+            // Swipe the list down to put the keyboard away.
+            .scrollDismissesKeyboard(.interactively)
             .animation(reduceMotion ? nil : StructMotion.snappy, value: completedTasks.map(\.id))
+            .animation(reduceMotion ? nil : StructMotion.snappy, value: openTasks.map(\.id))
             .contentMargins(.bottom, floatingChromeClearance, for: .scrollContent)
             // Same warm canvas as the timeline so tabs don't jump between backgrounds.
             .scrollContentBackground(.hidden)
@@ -256,6 +269,7 @@ struct InboxView: View {
         modelContext.insert(task)
         try? modelContext.save()
         quickCaptureText = ""
-        AudioHapticEngine.shared.playCompletionFeedback()
+        // Capturing isn't finishing anything: a light tick, not the completion chime.
+        AudioHapticEngine.shared.playSelectionTick()
     }
 }

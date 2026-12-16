@@ -12,6 +12,8 @@ private enum TaskScheduleMode: String, CaseIterable, Identifiable {
 
 struct TaskEditorSheet: View {
     let presentation: TaskEditorPresentation
+    /// Called after a save with the day the task landed on (nil for the Inbox), so the timeline can follow it.
+    var onSaved: ((_ dayKey: String?) -> Void)? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -53,7 +55,13 @@ struct TaskEditorSheet: View {
     @State private var showFocusCover = false
     @State private var hasLoaded = false
     @State private var detectedParse: ParsedTaskDetails?
-    @FocusState private var isTitleFocused: Bool
+    /// The parse the person waved away with ×. A different parse (after more typing) shows again.
+    @State private var dismissedParse: ParsedTaskDetails?
+    /// One focus state for every field, so the keyboard's Done can release any of them.
+    enum EditorField: Hashable {
+        case title, newSubtask, subtask(UUID), notes
+    }
+    @FocusState private var focusedField: EditorField?
     /// Snapshot of the draft right after loading, to tell whether Cancel would throw edits away.
     @State private var initialDraftSignature = ""
     @State private var showDiscardConfirmation = false
@@ -74,8 +82,9 @@ struct TaskEditorSheet: View {
 
             ScrollView {
                 VStack(spacing: 14) {
-                    if let parsed = detectedParse, parsed.hasAnyMatch {
+                    if let parsed = pendingParse {
                         nlpBanner(parsed: parsed, accent: style.badgeColor)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                     }
 
                     if showColorTray {
@@ -108,7 +117,10 @@ struct TaskEditorSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
                 .padding(.bottom, 24)
+                .animation(reduceMotion ? .easeInOut(duration: 0.16) : StructMotion.snappy, value: pendingParse)
             }
+            // Swipe the content down to put the keyboard away, as in Mail and Notes.
+            .scrollDismissesKeyboard(.interactively)
             .background(StructTheme.paperCanvas)
         }
         .background(StructTheme.paperCanvas.ignoresSafeArea())
@@ -156,17 +168,12 @@ struct TaskEditorSheet: View {
         }
         .onAppear {
             loadInitialValuesIfNeeded()
-        }
-        .task {
-            // Snapshot after the load has settled (colour sync runs in onChange), so only real edits count.
-            try? await Task.sleep(for: .milliseconds(150))
+            // Snapshot straight after loading, so only real edits count. The colour onChange can't
+            // move it: loading sets customColor from the same token, so the hex already matches.
             initialDraftSignature = draftSignature
-        }
-        .task {
             // New tasks start with the keyboard up on the title, like a quick-capture field.
-            guard editingTask == nil else { return }
-            try? await Task.sleep(for: .milliseconds(350))
-            isTitleFocused = true
+            // Focusing here (not after a delay) means the first keystrokes land.
+            if editingTask == nil { focusedField = .title }
         }
         .onChange(of: title) { _, newValue in
             if !userManuallyPickedIcon && editingTask == nil {
@@ -267,7 +274,9 @@ struct TaskEditorSheet: View {
                     .font(.title3.weight(.bold))
                     .foregroundStyle(headerTextColor)
                     .submitLabel(.done)
-                    .focused($isTitleFocused)
+                    .focused($focusedField, equals: .title)
+                    // Ink cursor on the task-colour band, not system blue.
+                    .tint(headerTextColor)
                 }
 
                 if let existing = editingTask {
@@ -334,6 +343,18 @@ struct TaskEditorSheet: View {
     }
 
     private var headerScheduleSubtitle: String {
+        // While a parse is pending, preview what Add will save.
+        if let parsed = pendingParse {
+            var parts: [String] = []
+            if let offset = parsed.dayOffset {
+                parts.append(offset == 1 ? "Tomorrow" : "Today")
+            }
+            let startMin = parsed.startMinute ?? DayKeyFormatter.minuteOfDay(from: startTime)
+            let duration = parsed.durationMinutes ?? Int(durationMinutes)
+            let endMin = min(1440, startMin + duration)
+            parts.append("\(DayKeyFormatter.formatTime(minuteOfDay: startMin))–\(DayKeyFormatter.formatTime(minuteOfDay: endMin)) (\(DayKeyFormatter.formatDuration(minutes: duration)))")
+            return parts.joined(separator: " · ")
+        }
         switch scheduleMode {
         case .inbox:
             return "Inbox · Unscheduled"
@@ -348,24 +369,54 @@ struct TaskEditorSheet: View {
 
     // MARK: - NLP Suggestion Chip
 
+    /// The times found in a new task's title that Add will use, unless dismissed.
+    private var pendingParse: ParsedTaskDetails? {
+        guard editingTask == nil, let parsed = detectedParse, parsed.hasAnyMatch, parsed != dismissedParse else { return nil }
+        return parsed
+    }
+
+    /// Shows what was read from the title. Add uses it as is; Apply just shows it in the form first,
+    /// and × keeps the title exactly as typed.
     private func nlpBanner(parsed: ParsedTaskDetails, accent: Color) -> some View {
-        Button {
-            applyParsedDetails(parsed)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "wand.and.stars")
-                Text(nlpSummaryText(for: parsed))
-                Spacer(minLength: 0)
-                Text("Apply")
-                    .fontWeight(.bold)
+        HStack(spacing: 8) {
+            Button {
+                applyParsedDetails(parsed)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "wand.and.stars")
+                        .foregroundStyle(accent)
+                    Text(nlpSummaryText(for: parsed))
+                        .foregroundStyle(StructTheme.inkPrimary)
+                    Spacer(minLength: 0)
+                    Text("Apply")
+                        .fontWeight(.bold)
+                        .foregroundStyle(accent)
+                }
+                .contentShape(.rect)
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(accent)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(accent.opacity(0.14), in: .rect(cornerRadius: 14, style: .continuous))
+            .buttonStyle(.plain)
+
+            Button {
+                AudioHapticEngine.shared.playSelectionTick()
+                dismissedParse = parsed
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(StructTheme.inkSecondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Ignore detected time")
         }
-        .buttonStyle(.plain)
+        .font(.caption.weight(.semibold))
+        .padding(.leading, 14)
+        .frame(minHeight: 44)
+        .background(accent.opacity(0.18), in: .rect(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(accent.opacity(0.35), lineWidth: 1)
+        )
     }
 
     // MARK: - Color Tray
@@ -686,6 +737,7 @@ struct TaskEditorSheet: View {
                     ))
                     .font(.subheadline)
                     .foregroundStyle(StructTheme.inkPrimary)
+                    .focused($focusedField, equals: .subtask(item.id))
 
                     Button {
                         subtaskDrafts.remove(at: index)
@@ -704,7 +756,13 @@ struct TaskEditorSheet: View {
 
                 TextField("Add Subtask", text: $newSubtaskTitle)
                     .font(.subheadline)
-                    .onSubmit { appendNewSubtask() }
+                    .focused($focusedField, equals: .newSubtask)
+                    .submitLabel(.next)
+                    .onSubmit {
+                        // Stay in the field so a list of subtasks can be typed in one go.
+                        appendNewSubtask()
+                        focusedField = .newSubtask
+                    }
 
                 if !newSubtaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button {
@@ -731,6 +789,7 @@ struct TaskEditorSheet: View {
                 }
                 TextEditor(text: $notes)
                     .font(.subheadline)
+                    .focused($focusedField, equals: .notes)
                     .frame(minHeight: 74)
                     .scrollContentBackground(.hidden)
             }
@@ -763,6 +822,12 @@ struct TaskEditorSheet: View {
         let isEmptyTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         // Ink on the coloured bar reads in both modes; the band is always a mid-tone task colour.
         let barInk = Color(red: 0.12, green: 0.10, blue: 0.10)
+
+        ToolbarItemGroup(placement: .keyboard) {
+            Spacer()
+            Button("Done") { focusedField = nil }
+                .fontWeight(.semibold)
+        }
 
         ToolbarItem(placement: .cancellationAction) {
             Button("Cancel") {
@@ -837,9 +902,14 @@ struct TaskEditorSheet: View {
         return parts.joined(separator: " · ")
     }
 
-    private func applyParsedDetails(_ parsed: ParsedTaskDetails) {
-        AudioHapticEngine.shared.playSelectionTick()
+    private func applyParsedDetails(_ parsed: ParsedTaskDetails, playsTick: Bool = true) {
+        if playsTick { AudioHapticEngine.shared.playSelectionTick() }
         title = parsed.cleanedTitle
+        // Suggest the icon from the cleaned title too ("tomorrow" shouldn't make it a sunrise).
+        // Set it here as well as in onChange(title), which runs too late for a save in the same tap.
+        if !userManuallyPickedIcon {
+            iconName = IconSuggestionEngine.suggestSymbol(for: parsed.cleanedTitle)
+        }
         if let offset = parsed.dayOffset,
            let newDate = Calendar.current.date(byAdding: .day, value: offset, to: Calendar.current.startOfDay(for: Date())) {
             selectedDate = newDate
@@ -910,6 +980,15 @@ struct TaskEditorSheet: View {
     }
 
     private func saveAndDismiss() {
+        // Add takes the times read from the title, so "gym 6pm tomorrow" doesn't need Apply first.
+        if TaskTitleParser.shouldAutoApply(
+            parse: detectedParse,
+            isDismissed: detectedParse == dismissedParse,
+            isEditing: editingTask != nil
+        ), let parsed = detectedParse {
+            applyParsedDetails(parsed, playsTick: false)
+        }
+
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty else { return }
 
@@ -956,6 +1035,7 @@ struct TaskEditorSheet: View {
         }
         try? modelContext.save()
         AudioHapticEngine.shared.playCompletionFeedback()
+        onSaved?(targetDayKey)
         dismiss()
     }
 

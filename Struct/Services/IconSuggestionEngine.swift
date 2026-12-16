@@ -36,7 +36,7 @@ nonisolated enum IconSuggestionEngine {
         CuratedIcon(symbol: "book.fill", label: "Read / Study", category: .work, keywords: ["study", "read", "book", "exam", "homework", "chapter", "notes"]),
         CuratedIcon(symbol: "pencil.and.outline", label: "Write", category: .work, keywords: ["write", "essay", "journal", "draft", "blog"]),
         CuratedIcon(symbol: "envelope.fill", label: "Email", category: .work, keywords: ["email", "inbox", "mail", "reply", "messages"]),
-        CuratedIcon(symbol: "video.fill", label: "Call / Meeting", category: .work, keywords: ["meeting", "zoom", "call", "sync", "standup", "interview"]),
+        CuratedIcon(symbol: "video.fill", label: "Call / Meeting", category: .work, keywords: ["meeting", "zoom", "video call", "facetime", "teams", "sync", "standup", "interview"]),
         CuratedIcon(symbol: "graduationcap.fill", label: "Class / Lecture", category: .work, keywords: ["class", "lecture", "school", "university", "course"]),
         CuratedIcon(symbol: "checklist", label: "Checklist", category: .work, keywords: ["todo", "tasks", "admin", "organize", "list"]),
         CuratedIcon(symbol: "dollarsign.circle.fill", label: "Finance", category: .work, keywords: ["pay", "bill", "rent", "bank", "budget", "tax", "invoice"]),
@@ -83,21 +83,36 @@ nonisolated enum IconSuggestionEngine {
             .filter { !$0.isEmpty }
 
         // 1. Direct keyword & substring match (instant, deterministic)
-        var bestExact: (symbol: String, score: Int)?
+        // On a tie, the keyword that comes later in the title wins: in "Call the dentist" the later
+        // word names what the task is about, the first is just how it gets done.
+        var bestExact: (symbol: String, score: Int, lastMatch: Int)?
         for item in catalog {
             var score = 0
+            var lastMatch = -1
             for keyword in item.keywords {
+                let matched: Bool
                 if trimmed == keyword {
                     score += 10
+                    matched = true
                 } else if tokens.contains(keyword) {
                     score += 6
+                    matched = true
                 } else if trimmed.contains(keyword) {
                     score += 3
+                    matched = true
+                } else {
+                    matched = false
+                }
+                if matched, let range = trimmed.range(of: keyword) {
+                    lastMatch = max(lastMatch, trimmed.distance(from: trimmed.startIndex, to: range.lowerBound))
                 }
             }
-            if score > (bestExact?.score ?? 0) {
-                bestExact = (item.symbol, score)
+            guard score > 0 else { continue }
+            if let best = bestExact,
+               score < best.score || (score == best.score && lastMatch <= best.lastMatch) {
+                continue
             }
+            bestExact = (item.symbol, score, lastMatch)
         }
         if let bestExact, bestExact.score > 0 {
             return bestExact.symbol

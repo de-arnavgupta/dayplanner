@@ -109,6 +109,25 @@ struct StructDomainTests {
         #expect(IconSuggestionEngine.suggestSymbol(for: "Team video meeting") == "video.fill")
     }
 
+    @Test("Add takes times read from a new task's title unless dismissed")
+    func parseAutoApply() {
+        let parse = TaskTitleParser.parse("gym 6pm 1h tomorrow")
+        #expect(parse?.startMinute == 18 * 60)
+        #expect(TaskTitleParser.shouldAutoApply(parse: parse, isDismissed: false, isEditing: false))
+        #expect(!TaskTitleParser.shouldAutoApply(parse: parse, isDismissed: true, isEditing: false))
+        #expect(!TaskTitleParser.shouldAutoApply(parse: parse, isDismissed: false, isEditing: true))
+        #expect(!TaskTitleParser.shouldAutoApply(parse: TaskTitleParser.parse("gym"), isDismissed: false, isEditing: false))
+    }
+
+    @Test("A plain call is a phone call, and ties go to what the task is about")
+    func iconCallsAndTies() {
+        #expect(IconSuggestionEngine.suggestSymbol(for: "call mom") == "phone.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "Call the bank") == "dollarsign.circle.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "Call the dentist") == "pills.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "zoom video call with team") == "video.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "FaceTime grandma") == "video.fill")
+    }
+
     @Test("Recurring tasks track per-day completion and exclusions independently")
     @MainActor
     func recurringTaskLifecycle() throws {
@@ -721,6 +740,32 @@ struct StructDomainTests {
         #expect(SpatialDragCoordinator.dropMinute(rawMinute: 1260, originalStartMinute: 1262) == 1262)
         #expect(SpatialDragCoordinator.dropMinute(rawMinute: 1266, originalStartMinute: 1262) == 1265)
         #expect(SpatialDragCoordinator.dropMinute(rawMinute: 1263, originalStartMinute: nil) == 1265)
+    }
+
+    @Test("Free time opens to about a minute per point while dragging")
+    func gapsExpandForDrag() {
+        #expect(TimelineLayoutEngine.gapHeight(durationMinutes: 600) == 116)
+        #expect(TimelineLayoutEngine.gapHeight(durationMinutes: 600, expandedForDrag: true) == 600)
+        #expect(TimelineLayoutEngine.gapHeight(durationMinutes: 20, expandedForDrag: true) == 46)
+        #expect(TimelineLayoutEngine.gapHeight(durationMinutes: 1000, expandedForDrag: true) == TimelineLayoutEngine.dragGapMaxHeight)
+
+        func block(_ start: Int, _ duration: Int) -> TimelineRenderBlock {
+            TimelineRenderBlock(
+                id: UUID(), taskID: UUID(), title: "t", notes: "",
+                iconName: "book.fill", colorToken: "sky",
+                startMinute: start, durationMinutes: duration,
+                isCompleted: false, isBookendAnchor: false, isExternal: false,
+                energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+                height: TimelineLayoutEngine.cardHeight(durationMinutes: duration, visibleSubtasksCount: 0)
+            )
+        }
+        // 9:00-10:00, then free until 20:00: ten hours.
+        let blocks = [block(540, 60), block(1200, 60)]
+        let open = TimelineLayoutEngine.buildSlots(blocks: blocks, expandedForDrag: true)
+        let gapTop = TimelineLayoutEngine.yOffset(forStartMinute: 600, in: open)!
+        // Ten points into the open gap is ten minutes in, not ~50.
+        let minute = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: gapTop + 10, in: open, stepMinutes: 1)
+        #expect(abs(minute - 610) <= 1)
     }
 
     @Test("New tasks default to the next quarter hour, never a time already past")

@@ -31,11 +31,18 @@ struct TimelineDayView: View {
         let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: date, calendar: calendar)
         // Rows are laid out from these estimates; positions (now, drop marker, drag aim) use the
         // heights the rows were actually drawn at, so they line up with what's on screen.
+        // While something is dragged, free time opens up to true scale so the drop can be aimed to
+        // the minute (see TimelineLayoutEngine.gapHeight).
+        let includeGaps = preferences.densityMode != .minimal
+        let isExpandedForDrag = dragCoordinator.isDragging && includeGaps
         let layoutSlots = TimelineLayoutEngine.buildSlots(
             blocks: blocks,
-            includeGaps: preferences.densityMode != .minimal
+            includeGaps: includeGaps,
+            expandedForDrag: isExpandedForDrag
         )
-        let slots = TimelineLayoutEngine.applyingMeasuredHeights(layoutSlots, measuredRowHeights)
+        let slots = TimelineLayoutEngine.applyingMeasuredHeights(
+            layoutSlots, measuredRowHeights, measuringGaps: !isExpandedForDrag
+        )
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         VStack(spacing: 0) {
@@ -219,6 +226,7 @@ struct TimelineDayView: View {
                             }
                             .padding(.top, dragCoordinator.timelineContentTopPadding)
                             .padding(.bottom, 120)
+                            .animation(reduceMotion ? nil : StructMotion.gentle, value: isExpandedForDrag)
                         }
 
                         // The now marker (dot, tick, bold time) is drawn by the gap row or active card that
@@ -254,6 +262,29 @@ struct TimelineDayView: View {
                 }
                 .onChange(of: slots) { _, newSlots in
                     dragCoordinator.currentSlots = newSlots
+                }
+                .onChange(of: isExpandedForDrag) { _, expanded in
+                    // Free time opening or closing changes every row's position. Keep the minute under
+                    // the finger where it is on screen by moving the scroll position with it.
+                    let resting = TimelineLayoutEngine.applyingMeasuredHeights(
+                        TimelineLayoutEngine.buildSlots(blocks: blocks, includeGaps: true, expandedForDrag: false),
+                        measuredRowHeights, measuringGaps: false
+                    )
+                    let open = TimelineLayoutEngine.buildSlots(blocks: blocks, includeGaps: true, expandedForDrag: true)
+                    let (from, to) = expanded ? (resting, open) : (open, resting)
+                    if !expanded {
+                        // The gap measurements were taken while open; let them be measured afresh.
+                        for case .gap(let gap) in open { measuredRowHeights[gap.id] = nil }
+                    }
+                    let anchor = expanded ? dragCoordinator.minuteUnderFinger(in: from) : dragCoordinator.lastFingerMinute
+                    guard let anchor,
+                          let oldY = TimelineLayoutEngine.yOffset(forExactMinute: anchor, in: from),
+                          let newY = TimelineLayoutEngine.yOffset(forExactMinute: anchor, in: to),
+                          abs(newY - oldY) > 0.5 else { return }
+                    let target = max(0, dragCoordinator.timelineScrollOffsetY + (newY - oldY))
+                    StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                        scrollPosition.scrollTo(y: target)
+                    }
                 }
                 .onChange(of: dayKey) { _, _ in
                     didAutoScrollToNow = false
