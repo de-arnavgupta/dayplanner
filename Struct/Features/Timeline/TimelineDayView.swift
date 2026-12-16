@@ -195,6 +195,7 @@ struct TimelineDayView: View {
                                             accentColor: accent,
                                             elapsedFraction: Self.elapsedFraction(of: gap, relation: relation, nowSecond: nowSecond),
                                             nowMinute: isToday ? nowMinute : nil,
+                                            showsNowTime: !dragCoordinator.isDragging,
                                             onTapGap: { onTapGap(gap) }
                                         )
                                     }
@@ -214,8 +215,13 @@ struct TimelineDayView: View {
                             } ?? dragCoordinator.timelineContentTopPadding
                             // Draw the marker exactly where the task will land (the snapped minute),
                             // so what the user sees is what they get on release.
+                            let previewDuration = max(15, dragCoordinator.draggedTaskDurationMinutes ?? 15)
+                            let endY = TimelineLayoutEngine.yOffset(forMinute: min(1440, snappedMinute + previewDuration), in: slots).map {
+                                $0 + dragCoordinator.timelineContentTopPadding
+                            } ?? snappedY
                             dropPreviewIndicator(
                                 yOffset: snappedY,
+                                endYOffset: endY,
                                 minute: snappedMinute,
                                 accent: accent
                             )
@@ -314,7 +320,7 @@ struct TimelineDayView: View {
         }
     }
 
-    private func dropPreviewIndicator(yOffset: CGFloat, minute: Int, accent: Color) -> some View {
+    private func dropPreviewIndicator(yOffset: CGFloat, endYOffset: CGFloat, minute: Int, accent: Color) -> some View {
         let isMinimal = preferences.densityMode == .minimal
         let duration = max(15, dragCoordinator.draggedTaskDurationMinutes ?? 15)
         let endMinute = min(1440, minute + duration)
@@ -347,6 +353,8 @@ struct TimelineDayView: View {
                 Text("\(DayKeyFormatter.formatTime(minuteOfDay: minute))–\(DayKeyFormatter.formatTime(minuteOfDay: endMinute))")
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(payloadAccent)
+                    .padding(.horizontal, 4)
+                    .background(StructTheme.paperCanvas, in: .rect(cornerRadius: 4))
 
                 Rectangle()
                     .fill(payloadAccent.opacity(0.45))
@@ -356,6 +364,29 @@ struct TimelineDayView: View {
         .padding(.leading, isMinimal ? 10 : 8)
         .padding(.trailing, 16)
         .offset(y: max(6, yOffset - 20))
+        .background(alignment: .topLeading) {
+            // The landing slot: a hollow capsule as long as the task on the spine, with the end time
+            // in the time column, so the whole block's placement is visible before letting go.
+            let outlineHeight = max(40, endYOffset - yOffset)
+            HStack(alignment: .top, spacing: 8) {
+                if !isMinimal {
+                    Text(DayKeyFormatter.formatTime(minuteOfDay: endMinute))
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(payloadAccent)
+                        .frame(width: 46, alignment: .trailing)
+                        .offset(y: outlineHeight - 8)
+                        .opacity(endYOffset - yOffset > 44 ? 1 : 0)
+                }
+                Capsule()
+                    .strokeBorder(payloadAccent.opacity(0.9), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                    .background(Capsule().fill(payloadAccent.opacity(0.10)))
+                    .frame(width: 40, height: outlineHeight)
+                    .frame(width: 44)
+            }
+            .padding(.leading, isMinimal ? 10 : 8)
+            .offset(y: max(6, yOffset - 20) + 20)
+            .animation(reduceMotion ? nil : StructMotion.snappy, value: outlineHeight)
+        }
         .allowsHitTesting(false)
     }
 
