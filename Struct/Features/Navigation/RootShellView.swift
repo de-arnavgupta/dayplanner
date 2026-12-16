@@ -368,7 +368,13 @@ struct RootShellView: View {
             dragCoordinator.updateDrag(
                 to: location,
                 onSwitchDay: switchDayDuringDrag,
-                onOpenInbox: {},
+                // Resting on the Inbox tab after the timeline has opened brings the Inbox back,
+                // with the task still held.
+                onOpenInbox: {
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                        isInboxDragInFlight = false
+                    }
+                },
                 onOpenTimeline: {
                     StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
                         perspective = .daily
@@ -514,6 +520,12 @@ struct RootShellView: View {
                                 selectedDate = day
                                 perspective = .daily
                             }
+                        },
+                        onShiftWeek: { delta in
+                            guard let moved = Calendar.current.date(byAdding: .day, value: 7 * delta, to: selectedDate) else { return }
+                            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                                selectedDate = moved
+                            }
                         }
                     )
                     .transition(.opacity)
@@ -527,6 +539,13 @@ struct RootShellView: View {
                             StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
                                 selectedDate = day
                                 perspective = .daily
+                            }
+                        },
+                        // The toolbar already names the month, so the grid doesn't repeat it; its
+                        // arrows move the date the toolbar shows.
+                        onShiftMonth: { delta in
+                            if let moved = Calendar.current.date(byAdding: .month, value: delta, to: selectedDate) {
+                                selectedDate = moved
                             }
                         }
                     )
@@ -724,14 +743,10 @@ struct RootShellView: View {
                                     accent: TaskColorStyle(token: preferences.defaultColorToken).badgeColor
                                 )
                                 // Settings has nothing to add to. The + is removed rather than faded (Liquid
-                                // Glass ignores .opacity), and an empty slot keeps its place so the bar doesn't jump.
+                                // Glass ignores .opacity), and the bar widens into the space it leaves.
                                 if showsFAB {
                                     floatingActionFAB
                                         .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
-                                } else {
-                                    Color.clear
-                                        .frame(width: StructTabBar.height, height: StructTabBar.height)
-                                        .accessibilityHidden(true)
                                 }
                             }
                         }
@@ -739,6 +754,24 @@ struct RootShellView: View {
                         .padding(.horizontal, 20)
                         .padding(.bottom, rootBottomInset > 0 ? max(8, rootBottomInset - 13) : 12)
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                // Content scrolls under the glass bar and stayed readable through it, colliding with
+                // the tab labels. It now fades into the page colour before it gets there.
+                .background(alignment: .bottom) {
+                    if !isKeyboardVisible {
+                        LinearGradient(
+                            stops: [
+                                .init(color: StructTheme.paperCanvas.opacity(0), location: 0),
+                                .init(color: StructTheme.paperCanvas.opacity(0.92), location: 0.45),
+                                .init(color: StructTheme.paperCanvas, location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: StructTabBar.height + 76)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                     }
                 }
                 .ignoresSafeArea(.container, edges: .bottom)

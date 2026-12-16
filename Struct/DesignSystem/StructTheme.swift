@@ -68,7 +68,7 @@ enum TaskPaletteColor: String, CaseIterable, Codable, Identifiable, Sendable {
         case .lavender: "9386CF"
         case .clay: "B68E71"
         case .plum: "B974A4"
-        case .stone: "A39A8F"
+        case .stone: "B89F86"
         }
     }
 

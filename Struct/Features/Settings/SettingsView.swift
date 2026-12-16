@@ -124,13 +124,22 @@ struct SettingsView: View {
                     .padding(.vertical, 4)
                 }
 
+                Section {
+                    DatePicker("Wake-up", selection: dayTimeBinding(\.wakeMinuteOfDay), displayedComponents: .hourAndMinute)
+                    DatePicker("Bedtime", selection: dayTimeBinding(\.sleepMinuteOfDay), displayedComponents: .hourAndMinute)
+                } header: {
+                    Text("Your Day")
+                } footer: {
+                    Text("Rise & Shine and Wind Down move to match. Drops on the timeline stay between them; to plan outside them on one day, move that day's Rise & Shine or Wind Down.")
+                }
+
                 Section("Planning & Energy") {
                     Toggle("Energy Monitor", isOn: $preferences.energyMonitorEnabled)
                     if preferences.energyMonitorEnabled {
                         Stepper("Daily Energy Limit: \(preferences.dailyEnergyLimit) pts", value: $preferences.dailyEnergyLimit, in: 30...250, step: 10)
                     }
                     Toggle("Morning Planning Reminder", isOn: $preferences.morningPlanningEnabled)
-                    Toggle("Overdue Nudge (>3 unfinished)", isOn: $preferences.overdueNudgeEnabled)
+                    Toggle("Remind Me About 4+ Overdue Tasks", isOn: $preferences.overdueNudgeEnabled)
                 }
 
                 Section {
@@ -190,14 +199,14 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Button("Export Data as JSON") {
+                    Button("Export My Data") {
                         if let data = try? BackupExportService.makeExportData(from: fetchAllTasks()) {
                             exportDocument = PlannerBackupDocument(data: data)
                             showExporter = true
                         }
                     }
 
-                    Button("Create Local Backup Now") {
+                    Button("Back Up Now") {
                         createBackupNow()
                     }
 
@@ -206,7 +215,15 @@ struct SettingsView: View {
                             Button {
                                 pendingRestoreURL = url
                             } label: {
-                                Label(BackupExportService.displayName(for: url), systemImage: "clock.arrow.circlepath")
+                                // Restoring replaces every task, so these rows don't look like the plain
+                                // actions above them: ink text, with what a tap does spelled out.
+                                HStack {
+                                    Label(BackupExportService.displayName(for: url), systemImage: "clock.arrow.circlepath")
+                                        .foregroundStyle(StructTheme.inkPrimary)
+                                    Spacer()
+                                    Text("Restore")
+                                        .foregroundStyle(StructTheme.destructiveRed)
+                                }
                             }
                             .accessibilityHint("Restores this backup after asking for confirmation")
                             .confirmationDialog(
@@ -232,12 +249,12 @@ struct SettingsView: View {
                     if let backupStatus {
                         Text(backupStatus)
                     } else if !backups.isEmpty {
-                        Text("Tap a backup to restore it.")
+                        Text("Restoring replaces your current tasks. Struct asks first and keeps a copy.")
                     }
                 }
 
                 Section("Setup") {
-                    Button("Replay Onboarding Flow") {
+                    Button("Show the Welcome Tour Again") {
                         preferences.hasCompletedOnboarding = false
                     }
                 }
@@ -276,6 +293,35 @@ struct SettingsView: View {
 
     /// Settings only needs every task to export or back up, so it reads them then instead of
     /// keeping a live query of the whole store open (and redrawing on every change).
+    /// Wake-up or bedtime as a time of day. Changing one moves the daily Rise & Shine or Wind Down
+    /// with it, so the timeline and the setting can't disagree.
+    private func dayTimeBinding(_ keyPath: ReferenceWritableKeyPath<AppPreferences, Int>) -> Binding<Date> {
+        Binding(
+            get: {
+                Calendar.current.date(
+                    bySettingHour: preferences[keyPath: keyPath] / 60 % 24,
+                    minute: preferences[keyPath: keyPath] % 60,
+                    second: 0,
+                    of: Date()
+                ) ?? Date()
+            },
+            set: { newValue in
+                preferences[keyPath: keyPath] = DayKeyFormatter.minuteOfDay(from: newValue)
+                let wake = preferences.wakeMinuteOfDay
+                let sleep = DayWindow.normalizedSleepMinute(wake: wake, sleep: preferences.sleepMinuteOfDay)
+                preferences.sleepMinuteOfDay = sleep
+                for anchor in fetchAllTasks() where anchor.isBookendAnchor {
+                    if (anchor.startMinuteOfDay ?? 0) < 720 {
+                        anchor.startMinuteOfDay = wake
+                    } else {
+                        anchor.startMinuteOfDay = DayWindow.windDownStartMinute(wake: wake, sleep: sleep)
+                    }
+                }
+                try? modelContext.save()
+            }
+        )
+    }
+
     private func recolorTasksByType() {
         let tasks = fetchAllTasks().filter { !$0.isExternal && !$0.isBookendAnchor }
         let changes = tasks.compactMap { task -> (PlannerTask, String)? in

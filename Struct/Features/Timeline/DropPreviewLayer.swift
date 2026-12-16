@@ -82,8 +82,8 @@ struct DropPreviewLayer: View {
                     if let edge = dragCoordinator.dayWindowEdge {
                         Label(
                             edge == .sleep
-                                ? "Bedtime \(DayKeyFormatter.formatTime(minuteOfDay: preferences.sleepMinuteOfDay))"
-                                : "Wake-up \(DayKeyFormatter.formatTime(minuteOfDay: preferences.wakeMinuteOfDay))",
+                                ? "Bedtime \(DayKeyFormatter.formatTime(minuteOfDay: dragCoordinator.dayWindow.sleep % 1440))"
+                                : "Wake-up \(DayKeyFormatter.formatTime(minuteOfDay: dragCoordinator.dayWindow.wake))",
                             systemImage: edge == .sleep ? "moon.fill" : "sunrise.fill"
                         )
                         .font(.caption2.weight(.bold))

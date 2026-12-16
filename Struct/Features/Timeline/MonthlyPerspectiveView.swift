@@ -4,6 +4,9 @@ struct MonthlyPerspectiveView: View {
     let anchorDate: Date
     let allTasks: [PlannerTask]
     let onSelectDay: (Date) -> Void
+    /// Set when the screen around this grid already shows the month: the grid then leaves its own
+    /// title out and its arrows ask the owner to move by a month.
+    var onShiftMonth: ((Int) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var displayedMonthOffset = 0
@@ -23,17 +26,19 @@ struct MonthlyPerspectiveView: View {
         ScrollView {
             VStack(spacing: 16) {
                 HStack {
-                    let year = Text(firstOfMonth.formatted(.dateTime.year())).foregroundStyle(accent.readable())
-                    Text("\(firstOfMonth.formatted(.dateTime.month(.wide))) \(year)")
-                        .foregroundStyle(StructTheme.inkPrimary)
-                        .font(.title3.weight(.bold))
+                    if onShiftMonth == nil {
+                        let year = Text(firstOfMonth.formatted(.dateTime.year())).foregroundStyle(accent.readable())
+                        Text("\(firstOfMonth.formatted(.dateTime.month(.wide))) \(year)")
+                            .foregroundStyle(StructTheme.inkPrimary)
+                            .font(.title3.weight(.bold))
+                    }
 
                     Spacer()
 
                     HStack(spacing: 0) {
                         Button {
                             AudioHapticEngine.shared.playSelectionTick()
-                            displayedMonthOffset -= 1
+                            if let onShiftMonth { onShiftMonth(-1) } else { displayedMonthOffset -= 1 }
                         } label: {
                             Image(systemName: "chevron.left")
                                 .font(.body.weight(.semibold))
@@ -45,7 +50,7 @@ struct MonthlyPerspectiveView: View {
 
                         Button {
                             AudioHapticEngine.shared.playSelectionTick()
-                            displayedMonthOffset += 1
+                            if let onShiftMonth { onShiftMonth(1) } else { displayedMonthOffset += 1 }
                         } label: {
                             Image(systemName: "chevron.right")
                                 .font(.body.weight(.semibold))
@@ -180,9 +185,13 @@ struct MonthCalendarSheet: View {
                     } label: {
                         Image(systemName: "xmark")
                     }
+                    // A plain close, not the accent: in coral it read as a delete.
+                    .tint(StructTheme.inkPrimary)
                     .accessibilityLabel("Close")
                 }
             }
+            .navigationTitle("Go to Date")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

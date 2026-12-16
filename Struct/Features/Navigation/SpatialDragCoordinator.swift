@@ -383,8 +383,15 @@ final class SpatialDragCoordinator {
                     try? await Task.sleep(for: .milliseconds(600))
                     guard !Task.isCancelled else { return }
                     self.setIfChanged(\.isHoveringInboxTab, false)
-                    self.isInboxRevealedForTimelineDrag = true
-                    self.currentTarget = .inbox
+                    if self.isDraggingFromInbox {
+                        // An Inbox task that had opened the timeline goes back to being dragged
+                        // inside the Inbox; letting go there leaves it where it was.
+                        self.isTimelineRevealedForInboxDrag = false
+                        self.currentTarget = .none
+                    } else {
+                        self.isInboxRevealedForTimelineDrag = true
+                        self.currentTarget = .inbox
+                    }
                     AudioHapticEngine.shared.playPickupFeedback()
                     onOpenInbox()
                 }
@@ -466,12 +473,12 @@ final class SpatialDragCoordinator {
             let rawSnapped = Self.dropMinute(rawMinute: rawMinute, originalStartMinute: originalStartMinute)
             // A soft limit: the drop stops at wake-up and at bedtime minus the task's length, rather
             // than letting a task land while you sleep. A firmer tap marks the moment it stops.
-            let preferences = AppPreferences.shared
+            let window = dayWindow
             let (snapped, edge) = Self.clampToDayWindow(
                 minute: rawSnapped,
                 durationMinutes: draggedTaskDurationMinutes ?? 15,
-                wakeMinute: preferences.wakeMinuteOfDay,
-                sleepMinute: preferences.sleepMinuteOfDay
+                wakeMinute: window.wake,
+                sleepMinute: window.sleep
             )
             if edge != dayWindowEdge {
                 setIfChanged(\.dayWindowEdge, edge)
@@ -529,6 +536,41 @@ final class SpatialDragCoordinator {
             }
         }
         return nil
+    }
+
+    /// The limits for drops on the day being shown.
+    var dayWindow: (wake: Int, sleep: Int) {
+        let preferences = AppPreferences.shared
+        return Self.dayWindow(
+            in: currentSlots,
+            draggedTaskID: draggedTaskID,
+            fallbackWake: preferences.wakeMinuteOfDay,
+            fallbackSleep: preferences.sleepMinuteOfDay
+        )
+    }
+
+    /// A day's waking window comes from where its own Rise & Shine and Wind Down sit, so moving
+    /// Rise & Shine to 6:30 opens the morning from 6:30. A day without them uses the times from
+    /// Settings. The anchors themselves can be dragged anywhere: they define the window.
+    nonisolated static func dayWindow(
+        in slots: [TimelineSlot],
+        draggedTaskID: UUID?,
+        fallbackWake: Int,
+        fallbackSleep: Int
+    ) -> (wake: Int, sleep: Int) {
+        var morning: Int?
+        var evening: Int?
+        for slot in slots {
+            guard case .task(let block) = slot, block.isBookendAnchor else { continue }
+            if block.taskID == draggedTaskID { return (0, 1440) }
+            if block.startMinute < 720 {
+                morning = min(morning ?? block.startMinute, block.startMinute)
+            } else {
+                // Wind Down starts at bedtime; the day's tasks end where it begins.
+                evening = max(evening ?? block.startMinute, block.startMinute)
+            }
+        }
+        return (morning ?? fallbackWake, evening ?? fallbackSleep)
     }
 
     /// Keeps a drop between wake-up and bedtime: the task starts no earlier than `wakeMinute` and ends
