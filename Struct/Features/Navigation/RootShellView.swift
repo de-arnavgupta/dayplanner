@@ -368,7 +368,13 @@ struct RootShellView: View {
             dragCoordinator.updateDrag(
                 to: location,
                 onSwitchDay: switchDayDuringDrag,
-                onOpenInbox: {},
+                // Resting on the Inbox tab after the timeline has opened brings the Inbox back,
+                // with the task still held.
+                onOpenInbox: {
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                        isInboxDragInFlight = false
+                    }
+                },
                 onOpenTimeline: {
                     StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
                         perspective = .daily
@@ -513,6 +519,12 @@ struct RootShellView: View {
                             StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
                                 selectedDate = day
                                 perspective = .daily
+                            }
+                        },
+                        onShiftWeek: { delta in
+                            guard let moved = Calendar.current.date(byAdding: .day, value: 7 * delta, to: selectedDate) else { return }
+                            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                                selectedDate = moved
                             }
                         }
                     )

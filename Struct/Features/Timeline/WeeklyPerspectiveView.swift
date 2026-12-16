@@ -5,7 +5,10 @@ struct WeeklyPerspectiveView: View {
     let anchorDate: Date
     let allTasks: [PlannerTask]
     let onSelectDay: (Date) -> Void
+    /// A sideways swipe asks for the next (+1) or previous (-1) week.
+    var onShiftWeek: (Int) -> Void = { _ in }
 
+    @State private var lastShiftForward = true
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.floatingChromeClearance) private var floatingChromeClearance
     /// The task shown in the bottom card and ringed on its spine. Cards page through the week's tasks
@@ -28,6 +31,7 @@ struct WeeklyPerspectiveView: View {
         let items = weekItems(days: days)
 
         VStack(spacing: 0) {
+          VStack(spacing: 0) {
             dayHeaderStrip(days: days, accent: accent)
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
@@ -61,11 +65,31 @@ struct WeeklyPerspectiveView: View {
                     .padding(.bottom, 16)
                 }
 
+            }
+          }
+          // The week slides in from the side it was swiped from.
+          .id(weekStart)
+          .transition(reduceMotion ? .opacity : .push(from: lastShiftForward ? .trailing : .leading))
+          .contentShape(.rect)
+          // Swipe sideways for the next or previous week. Mostly-vertical drags stay with the scroll.
+          .simultaneousGesture(
+              DragGesture(minimumDistance: 30)
+                  .onEnded { value in
+                      let dx = value.translation.width, dy = value.translation.height
+                      guard abs(dx) > 70, abs(dx) > abs(dy) * 1.6 else { return }
+                      lastShiftForward = dx < 0
+                      AudioHapticEngine.shared.playSelectionTick()
+                      onShiftWeek(dx < 0 ? 1 : -1)
+                  }
+          )
+
+            if !items.isEmpty {
                 previewPager(items: items)
                     .padding(.top, 8)
                     .padding(.bottom, 8 + floatingChromeClearance)
             }
         }
+        .clipped()
         .onAppear {
             if selectedItemID == nil { selectedItemID = defaultItemID(days: days) }
         }
