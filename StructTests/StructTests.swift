@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
 @testable import Struct
 
@@ -337,6 +338,15 @@ struct StructDomainTests {
         #expect(loaded.upcomingBlocks.first?.title == "Architecture Spec")
         #expect(loaded.inboxItems.first?.id == inboxID)
         #expect(loaded.dailyEnergyUsed == 35)
+
+        // The same content with only a new timestamp isn't written again (no widget reload);
+        // a real change is.
+        var sameContent = snapshot
+        sameContent.updatedAt = Date(timeIntervalSince1970: 1_765_000_900)
+        #expect(!WidgetSnapshotStore.save(sameContent))
+        var changed = snapshot
+        changed.dailyEnergyUsed = 40
+        #expect(WidgetSnapshotStore.save(changed))
     }
 
     @Test("PendingIntentActionStore consumes queued intent deep links once")
@@ -833,6 +843,37 @@ struct StructDomainTests {
 
         task.deleteRecurring(.entireSeries, on: monday, in: context, calendar: calendar)
         #expect(try context.fetch(FetchDescriptor<PlannerTask>()).isEmpty)
+    }
+
+    @Test("A timeline row ticks only while now is inside it")
+    func rowScheduleTicksOnlyInsideItsSpan() {
+        let base = Date(timeIntervalSinceReferenceDate: 0)
+        let schedule = RowSpanSchedule(start: base + 600, end: base + 660)
+        // Before it starts: now, then the start, then every 15s to the end, then nothing.
+        let entries = Array(schedule.entries(from: base, mode: .normal).prefix(20))
+        #expect(entries == [base, base + 600, base + 615, base + 630, base + 645, base + 660])
+        // Already over: a single entry and no more ticks.
+        #expect(Array(schedule.entries(from: base + 900, mode: .normal).prefix(5)) == [base + 900])
+    }
+
+    @Test("Calendar dots show each day's task colours once, leaving out bookends")
+    func dotColorTokensPerDay() {
+        let calendar = Calendar(identifier: .gregorian)
+        let monday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 12))!
+        let tuesday = calendar.date(byAdding: .day, value: 1, to: monday)!
+        let mondayKey = DayKeyFormatter.string(from: monday, calendar: calendar)
+        let tuesdayKey = DayKeyFormatter.string(from: tuesday, calendar: calendar)
+
+        let tasks = [
+            PlannerTask(title: "a", colorToken: "coral", dayKey: mondayKey, startMinuteOfDay: 540),
+            PlannerTask(title: "b", colorToken: "coral", dayKey: mondayKey, startMinuteOfDay: 600),
+            PlannerTask(title: "c", colorToken: "sky", dayKey: tuesdayKey, startMinuteOfDay: 600),
+            PlannerTask(title: "daily", colorToken: "sage", dayKey: mondayKey, startMinuteOfDay: 480, recurrence: .daily),
+            PlannerTask(title: "wake", colorToken: "butter", dayKey: mondayKey, startMinuteOfDay: 420, isBookendAnchor: true, recurrence: .daily)
+        ]
+        let dots = TimelineLayoutEngine.dotColorTokens(for: [monday, tuesday], tasks: tasks, calendar: calendar)
+        #expect(dots[mondayKey] == ["coral", "sage"])
+        #expect(dots[tuesdayKey] == ["sky", "sage"])
     }
 
     @Test("New tasks default to the next quarter hour, never a time already past")

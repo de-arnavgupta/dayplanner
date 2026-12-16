@@ -68,25 +68,37 @@ struct RootShellView: View {
     @State private var isKeyboardVisible = false
     /// The day a task was just saved to, so the timeline can move there once the editor closes.
     @State private var savedTaskDayKey: String?
+    @State private var syncTask: Task<Void, Never>?
+    @State private var pastIncompleteCount = 0
+    /// When calendars and reminders were last imported, so returning to the app re-imports at most
+    /// every ten minutes.
+    @State private var lastExternalImport: Date?
 
     private var preferences: AppPreferences { .shared }
     private var plusFABTip: DragPlusFABTip { DragPlusFABTip() }
 
-    private var taskSyncSignature: Int {
-        var hasher = Hasher()
-        hasher.combine(allTasks.count)
-        for task in allTasks {
-            hasher.combine(task.id)
-            hasher.combine(task.title)
-            hasher.combine(task.dayKey)
-            hasher.combine(task.startMinuteOfDay)
-            hasher.combine(task.durationMinutes)
-            hasher.combine(task.isCompleted)
-            hasher.combine(task.completedDayKeys)
-            hasher.combine(task.isAllDay)
-            hasher.combine(task.isHiddenLocally)
+    /// Saves come in bursts (a drop, then a reorder, then a save): widgets, Spotlight and alerts are
+    /// synced once a burst settles, not after every save.
+    private func scheduleSync() {
+        syncTask?.cancel()
+        syncTask = Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            refreshPastIncompleteCount()
+            syncWidgetAndSpotlight()
+            await NotificationScheduler.shared.syncNotifications(
+                for: allTasks,
+                morningPlanningEnabled: preferences.morningPlanningEnabled,
+                overdueNudgeEnabled: preferences.overdueNudgeEnabled
+            )
         }
-        return hasher.finalize()
+    }
+
+    /// The Replan badge doesn't need to be exact on every redraw: it's counted after saves and when
+    /// the app comes back.
+    private func refreshPastIncompleteCount() {
+        let count = TimelineLayoutEngine.pastIncompleteTasks(from: allTasks).count
+        if count != pastIncompleteCount { pastIncompleteCount = count }
     }
 
     var body: some View {
@@ -194,18 +206,14 @@ struct RootShellView: View {
             TaskDeduplicator.removeDuplicates(in: modelContext)
             reconcilePendingWidgetToggles()
             await refreshExternalAndNotifications()
+            refreshPastIncompleteCount()
             syncWidgetAndSpotlight()
             BackupExportService.writeDailyBackupIfNeeded(tasks: allTasks, retentionCount: preferences.backupRetentionCount)
         }
-        .onChange(of: taskSyncSignature) { _, _ in
-            syncWidgetAndSpotlight()
-            Task {
-                await NotificationScheduler.shared.syncNotifications(
-                    for: allTasks,
-                    morningPlanningEnabled: preferences.morningPlanningEnabled,
-                    overdueNudgeEnabled: preferences.overdueNudgeEnabled
-                )
-            }
+        // Every change to tasks is saved, so a save is the signal to sync. This replaced hashing
+        // every field of every task on each redraw of the shell to spot changes.
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
+            scheduleSync()
         }
         .onChange(of: PendingIntentActionStore.shared.pendingAction) { _, newAction in
             guard newAction != nil else { return }
@@ -217,8 +225,15 @@ struct RootShellView: View {
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 reconcilePendingWidgetToggles()
+                refreshPastIncompleteCount()
                 syncWidgetAndSpotlight()
-            } else if newPhase == .inactive || newPhase == .background {
+                // Pick up calendar changes made while away, not only at launch.
+                if let lastExternalImport, Date().timeIntervalSince(lastExternalImport) > 600 {
+                    Task { await refreshExternalAndNotifications() }
+                }
+            } else if newPhase == .background {
+                // Not on .inactive: that's also Control Center or the app switcher passing over.
+                syncTask?.cancel()
                 syncWidgetAndSpotlight()
             }
         }
@@ -411,12 +426,6 @@ struct RootShellView: View {
     private var timelineWorkspace: some View {
         let calendar = Calendar.current
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
-        let dayBlocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: selectedDate, calendar: calendar)
-        let energySummary = TimelineLayoutEngine.computeEnergySummary(
-            forTimedBlocks: dayBlocks,
-            dailyLimit: preferences.dailyEnergyLimit
-        )
-        let pastIncompleteCount = TimelineLayoutEngine.pastIncompleteTasks(from: allTasks).count
 
         return VStack(spacing: 0) {
 
@@ -512,11 +521,11 @@ struct RootShellView: View {
         // scroll-edge effect instead of the old hand-built header row.
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(StructTheme.paperCanvas, for: .navigationBar)
-        .toolbar { timelineToolbar(accent: accent, energySummary: energySummary, pastIncompleteCount: pastIncompleteCount) }
+        .toolbar { timelineToolbar(accent: accent) }
     }
 
     @ToolbarContentBuilder
-    private func timelineToolbar(accent: Color, energySummary: EnergySummary, pastIncompleteCount: Int) -> some ToolbarContent {
+    private func timelineToolbar(accent: Color) -> some ToolbarContent {
         // Leading: the date title (opens the calendar). It is a title, so it shouldn't sit in a glass capsule.
         if #available(iOS 26.0, *) {
             ToolbarItem(placement: .topBarLeading) { dateTitleButton(accent: accent) }
@@ -558,14 +567,10 @@ struct RootShellView: View {
             }
 
             if preferences.energyMonitorEnabled {
-                Button {
+                EnergyToolbarButton(allTasks: allTasks, date: selectedDate) {
                     AudioHapticEngine.shared.playSelectionTick()
                     showEnergySheet = true
-                } label: {
-                    Image(systemName: energySummary.isOverloaded ? "bolt.trianglebadge.exclamationmark" : "figure.mind.and.body")
-                        .foregroundStyle(energySummary.isOverloaded ? StructTheme.destructiveRed : StructTheme.inkPrimary)
                 }
-                .accessibilityLabel("Energy Monitor: \(energySummary.netUsedPoints) of \(energySummary.dailyLimit)")
             }
 
             timelineOptionsMenu
@@ -974,6 +979,7 @@ struct RootShellView: View {
     }
 
     private func refreshExternalAndNotifications() async {
+        lastExternalImport = Date()
         await EventKitImporter.shared.importUpcomingItems(
             into: modelContext,
             importCalendars: preferences.importCalendarsEnabled,
@@ -1102,5 +1108,25 @@ private extension View {
             .toolbarVisibility(.hidden, for: .tabBar)
             .safeAreaPadding(.bottom, RootShellView.tabBarClearance)
             .environment(\.floatingChromeClearance, RootShellView.tabBarClearance)
+    }
+}
+
+/// The energy button works out the shown day's energy itself, so a redraw of the shell for anything
+/// else (the keyboard, a drag starting) doesn't recompute the day.
+private struct EnergyToolbarButton: View {
+    let allTasks: [PlannerTask]
+    let date: Date
+    let action: () -> Void
+
+    var body: some View {
+        let summary = TimelineLayoutEngine.computeEnergySummary(
+            forTimedBlocks: TimelineLayoutEngine.dayBlocks(from: allTasks, on: date),
+            dailyLimit: AppPreferences.shared.dailyEnergyLimit
+        )
+        Button(action: action) {
+            Image(systemName: summary.isOverloaded ? "bolt.trianglebadge.exclamationmark" : "figure.mind.and.body")
+                .foregroundStyle(summary.isOverloaded ? StructTheme.destructiveRed : StructTheme.inkPrimary)
+        }
+        .accessibilityLabel("Energy Monitor: \(summary.netUsedPoints) of \(summary.dailyLimit)")
     }
 }

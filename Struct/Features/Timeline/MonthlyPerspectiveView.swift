@@ -17,6 +17,8 @@ struct MonthlyPerspectiveView: View {
         let daysInMonth = calendar.range(of: .day, in: .month, for: firstOfMonth)?.count ?? 30
         let firstWeekday = (calendar.component(.weekday, from: firstOfMonth) - calendar.firstWeekday + 7) % 7
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
+        let monthDays = (0..<daysInMonth).compactMap { calendar.date(byAdding: .day, value: $0, to: firstOfMonth) }
+        let dotTokens = TimelineLayoutEngine.dotColorTokens(for: monthDays, tasks: allTasks, calendar: calendar)
 
         ScrollView {
             VStack(spacing: 16) {
@@ -76,7 +78,8 @@ struct MonthlyPerspectiveView: View {
                         if let dayDate = calendar.date(byAdding: .day, value: dayNumber - 1, to: firstOfMonth) {
                             let isSelected = calendar.isDate(dayDate, inSameDayAs: anchorDate)
                             let isToday = calendar.isDateInToday(dayDate)
-                            let dots = dotColors(for: dayDate)
+                            let dots = (dotTokens[DayKeyFormatter.string(from: dayDate, calendar: calendar)] ?? [])
+                                .map { TaskColorStyle(token: $0).badgeColor }
 
                             Button {
                                 onSelectDay(dayDate)
@@ -131,14 +134,6 @@ struct MonthlyPerspectiveView: View {
         return Array(symbols[shift...] + symbols[..<shift])
     }
 
-    private func dotColors(for date: Date) -> [Color] {
-        let items = allTasks.filter { !$0.isBookendAnchor && $0.occurs(on: date, calendar: calendar) }
-        var seen: [String] = []
-        for item in items where !seen.contains(item.colorToken) {
-            seen.append(item.colorToken)
-        }
-        return seen.map { TaskColorStyle(token: $0).badgeColor }
-    }
 }
 
 struct MonthCalendarSheet: View {

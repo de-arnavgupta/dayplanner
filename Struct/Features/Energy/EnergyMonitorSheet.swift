@@ -5,7 +5,15 @@ struct EnergyMonitorSheet: View {
     let date: Date
 
     @Environment(\.dismiss) private var dismiss
+    /// The day's own tasks plus repeating ones (which may fall on it), not every task in the store.
     @Query private var allTasks: [PlannerTask]
+
+    init(date: Date) {
+        self.date = date
+        let dayKey = DayKeyFormatter.string(from: date)
+        let oneOff = RecurrenceFrequency.none.rawValue
+        _allTasks = Query(filter: #Predicate<PlannerTask> { $0.dayKey == dayKey || $0.recurrenceRaw != oneOff })
+    }
     @State private var preferences = AppPreferences.shared
 
     var body: some View {

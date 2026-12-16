@@ -88,6 +88,15 @@ nonisolated struct WidgetDaySnapshot: Codable, Equatable, Sendable {
     )
 }
 
+extension WidgetDaySnapshot {
+    nonisolated func hasSameContent(as other: WidgetDaySnapshot) -> Bool {
+        upcomingBlocks == other.upcomingBlocks
+            && inboxItems == other.inboxItems
+            && dailyEnergyUsed == other.dailyEnergyUsed
+            && dailyEnergyLimit == other.dailyEnergyLimit
+    }
+}
+
 nonisolated struct PendingWidgetCompletionToggle: Codable, Equatable, Sendable {
     let taskID: UUID
     let isCompleted: Bool
@@ -99,14 +108,24 @@ nonisolated enum WidgetSnapshotStore {
     private static let defaultsKey = "struct.widget.snapshot.v1"
     private static let pendingTogglesKey = "struct.widget.pendingToggles.v1"
 
-    nonisolated static func save(_ snapshot: WidgetDaySnapshot) {
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+    /// The widgets that draw from the snapshot (not the Control Center controls).
+    static let snapshotWidgetKinds = ["StructTimelineWidget", "StructSingleTaskWidget", "StructInboxWidget"]
+
+    /// Writes the snapshot and asks the widgets to redraw, unless it says the same as the one already
+    /// stored (its timestamp aside). Returns whether anything was written.
+    @discardableResult
+    nonisolated static func save(_ snapshot: WidgetDaySnapshot) -> Bool {
+        if let stored = loadLive(), stored.hasSameContent(as: snapshot) { return false }
+        guard let data = try? JSONEncoder().encode(snapshot) else { return false }
         if let groupURL = SharedContainer.appGroupContainerURL() {
             let url = groupURL.appendingPathComponent(fileName)
             try? data.write(to: url, options: [.atomic])
         }
         SharedContainer.sharedDefaults.set(data, forKey: defaultsKey)
-        WidgetCenter.shared.reloadAllTimelines()
+        for kind in snapshotWidgetKinds {
+            WidgetCenter.shared.reloadTimelines(ofKind: kind)
+        }
+        return true
     }
 
     nonisolated static func load() -> WidgetDaySnapshot {

@@ -12,18 +12,26 @@ struct WeekHeaderStripView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var weekNamespace
 
-    @State private var weekOffset: Int = 0
+    /// Weeks from this week of the page on screen (nil only mid-scroll between pages).
+    @State private var weekOffset: Int? = 0
     private var preferences: AppPreferences { .shared }
     private var calendar: Calendar { .current }
 
     var body: some View {
-        TabView(selection: $weekOffset) {
-            ForEach(-52...52, id: \.self) { offset in
-                weekRow(forOffset: offset)
-                    .tag(offset)
+        // A lazy pager: only the weeks on and beside the screen are built. A paging TabView built
+        // all 105 weeks, each filtering every task for its days, on every change of the day.
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(-52...52, id: \.self) { offset in
+                    weekRow(forOffset: offset)
+                        .containerRelativeFrame(.horizontal)
+                }
             }
+            .scrollTargetLayout()
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $weekOffset)
+        .scrollIndicators(.hidden)
         .frame(height: 68)
         .padding(.bottom, 4)
         .background(StructTheme.paperCanvas)
@@ -48,6 +56,7 @@ struct WeekHeaderStripView: View {
     private func weekRow(forOffset offset: Int) -> some View {
         let baseWeekStart = calendar.date(byAdding: .weekOfYear, value: offset, to: weekStart(for: Date())) ?? Date()
         let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: baseWeekStart) }
+        let dotTokens = TimelineLayoutEngine.dotColorTokens(for: days, tasks: allTasks, calendar: calendar)
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         return HStack(spacing: 4) {
@@ -56,7 +65,7 @@ struct WeekHeaderStripView: View {
                 let isSelected = calendar.isDate(day, inSameDayAs: selectedDate)
                 let isToday = calendar.isDateInToday(day)
                 let isHoveredForDrop = dragCoordinator.hoveredDayKey == dayKey
-                let dotColors = dayDotColors(for: day)
+                let dotColors = (dotTokens[dayKey] ?? []).map { TaskColorStyle(token: $0).badgeColor }
 
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
@@ -118,6 +127,8 @@ struct WeekHeaderStripView: View {
                         dragCoordinator.dayChipFrames[dayKey] = newFrame
                     }
                 }
+                // A week paged away is no drop target; don't leave its frames for the drag to search.
+                .onDisappear { dragCoordinator.dayChipFrames[dayKey] = nil }
                 .contextMenu {
                     Button {
                         onOpenReplan()
@@ -154,12 +165,4 @@ struct WeekHeaderStripView: View {
         calendar.dateInterval(of: .weekOfYear, for: date)?.start ?? calendar.startOfDay(for: date)
     }
 
-    private func dayDotColors(for date: Date) -> [Color] {
-        let matches = allTasks.filter { !$0.isBookendAnchor && $0.occurs(on: date, calendar: calendar) }
-        var seen: [String] = []
-        for task in matches where !seen.contains(task.colorToken) {
-            seen.append(task.colorToken)
-        }
-        return seen.map { TaskColorStyle(token: $0).badgeColor }
-    }
 }

@@ -44,6 +44,9 @@ struct TimelineDayView: View {
             layoutSlots, measuredRowHeights, measuringGaps: !isExpandedForDrag
         )
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
+        let dayStart = calendar.startOfDay(for: date)
+        // One lookup per render instead of a search through every task for each row.
+        let tasksByID = Dictionary(allTasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         VStack(spacing: 0) {
             AllDayStripView(
@@ -65,13 +68,14 @@ struct TimelineDayView: View {
                 onDropComplete: onDropComplete
             )
 
-            TimelineView(.periodic(from: .now, by: 15)) { context in
-                let relation = TimelineLayoutEngine.dayRelation(for: date, relativeTo: context.date, calendar: calendar)
-                let nowSecond = DayKeyFormatter.secondOfDay(from: context.date, calendar: calendar)
-                let nowMinute = DayKeyFormatter.minuteOfDay(from: context.date, calendar: calendar)
-                let exactNowMinute = Double(nowSecond) / 60.0
-                let liveY = isToday ? TimelineLayoutEngine.yOffset(forExactMinute: exactNowMinute, in: slots) : nil
-                let targetNowY: CGFloat? = liveY.map { max(0, $0 + dragCoordinator.timelineContentTopPadding - 150) }
+            // No clock around the whole day: each row keeps its own (RowClock), so a tick redraws
+            // only the rows that contain "now", not every row of the day.
+            Group {
+                let appearNowMinute = Double(DayKeyFormatter.secondOfDay(from: Date(), calendar: calendar)) / 60.0
+                let targetNowY: CGFloat? = isToday
+                    ? TimelineLayoutEngine.yOffset(forExactMinute: appearNowMinute, in: slots)
+                        .map { max(0, $0 + dragCoordinator.timelineContentTopPadding - 150) }
+                    : nil
 
                 ScrollView {
                     ZStack(alignment: .topLeading) {
@@ -85,136 +89,153 @@ struct TimelineDayView: View {
                                     Group {
                                     switch slot {
                                     case .task(let block):
-                                        // Back-to-back with the task above (no free-time row between): draw the
-                                        // spine across the small gap, solid if that moment has passed.
-                                        let followsTask: Bool = {
-                                            guard index > 0, case .task = layoutSlots[index - 1] else { return false }
-                                            return true
-                                        }()
-                                        let joinIsPast = relation == .past || (isToday && nowMinute >= block.startMinute)
-                                        let modelTask = allTasks.first { $0.id == block.taskID }
-                                        let isActiveNow = isToday && nowMinute >= block.startMinute && nowMinute < block.endMinute
-                                        let progress = TimelineLayoutEngine.progressFraction(
-                                            startMinute: block.startMinute,
-                                            durationMinutes: block.durationMinutes,
-                                            isCompleted: block.isCompleted,
-                                            dayRelation: relation,
-                                            secondOfDay: nowSecond
-                                        )
-                                        let isDragged = isTaskCurrentlyDragged(block.taskID)
-                                        let subtaskEligible = dragCoordinator.canNestIntoTask(
-                                            id: block.taskID,
-                                            durationMinutes: block.durationMinutes,
-                                            isBookendAnchor: block.isBookendAnchor
-                                        )
-                                        let subtaskTargeted = dragCoordinator.nestTargetTaskID == block.taskID
+                                        RowClock(
+                                            isLive: isToday && !block.isCompleted,
+                                            start: dayStart.addingTimeInterval(TimeInterval(block.startMinute * 60)),
+                                            end: dayStart.addingTimeInterval(TimeInterval(block.endMinute * 60))
+                                        ) { now in
+                                            let relation = TimelineLayoutEngine.dayRelation(for: date, relativeTo: now, calendar: calendar)
+                                            let nowSecond = DayKeyFormatter.secondOfDay(from: now, calendar: calendar)
+                                            let nowMinute = nowSecond / 60
+                                            // Back-to-back with the task above (no free-time row between): draw the
+                                            // spine across the small gap, solid if that moment has passed.
+                                            let followsTask: Bool = {
+                                                guard index > 0, case .task = layoutSlots[index - 1] else { return false }
+                                                return true
+                                            }()
+                                            let joinIsPast = relation == .past || (isToday && nowMinute >= block.startMinute)
+                                            let modelTask = tasksByID[block.taskID]
+                                            let isActiveNow = isToday && nowMinute >= block.startMinute && nowMinute < block.endMinute
+                                            let progress = TimelineLayoutEngine.progressFraction(
+                                                startMinute: block.startMinute,
+                                                durationMinutes: block.durationMinutes,
+                                                isCompleted: block.isCompleted,
+                                                dayRelation: relation,
+                                                secondOfDay: nowSecond
+                                            )
+                                            let isDragged = isTaskCurrentlyDragged(block.taskID)
+                                            let subtaskEligible = dragCoordinator.canNestIntoTask(
+                                                id: block.taskID,
+                                                durationMinutes: block.durationMinutes,
+                                                isBookendAnchor: block.isBookendAnchor
+                                            )
+                                            let subtaskTargeted = dragCoordinator.nestTargetTaskID == block.taskID
 
-                                        TimelineTaskCardView(
-                                            block: block,
-                                            task: modelTask,
-                                            dayKey: dayKey,
-                                            density: preferences.densityMode,
-                                            isActiveNow: isActiveNow,
-                                            progress: progress,
-                                            isBeingDragged: isDragged,
-                                            isNudgedByDrop: dragCoordinator.hoveredOccupiedTaskID == block.taskID,
-                                            joinFromAbove: followsTask ? (joinIsPast ? .past : .ahead) : nil,
-                                            accentColor: accent,
-                                            isSubtaskDropEligible: subtaskEligible,
-                                            isSubtaskDropTargeted: subtaskTargeted,
-                                            onSubtaskDropFrameChanged: { frame in
-                                                if let frame {
-                                                    dragCoordinator.subtaskDropFrames[block.taskID] = SubtaskDropZone(
-                                                        frame: frame,
-                                                        title: block.title
-                                                    )
-                                                } else {
-                                                    dragCoordinator.subtaskDropFrames.removeValue(forKey: block.taskID)
-                                                }
-                                            },
-                                            onTapCard: {
-                                                if let modelTask { onTapTask(modelTask) }
-                                            },
-                                            onToggleComplete: {
-                                                guard let modelTask else { return }
-                                                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                                                    modelTask.toggleCompleted(on: dayKey)
-                                                    try? modelContext.save()
-                                                }
-                                                if modelTask.isCompleted(on: dayKey) {
-                                                    AudioHapticEngine.shared.playCompletionFeedback()
-                                                } else {
-                                                    AudioHapticEngine.shared.playSelectionTick()
-                                                }
-                                            },
-                                            onToggleSubtask: { sub in
-                                                StructMotion.run(StructMotion.crispTap, reduceMotion: reduceMotion) {
-                                                    sub.isCompleted.toggle()
-                                                    try? modelContext.save()
-                                                }
-                                            },
-                                            onStartFocus: {
-                                                if let modelTask { onFocusTask(modelTask) }
-                                            },
-                                            onDragChanged: { location in
-                                                guard let modelTask else { return }
-                                                if !dragCoordinator.isDragging {
-                                                    dragCoordinator.beginTaskDrag(task: modelTask, at: location)
-                                                } else {
-                                                    dragCoordinator.updateDrag(
-                                                        to: location,
-                                                        onSwitchDay: { _ in },
-                                                        onOpenInbox: {}
-                                                    )
-                                                }
-                                            },
-                                            onDragEnded: {
-                                                if let res = dragCoordinator.endDrag() {
-                                                    onDropComplete(res)
-                                                } else {
-                                                    dragCoordinator.cancelDrag()
-                                                }
-                                            },
-                                            onShiftMinutes: { delta in
-                                                guard let modelTask, !modelTask.isExternal else { return }
-                                                let current = modelTask.startMinuteOfDay ?? block.startMinute
-                                                let maxStart = max(0, 1440 - modelTask.durationMinutes)
-                                                modelTask.startMinuteOfDay = min(maxStart, max(0, current + delta))
-                                                try? modelContext.save()
-                                                AudioHapticEngine.shared.playSelectionTick()
-                                            },
-                                            onMoveToInbox: {
-                                                guard let modelTask, !modelTask.isExternal else { return }
-                                                modelTask.dayKey = nil
-                                                modelTask.startMinuteOfDay = nil
-                                                modelTask.isAllDay = false
-                                                try? modelContext.save()
-                                                AudioHapticEngine.shared.playSelectionTick()
-                                            },
-                                            onDeleteTask: {
-                                                guard let modelTask, !modelTask.isExternal else { return }
-                                                if modelTask.recurrence != .none {
-                                                    if !modelTask.excludedDayKeys.contains(dayKey) {
-                                                        modelTask.excludedDayKeys.append(dayKey)
+                                            TimelineTaskCardView(
+                                                block: block,
+                                                task: modelTask,
+                                                dayKey: dayKey,
+                                                density: preferences.densityMode,
+                                                isActiveNow: isActiveNow,
+                                                progress: progress,
+                                                isBeingDragged: isDragged,
+                                                isNudgedByDrop: dragCoordinator.hoveredOccupiedTaskID == block.taskID,
+                                                joinFromAbove: followsTask ? (joinIsPast ? .past : .ahead) : nil,
+                                                accentColor: accent,
+                                                isSubtaskDropEligible: subtaskEligible,
+                                                isSubtaskDropTargeted: subtaskTargeted,
+                                                onSubtaskDropFrameChanged: { frame in
+                                                    if let frame {
+                                                        dragCoordinator.subtaskDropFrames[block.taskID] = SubtaskDropZone(
+                                                            frame: frame,
+                                                            title: block.title
+                                                        )
+                                                    } else {
+                                                        dragCoordinator.subtaskDropFrames.removeValue(forKey: block.taskID)
                                                     }
-                                                } else {
-                                                    modelContext.delete(modelTask)
+                                                },
+                                                onTapCard: {
+                                                    if let modelTask { onTapTask(modelTask) }
+                                                },
+                                                onToggleComplete: {
+                                                    guard let modelTask else { return }
+                                                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                                                        modelTask.toggleCompleted(on: dayKey)
+                                                        try? modelContext.save()
+                                                    }
+                                                    if modelTask.isCompleted(on: dayKey) {
+                                                        AudioHapticEngine.shared.playCompletionFeedback()
+                                                    } else {
+                                                        AudioHapticEngine.shared.playSelectionTick()
+                                                    }
+                                                },
+                                                onToggleSubtask: { sub in
+                                                    StructMotion.run(StructMotion.crispTap, reduceMotion: reduceMotion) {
+                                                        sub.isCompleted.toggle()
+                                                        try? modelContext.save()
+                                                    }
+                                                },
+                                                onStartFocus: {
+                                                    if let modelTask { onFocusTask(modelTask) }
+                                                },
+                                                onDragChanged: { location in
+                                                    guard let modelTask else { return }
+                                                    if !dragCoordinator.isDragging {
+                                                        dragCoordinator.beginTaskDrag(task: modelTask, at: location)
+                                                    } else {
+                                                        dragCoordinator.updateDrag(
+                                                            to: location,
+                                                            onSwitchDay: { _ in },
+                                                            onOpenInbox: {}
+                                                        )
+                                                    }
+                                                },
+                                                onDragEnded: {
+                                                    if let res = dragCoordinator.endDrag() {
+                                                        onDropComplete(res)
+                                                    } else {
+                                                        dragCoordinator.cancelDrag()
+                                                    }
+                                                },
+                                                onShiftMinutes: { delta in
+                                                    guard let modelTask, !modelTask.isExternal else { return }
+                                                    let current = modelTask.startMinuteOfDay ?? block.startMinute
+                                                    let maxStart = max(0, 1440 - modelTask.durationMinutes)
+                                                    modelTask.startMinuteOfDay = min(maxStart, max(0, current + delta))
+                                                    try? modelContext.save()
+                                                    AudioHapticEngine.shared.playSelectionTick()
+                                                },
+                                                onMoveToInbox: {
+                                                    guard let modelTask, !modelTask.isExternal else { return }
+                                                    modelTask.dayKey = nil
+                                                    modelTask.startMinuteOfDay = nil
+                                                    modelTask.isAllDay = false
+                                                    try? modelContext.save()
+                                                    AudioHapticEngine.shared.playSelectionTick()
+                                                },
+                                                onDeleteTask: {
+                                                    guard let modelTask, !modelTask.isExternal else { return }
+                                                    if modelTask.recurrence != .none {
+                                                        if !modelTask.excludedDayKeys.contains(dayKey) {
+                                                            modelTask.excludedDayKeys.append(dayKey)
+                                                        }
+                                                    } else {
+                                                        modelContext.delete(modelTask)
+                                                    }
+                                                    try? modelContext.save()
+                                                    AudioHapticEngine.shared.playDeleteFeedback()
                                                 }
-                                                try? modelContext.save()
-                                                AudioHapticEngine.shared.playDeleteFeedback()
-                                            }
-                                        )
+                                            )
+                                        }
 
                                     case .gap(let gap):
-                                        FreeTimeGapRow(
-                                            gap: gap,
-                                            density: preferences.densityMode,
-                                            accentColor: accent,
-                                            elapsedFraction: Self.elapsedFraction(of: gap, relation: relation, nowSecond: nowSecond),
-                                            nowMinute: isToday ? nowMinute : nil,
-                                            showsNowTime: !dragCoordinator.isDragging,
-                                            onTapGap: { onTapGap(gap) }
-                                        )
+                                        RowClock(
+                                            isLive: isToday,
+                                            start: dayStart.addingTimeInterval(TimeInterval(gap.startMinute * 60)),
+                                            end: dayStart.addingTimeInterval(TimeInterval((gap.startMinute + gap.durationMinutes) * 60))
+                                        ) { now in
+                                            let relation = TimelineLayoutEngine.dayRelation(for: date, relativeTo: now, calendar: calendar)
+                                            let nowSecond = DayKeyFormatter.secondOfDay(from: now, calendar: calendar)
+                                            FreeTimeGapRow(
+                                                gap: gap,
+                                                density: preferences.densityMode,
+                                                accentColor: accent,
+                                                elapsedFraction: Self.elapsedFraction(of: gap, relation: relation, nowSecond: nowSecond),
+                                                nowMinute: isToday ? nowSecond / 60 : nil,
+                                                showsNowTime: !dragCoordinator.isDragging,
+                                                onTapGap: { onTapGap(gap) }
+                                            )
+                                        }
                                     }
                                     }
                                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -298,17 +319,23 @@ struct TimelineDayView: View {
                     }
                 }
                 .overlay(alignment: .bottomLeading) {
-                    if isToday, let liveY, let targetNowY {
-                        // Its own view: it reads the scroll offset, which changes every frame of a
-                        // scroll; reading it here re-rendered every row of the day on each frame.
-                        JumpToNowButton(
-                            dragCoordinator: dragCoordinator,
-                            liveY: liveY,
-                            targetNowY: targetNowY
-                        ) {
-                            AudioHapticEngine.shared.playSelectionTick()
-                            StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                                scrollPosition.scrollTo(y: targetNowY)
+                    if isToday {
+                        // Its own view and clock: it reads the scroll offset, which changes every frame
+                        // of a scroll; reading it here re-rendered every row of the day on each frame.
+                        TimelineView(.periodic(from: .now, by: 15)) { context in
+                            let nowMinute = Double(DayKeyFormatter.secondOfDay(from: context.date, calendar: calendar)) / 60.0
+                            if let liveY = TimelineLayoutEngine.yOffset(forExactMinute: nowMinute, in: slots) {
+                                let targetNowY = max(0, liveY + dragCoordinator.timelineContentTopPadding - 150)
+                                JumpToNowButton(
+                                    dragCoordinator: dragCoordinator,
+                                    liveY: liveY,
+                                    targetNowY: targetNowY
+                                ) {
+                                    AudioHapticEngine.shared.playSelectionTick()
+                                    StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                                        scrollPosition.scrollTo(y: targetNowY)
+                                    }
+                                }
                             }
                         }
                     }

@@ -442,6 +442,39 @@ nonisolated enum TimelineLayoutEngine {
     }
 
     @MainActor
+    /// Each day's task colours (palette tokens) for calendar dots, keyed by day key: each colour
+    /// once, in task order, bookends left out. One pass files one-off tasks under their day; only
+    /// repeating tasks are checked day by day, instead of every task for every day.
+    static func dotColorTokens(
+        for days: [Date],
+        tasks: [PlannerTask],
+        calendar: Calendar = .current
+    ) -> [String: [String]] {
+        let keys = days.map { DayKeyFormatter.string(from: $0, calendar: calendar) }
+        let wanted = Set(keys)
+        var oneOffByDay: [String: [(order: Int, task: PlannerTask)]] = [:]
+        var repeating: [(order: Int, task: PlannerTask)] = []
+        for (order, task) in tasks.enumerated() where !task.isBookendAnchor && !task.isHiddenLocally {
+            if task.recurrence == .none {
+                guard let key = task.dayKey, wanted.contains(key), !task.excludedDayKeys.contains(key) else { continue }
+                oneOffByDay[key, default: []].append((order, task))
+            } else {
+                repeating.append((order, task))
+            }
+        }
+
+        var result: [String: [String]] = [:]
+        for (day, key) in zip(days, keys) {
+            let matches = (oneOffByDay[key] ?? []) + repeating.filter { $0.task.occurs(on: day, calendar: calendar) }
+            var tokens: [String] = []
+            for match in matches.sorted(by: { $0.order < $1.order }) where !tokens.contains(match.task.colorToken) {
+                tokens.append(match.task.colorToken)
+            }
+            result[key] = tokens
+        }
+        return result
+    }
+
     static func pastIncompleteTasks(
         from tasks: [PlannerTask],
         before referenceDate: Date = Date(),
