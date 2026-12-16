@@ -154,3 +154,17 @@ private extension UIColor {
         self.init(red: r, green: g, blue: b, alpha: 1.0)
     }
 }
+
+/// Sheets don't inherit the tint set on the shell, so their controls (chevrons, pickers, the text
+/// cursor) fell back to system blue. Applied at each sheet's root, this tints them with the app colour.
+private struct StructSheetTint: ViewModifier {
+    func body(content: Content) -> some View {
+        content.tint(TaskColorStyle(token: AppPreferences.shared.defaultColorToken).badgeColor)
+    }
+}
+
+extension View {
+    func structSheetTint() -> some View {
+        modifier(StructSheetTint())
+    }
+}

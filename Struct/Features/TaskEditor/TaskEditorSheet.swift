@@ -162,6 +162,7 @@ struct TaskEditorSheet: View {
                 ),
                 accentColor: style.badgeColor
             )
+            .tint(style.badgeColor)
         }
         .fullScreenCover(isPresented: $showFocusCover) {
             if let existing = editingTask {

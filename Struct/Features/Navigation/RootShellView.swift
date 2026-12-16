@@ -134,6 +134,7 @@ struct RootShellView: View {
             TaskEditorSheet(presentation: presentation) { dayKey in
                 savedTaskDayKey = dayKey
             }
+                .structSheetTint()
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
@@ -148,11 +149,13 @@ struct RootShellView: View {
         }
         .sheet(isPresented: $showReplanSheet) {
             ReplanSheetView(selectedTargetDate: selectedDate)
+                .structSheetTint()
                 .presentationDetents([.large])
                 .presentationCornerRadius(28)
         }
         .sheet(isPresented: $showEnergySheet) {
             EnergyMonitorSheet(date: selectedDate)
+                .structSheetTint()
                 .presentationDetents([.medium, .large])
                 .presentationCornerRadius(28)
         }
@@ -171,6 +174,7 @@ struct RootShellView: View {
                 perspective: $perspective,
                 allTasks: allTasks
             )
+            .structSheetTint()
             .presentationDetents([.medium, .large])
             .presentationCornerRadius(28)
         }
@@ -417,6 +421,7 @@ struct RootShellView: View {
                                 set: { if !$0 { selectedTab = .timeline } }
                             )) {
                                 SettingsView(onSync: { await refreshExternalAndNotifications() })
+                                    .structSheetTint()
                             }
                         }
                     }
