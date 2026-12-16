@@ -180,6 +180,73 @@ struct StructDomainTests {
         #expect(restored.first?.subtasks.first?.isCompleted == true)
     }
 
+    @Test("Safe restore snapshots current tasks first, replaces native tasks, and keeps external ones")
+    @MainActor
+    func safeRestoreSnapshotsAndKeepsExternal() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("struct-restore-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        // Backup containing a single task.
+        let sourceContainer = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let backed = PlannerTask(title: "From Backup", dayKey: "2026-12-10", startMinuteOfDay: 540, durationMinutes: 30)
+        sourceContainer.mainContext.insert(backed)
+        let backupURL = try BackupExportService.writeSnapshot(tasks: [backed], name: "struct-backup-2026-12-10", in: dir)
+
+        // Current state: one native task and one imported calendar event.
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        context.insert(PlannerTask(title: "Current Native", dayKey: "2026-12-16", startMinuteOfDay: 600))
+        context.insert(PlannerTask(
+            title: "Calendar Event",
+            dayKey: "2026-12-16",
+            startMinuteOfDay: 660,
+            externalSource: .appleCalendar,
+            externalIdentifier: "cal-1"
+        ))
+        try context.save()
+
+        let snapshotURL = try BackupExportService.restoreBackupSafely(
+            from: backupURL,
+            into: context,
+            snapshotDirectory: dir,
+            now: Date(timeIntervalSince1970: 0)
+        )
+
+        let titles = Set(try context.fetch(FetchDescriptor<PlannerTask>()).map(\.title))
+        #expect(titles == ["From Backup", "Calendar Event"])
+
+        // The pre-restore snapshot holds the replaced native task (external items are never backed up).
+        #expect(fm.fileExists(atPath: snapshotURL.path))
+        #expect(snapshotURL.lastPathComponent.hasPrefix(BackupExportService.preRestorePrefix))
+        let snapshot = try JSONDecoder.iso8601.decode(PlannerBackupPayload.self, from: Data(contentsOf: snapshotURL))
+        #expect(snapshot.tasks.map(\.title) == ["Current Native"])
+
+        #expect(BackupExportService.displayName(for: backupURL).hasPrefix("Backup from"))
+        #expect(BackupExportService.displayName(for: snapshotURL).hasPrefix("Saved before restore"))
+    }
+
+    @Test("Safe restore leaves tasks untouched when the backup file is unreadable")
+    @MainActor
+    func safeRestoreFailureLeavesTasksUntouched() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("struct-restore-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: dir) }
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let badURL = dir.appendingPathComponent("struct-backup-2026-12-01.json")
+        try Data("not json".utf8).write(to: badURL)
+
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        context.insert(PlannerTask(title: "Keep Me", dayKey: "2026-12-16", startMinuteOfDay: 600))
+        try context.save()
+
+        #expect(throws: (any Error).self) {
+            try BackupExportService.restoreBackupSafely(from: badURL, into: context, snapshotDirectory: dir)
+        }
+        #expect(try context.fetch(FetchDescriptor<PlannerTask>()).map(\.title) == ["Keep Me"])
+    }
+
     @Test("AppPreferences emits observation notifications for stored flags")
     @MainActor
     func preferencesObservationTracking() {
@@ -464,5 +531,13 @@ struct StructDomainTests {
 
     @Test func taskTitleParserReturnsNilWhenNoScheduleTokensPresent() {
         #expect(TaskTitleParser.parse("Buy oat milk") == nil)
+    }
+}
+
+private extension JSONDecoder {
+    static var iso8601: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
     }
 }
