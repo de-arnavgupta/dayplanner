@@ -8,7 +8,6 @@ struct SettingsView: View {
     let onSync: () async -> Void
 
     @Environment(\.modelContext) private var modelContext
-    @Query private var allTasks: [PlannerTask]
 
     @State private var preferences = AppPreferences.shared
     @State private var audioHaptics = AudioHapticEngine.shared
@@ -169,7 +168,7 @@ struct SettingsView: View {
 
                 Section {
                     Button("Export Data as JSON") {
-                        if let data = try? BackupExportService.makeExportData(from: allTasks) {
+                        if let data = try? BackupExportService.makeExportData(from: fetchAllTasks()) {
                             exportDocument = PlannerBackupDocument(data: data)
                             showExporter = true
                         }
@@ -252,6 +251,12 @@ struct SettingsView: View {
         }
     }
 
+    /// Settings only needs every task to export or back up, so it reads them then instead of
+    /// keeping a live query of the whole store open (and redrawing on every change).
+    private func fetchAllTasks() -> [PlannerTask] {
+        (try? modelContext.fetch(FetchDescriptor<PlannerTask>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
+    }
+
     private func sync() async {
         isSyncing = true
         await onSync()
@@ -282,7 +287,7 @@ struct SettingsView: View {
         do {
             // Always writes (overwriting today's file) so the message below is true.
             try BackupExportService.writeSnapshot(
-                tasks: allTasks,
+                tasks: fetchAllTasks(),
                 name: "\(BackupExportService.dailyBackupPrefix)\(DayKeyFormatter.string(from: Date()))",
                 in: directory
             )

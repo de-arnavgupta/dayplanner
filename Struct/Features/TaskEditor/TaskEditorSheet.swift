@@ -20,7 +20,18 @@ struct TaskEditorSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @Query private var allTasks: [PlannerTask]
+    /// Just the task being edited (or nothing, for a new one), not every task in the store.
+    @Query private var editingTasks: [PlannerTask]
+
+    init(presentation: TaskEditorPresentation, onSaved: ((_ dayKey: String?) -> Void)? = nil) {
+        self.presentation = presentation
+        self.onSaved = onSaved
+        if let taskID = presentation.taskID {
+            _editingTasks = Query(filter: #Predicate<PlannerTask> { $0.id == taskID })
+        } else {
+            _editingTasks = Query(filter: #Predicate<PlannerTask> { _ in false })
+        }
+    }
 
     @State private var title = ""
     @State private var notes = ""
@@ -71,8 +82,7 @@ struct TaskEditorSheet: View {
     private var preferences: AppPreferences { .shared }
 
     private var editingTask: PlannerTask? {
-        guard let id = presentation.taskID else { return nil }
-        return allTasks.first { $0.id == id }
+        editingTasks.first
     }
 
     var body: some View {

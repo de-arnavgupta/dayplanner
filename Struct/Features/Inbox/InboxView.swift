@@ -16,15 +16,16 @@ struct InboxView: View {
     @Environment(\.floatingChromeClearance) private var floatingChromeClearance
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    @Query(sort: \PlannerTask.createdAt, order: .reverse) private var allTasks: [PlannerTask]
+    /// Inbox tasks only (no day), filtered by the store rather than in Swift over every task.
+    @Query(
+        filter: #Predicate<PlannerTask> { $0.dayKey == nil && !$0.isHiddenLocally },
+        sort: \PlannerTask.createdAt,
+        order: .reverse
+    ) private var inboxTasks: [PlannerTask]
     @State private var quickCaptureText = ""
     @State private var pendingDeleteTask: PlannerTask?
 
     private var preferences: AppPreferences { .shared }
-
-    private var inboxTasks: [PlannerTask] {
-        allTasks.filter { $0.isInbox && !$0.isHiddenLocally }
-    }
 
     private var openTasks: [PlannerTask] { inboxTasks.filter { !$0.isCompleted } }
     private var completedTasks: [PlannerTask] { inboxTasks.filter(\.isCompleted) }
