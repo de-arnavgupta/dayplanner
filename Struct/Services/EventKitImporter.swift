@@ -45,7 +45,14 @@ final class EventKitImporter {
         }
     }
 
+    /// True while an import is running. Two overlapping runs (launch + Settings "Sync now", for example)
+    /// would both read the store before either saved and insert the same events twice.
+    private var isImporting = false
+
     func importUpcomingItems(into context: ModelContext, importCalendars: Bool, importReminders: Bool) async {
+        guard !isImporting else { return }
+        isImporting = true
+        defer { isImporting = false }
         refreshPermissions()
         let existingDescriptor = FetchDescriptor<PlannerTask>()
         let existingTasks = (try? context.fetch(existingDescriptor)) ?? []
@@ -138,6 +145,7 @@ final class EventKitImporter {
             }
         }
 
+        TaskDeduplicator.removeDuplicates(in: context)
         try? context.save()
     }
 }
