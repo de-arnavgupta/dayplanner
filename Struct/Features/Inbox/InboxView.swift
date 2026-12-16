@@ -15,6 +15,7 @@ struct InboxView: View {
 
     @Query(sort: \PlannerTask.createdAt, order: .reverse) private var allTasks: [PlannerTask]
     @State private var quickCaptureText = ""
+    @State private var pendingDeleteTask: PlannerTask?
 
     private var preferences: AppPreferences { .shared }
 
@@ -146,8 +147,7 @@ struct InboxView: View {
                                 }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button(role: .destructive) {
-                                        modelContext.delete(task)
-                                        try? modelContext.save()
+                                        pendingDeleteTask = task
                                     } label: {
                                         Label("Delete", systemImage: "trash")
                                     }
@@ -170,6 +170,25 @@ struct InboxView: View {
                 }
             }
             .navigationTitle("Inbox")
+            .confirmationDialog(
+                "Delete this task?",
+                isPresented: Binding(
+                    get: { pendingDeleteTask != nil },
+                    set: { if !$0 { pendingDeleteTask = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingDeleteTask
+            ) { task in
+                Button("Delete Task", role: .destructive) {
+                    modelContext.delete(task)
+                    try? modelContext.save()
+                    AudioHapticEngine.shared.playCompletionFeedback()
+                    pendingDeleteTask = nil
+                }
+                Button("Cancel", role: .cancel) { pendingDeleteTask = nil }
+            } message: { task in
+                Text("\"\(task.title)\" will be removed. This can't be undone.")
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
