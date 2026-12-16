@@ -1092,3 +1092,17 @@ func recolorChanges() {
     #expect(changes.first?.task.id == gym.id)
     #expect(changes.first?.token == IconSuggestionEngine.suggestColorToken(for: "gym"))
 }
+
+@Test("The Inbox plan sheet opens on the next quarter hour")
+func planSheetStartsAhead() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9, minute: 7, second: 30))!
+    let next = InboxPlanSheet.nextQuarterHour(after: now, calendar: calendar)
+    #expect(calendar.component(.hour, from: next) == 9)
+    #expect(calendar.component(.minute, from: next) == 15)
+    #expect(calendar.component(.second, from: next) == 0)
+    // On the quarter hour it moves to the next one, so the time is always ahead.
+    let onTheDot = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9, minute: 45))!
+    #expect(calendar.component(.minute, from: InboxPlanSheet.nextQuarterHour(after: onTheDot, calendar: calendar)) == 0)
+}

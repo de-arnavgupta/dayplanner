@@ -25,6 +25,9 @@ struct InboxView: View {
     @State private var quickCaptureText = ""
     @State private var pendingDeleteTask: PlannerTask?
     @State private var isConfirmingClearCompleted = false
+    /// The task whose day-and-time sheet is open.
+    @State private var planningTask: PlannerTask?
+    @Environment(\.colorScheme) private var colorScheme
 
     private var preferences: AppPreferences { .shared }
 
@@ -87,7 +90,7 @@ struct InboxView: View {
                         Text("Unscheduled")
                     } footer: {
                         // Neither way of planning a task is visible on the row itself.
-                        Text("To plan a task, swipe it left for today, or hold it and drag it onto the Timeline tab.")
+                        Text("To plan a task, tap its calendar button, swipe it left for today, or hold it and drag it onto the Timeline tab.")
                     }
                 }
 
@@ -107,6 +110,12 @@ struct InboxView: View {
             .scrollContentBackground(.hidden)
             .background(StructTheme.paperCanvas)
             .navigationTitle("Inbox")
+            .sheet(item: $planningTask) { task in
+                InboxPlanSheet(task: task)
+                    .structSheetTint()
+                    .presentationDetents([.height(330), .large])
+                    .presentationCornerRadius(28)
+            }
             .confirmationDialog(
                 "Delete this task?",
                 isPresented: Binding(
@@ -240,11 +249,12 @@ struct InboxView: View {
         // The row is a button, so the list highlights it on touch like any other row.
         return Button { onEditTask(task) } label: {
             HStack(spacing: 12) {
+                // The pill the task will have on the timeline's spine.
                 Image(systemName: task.iconName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(style.badgeColor, in: .circle)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
+                    .frame(width: 30, height: 40)
+                    .background(style.badgeColor.opacity(task.isCompleted ? 0.5 : 1), in: .capsule)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(task.title)
@@ -261,6 +271,22 @@ struct InboxView: View {
                 }
 
                 Spacer()
+
+                if !task.isCompleted {
+                    Button {
+                        AudioHapticEngine.shared.playSelectionTick()
+                        planningTask = task
+                    } label: {
+                        Image(systemName: "calendar.badge.plus")
+                            .font(.body)
+                            .foregroundStyle(TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable(against: StructTheme.elevatedSurface))
+                            .frame(width: 36, height: 44)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Plan \(task.title)")
+                    .accessibilityHint("Pick a day and time")
+                }
 
                 Button {
                     toggleCompleted(task)
