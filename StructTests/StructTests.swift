@@ -588,6 +588,27 @@ struct StructDomainTests {
         #expect(remaining.filter { $0.title == "Read" }.count == 2)
     }
 
+    @Test("Timeline drops are held between wake-up and bedtime")
+    func dayWindowClamp() {
+        // Wake 07:30, bed 23:00.
+        let inside = SpatialDragCoordinator.clampToDayWindow(minute: 600, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        #expect(inside.minute == 600 && inside.edge == nil)
+
+        let early = SpatialDragCoordinator.clampToDayWindow(minute: 300, durationMinutes: 30, wakeMinute: 450, sleepMinute: 1380)
+        #expect(early.minute == 450 && early.edge == .wake)
+
+        // A 60m task can start at 22:00 at the latest, so it ends by bedtime.
+        let late = SpatialDragCoordinator.clampToDayWindow(minute: 1350, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        #expect(late.minute == 1320 && late.edge == .sleep)
+
+        let exactlyFits = SpatialDragCoordinator.clampToDayWindow(minute: 1320, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        #expect(exactlyFits.minute == 1320 && exactlyFits.edge == nil)
+
+        // An overnight window (bed before wake) is left alone.
+        let overnight = SpatialDragCoordinator.clampToDayWindow(minute: 120, durationMinutes: 30, wakeMinute: 600, sleepMinute: 120)
+        #expect(overnight.minute == 120 && overnight.edge == nil)
+    }
+
     @Test("New tasks default to the next quarter hour, never a time already past")
     func nextStartMinuteRoundsUp() {
         var calendar = Calendar(identifier: .gregorian)

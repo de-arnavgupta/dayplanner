@@ -353,13 +353,34 @@ struct TimelineDayView: View {
                 Text("\(DayKeyFormatter.formatTime(minuteOfDay: minute))–\(DayKeyFormatter.formatTime(minuteOfDay: endMinute))")
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(payloadAccent)
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.horizontal, 4)
                     .background(StructTheme.paperCanvas, in: .rect(cornerRadius: 4))
+
+                if let edge = dragCoordinator.dayWindowEdge {
+                    Label(
+                        edge == .sleep
+                            ? "Bedtime \(DayKeyFormatter.formatTime(minuteOfDay: preferences.sleepMinuteOfDay))"
+                            : "Wake-up \(DayKeyFormatter.formatTime(minuteOfDay: preferences.wakeMinuteOfDay))",
+                        systemImage: edge == .sleep ? "moon.fill" : "sunrise.fill"
+                    )
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(StructTheme.inkPrimary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(StructTheme.elevatedSurface, in: .capsule)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
+                    .accessibilityLabel(edge == .sleep ? "Held at bedtime" : "Held at wake-up")
+                }
 
                 Rectangle()
                     .fill(payloadAccent.opacity(0.45))
                     .frame(height: 1.5)
             }
+            .animation(reduceMotion ? nil : StructMotion.snappy, value: dragCoordinator.dayWindowEdge)
         }
         .padding(.leading, isMinimal ? 10 : 8)
         .padding(.trailing, 16)

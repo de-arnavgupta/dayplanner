@@ -43,6 +43,12 @@ struct SubtaskDropZone: Equatable {
     let title: String
 }
 
+/// The edge of the waking day a timeline drop was held at.
+enum DayWindowEdge: Equatable, Sendable {
+    case wake
+    case sleep
+}
+
 @MainActor
 @Observable
 final class SpatialDragCoordinator {
@@ -67,6 +73,8 @@ final class SpatialDragCoordinator {
     var currentSlots: [TimelineSlot] = []
     var continuousTimelineY: CGFloat?
     var autoScrollVelocity: CGFloat = 0
+    /// Set while the drop is being held at wake-up or bedtime, so the marker can say why it stopped.
+    var dayWindowEdge: DayWindowEdge?
 
     private var lastSnappedMinute: Int?
     private var dayHoverTask: Task<Void, Never>?
@@ -237,7 +245,20 @@ final class SpatialDragCoordinator {
             let contentY = (aimY - timelineViewportFrame.minY) + timelineScrollOffsetY
             let localY = contentY - timelineContentTopPadding
             continuousTimelineY = max(timelineContentTopPadding, contentY)
-            let snapped = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 5)
+            let rawSnapped = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 5)
+            // A soft limit: the drop stops at wake-up and at bedtime minus the task's length, rather
+            // than letting a task land while you sleep. A firmer tap marks the moment it stops.
+            let preferences = AppPreferences.shared
+            let (snapped, edge) = Self.clampToDayWindow(
+                minute: rawSnapped,
+                durationMinutes: draggedTaskDurationMinutes ?? 15,
+                wakeMinute: preferences.wakeMinuteOfDay,
+                sleepMinute: preferences.sleepMinuteOfDay
+            )
+            if edge != dayWindowEdge {
+                dayWindowEdge = edge
+                if edge != nil { AudioHapticEngine.shared.playPickupFeedback() }
+            }
             if lastSnappedMinute != snapped {
                 lastSnappedMinute = snapped
                 AudioHapticEngine.shared.playSelectionTick()
@@ -259,6 +280,23 @@ final class SpatialDragCoordinator {
         currentTarget = .none
         continuousTimelineY = nil
         autoScrollVelocity = 0
+        dayWindowEdge = nil
+    }
+
+    /// Keeps a drop between wake-up and bedtime: the task starts no earlier than `wakeMinute` and ends
+    /// no later than `sleepMinute`. Returns the edge it was held at, if any. When bedtime is not after
+    /// wake-up (an overnight or unset window) the minute is left alone.
+    nonisolated static func clampToDayWindow(
+        minute: Int,
+        durationMinutes: Int,
+        wakeMinute: Int,
+        sleepMinute: Int
+    ) -> (minute: Int, edge: DayWindowEdge?) {
+        guard sleepMinute > wakeMinute else { return (minute, nil) }
+        let latestStart = max(wakeMinute, sleepMinute - max(0, durationMinutes))
+        if minute < wakeMinute { return (wakeMinute, .wake) }
+        if minute > latestStart { return (latestStart, .sleep) }
+        return (minute, nil)
     }
 
     private func clearDayHover() {
@@ -282,6 +320,7 @@ final class SpatialDragCoordinator {
         lastSnappedMinute = nil
         continuousTimelineY = nil
         autoScrollVelocity = 0
+        dayWindowEdge = nil
         subtaskDropFrames.removeAll()
     }
 }
