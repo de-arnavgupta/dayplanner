@@ -202,8 +202,11 @@ struct TimelineDayView: View {
                             .padding(.bottom, 120)
                         }
 
-                        // Live Current-Time Line (Today only)
-                        if let liveY {
+                        // Live Current-Time Line (Today only). Hidden while "now" is inside a task: the
+                        // line would cut through the task's icon and title, and the active card already
+                        // shows the moment through its progress fill, red start time and "remaining" label.
+                        let nowIsInsideTask = blocks.contains { nowMinute >= $0.startMinute && nowMinute < $0.endMinute }
+                        if let liveY, !nowIsInsideTask {
                             currentTimeIndicator(yOffset: liveY + dragCoordinator.timelineContentTopPadding)
                                 .zIndex(2)
                         }
