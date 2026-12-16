@@ -93,6 +93,23 @@ nonisolated enum TimelineSlot: Identifiable, Equatable, Sendable {
         }
     }
 
+    /// The same slot with the height it was actually drawn at.
+    func withHeight(_ height: CGFloat) -> TimelineSlot {
+        switch self {
+        case .task(let b):
+            return .task(TimelineRenderBlock(
+                id: b.id, taskID: b.taskID, title: b.title, notes: b.notes,
+                iconName: b.iconName, colorToken: b.colorToken,
+                startMinute: b.startMinute, durationMinutes: b.durationMinutes,
+                isCompleted: b.isCompleted, isBookendAnchor: b.isBookendAnchor, isExternal: b.isExternal,
+                energyImpact: b.energyImpact, subtaskCount: b.subtaskCount, completedSubtaskCount: b.completedSubtaskCount,
+                height: height, isOverlapping: b.isOverlapping
+            ))
+        case .gap(let g):
+            return .gap(FreeTimeGap(id: g.id, startMinute: g.startMinute, durationMinutes: g.durationMinutes, height: height))
+        }
+    }
+
     var startMinute: Int {
         switch self {
         case .task(let block): block.startMinute
@@ -186,6 +203,16 @@ nonisolated enum TimelineLayoutEngine {
         return result
     }
 
+    /// Slots carrying the heights their rows were really drawn at (a card grows past its estimate when
+    /// its title wraps or it shows subtasks), so minute <-> position conversions match the screen.
+    /// Rows not measured yet (off screen) keep their estimate.
+    nonisolated static func applyingMeasuredHeights(_ slots: [TimelineSlot], _ heights: [String: CGFloat]) -> [TimelineSlot] {
+        slots.map { slot in
+            guard let measured = heights[slot.id], abs(measured - slot.height) > 0.5 else { return slot }
+            return slot.withHeight(measured)
+        }
+    }
+
     nonisolated static func snappedMinuteOfDay(
         forLocalY localY: CGFloat,
         in slots: [TimelineSlot],
@@ -211,6 +238,27 @@ nonisolated enum TimelineLayoutEngine {
         let lastEnd = slots.last?.endMinute ?? 1080
         let extraMinutes = Int(max(0, localY - yCursor) * 1.2)
         return snap(minute: min(1425, lastEnd + extraMinutes), step: stepMinutes)
+    }
+
+    /// Where something *starting* at `minute` begins: at a boundary where one row ends and the next
+    /// starts (20:00 after a 19:30–20:00 task), that's the top of the next row, not the bottom of the
+    /// one above.
+    nonisolated static func yOffset(forStartMinute minute: Int, in slots: [TimelineSlot]) -> CGFloat? {
+        guard !slots.isEmpty else { return nil }
+        var yCursor: CGFloat = 0
+        for slot in slots {
+            let start = slot.startMinute
+            let end = slot.endMinute
+            if minute <= start {
+                return yCursor
+            }
+            if minute < end {
+                let fraction = CGFloat(minute - start) / CGFloat(max(1, end - start))
+                return yCursor + slot.height * fraction
+            }
+            yCursor += slot.height + slotSpacing
+        }
+        return yCursor
     }
 
     nonisolated static func yOffset(forMinute minute: Int, in slots: [TimelineSlot]) -> CGFloat? {

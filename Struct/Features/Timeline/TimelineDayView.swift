@@ -17,6 +17,8 @@ struct TimelineDayView: View {
     @State private var hasTriggeredPullToWeek = false
     @State private var didAutoScrollToNow = false
     @State private var currentScrollY: CGFloat = 0
+    /// Each row's drawn height, by slot id (see `slots`).
+    @State private var measuredRowHeights: [String: CGFloat] = [:]
 
     private var preferences: AppPreferences { .shared }
     private var calendar: Calendar { .current }
@@ -28,10 +30,13 @@ struct TimelineDayView: View {
             .filter { $0.isAllDay && $0.occurs(on: date, calendar: calendar) }
             .sorted { $0.allDayOrder < $1.allDayOrder }
         let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: date, calendar: calendar)
-        let slots = TimelineLayoutEngine.buildSlots(
+        // Rows are laid out from these estimates; positions (now, drop marker, drag aim) use the
+        // heights the rows were actually drawn at, so they line up with what's on screen.
+        let layoutSlots = TimelineLayoutEngine.buildSlots(
             blocks: blocks,
             includeGaps: preferences.densityMode != .minimal
         )
+        let slots = TimelineLayoutEngine.applyingMeasuredHeights(layoutSlots, measuredRowHeights)
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         VStack(spacing: 0) {
@@ -70,13 +75,14 @@ struct TimelineDayView: View {
                                 .padding(.horizontal, 20)
                         } else {
                             LazyVStack(spacing: TimelineLayoutEngine.slotSpacing) {
-                                ForEach(Array(slots.enumerated()), id: \.element.id) { index, slot in
+                                ForEach(Array(layoutSlots.enumerated()), id: \.element.id) { index, slot in
+                                    Group {
                                     switch slot {
                                     case .task(let block):
                                         // Back-to-back with the task above (no free-time row between): draw the
                                         // spine across the small gap, solid if that moment has passed.
                                         let followsTask: Bool = {
-                                            guard index > 0, case .task = slots[index - 1] else { return false }
+                                            guard index > 0, case .task = layoutSlots[index - 1] else { return false }
                                             return true
                                         }()
                                         let joinIsPast = relation == .past || (isToday && nowMinute >= block.startMinute)
@@ -209,6 +215,12 @@ struct TimelineDayView: View {
                                             onTapGap: { onTapGap(gap) }
                                         )
                                     }
+                                    }
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                        if abs((measuredRowHeights[slot.id] ?? 0) - height) > 0.5 {
+                                            measuredRowHeights[slot.id] = height
+                                        }
+                                    }
                                 }
                             }
                             .padding(.top, dragCoordinator.timelineContentTopPadding)
@@ -220,7 +232,7 @@ struct TimelineDayView: View {
 
                         // Live Drag Drop Insertion Indicator (continuous glide + solid logo circle)
                         if case .timeline(let snappedMinute) = dragCoordinator.currentTarget {
-                            let snappedY = TimelineLayoutEngine.yOffset(forMinute: snappedMinute, in: slots).map {
+                            let snappedY = TimelineLayoutEngine.yOffset(forStartMinute: snappedMinute, in: slots).map {
                                 $0 + dragCoordinator.timelineContentTopPadding
                             } ?? dragCoordinator.timelineContentTopPadding
                             // Draw the marker exactly where the task will land (the snapped minute),
@@ -262,6 +274,7 @@ struct TimelineDayView: View {
                 }
                 .onChange(of: dayKey) { _, _ in
                     didAutoScrollToNow = false
+                    measuredRowHeights = [:]
                 }
                 .onAppear {
                     dragCoordinator.currentSlots = slots
@@ -330,95 +343,99 @@ struct TimelineDayView: View {
         }
     }
 
+    /// Where a drag will land, drawn on the spine itself (one timeline, nothing beside it): the task's
+    /// icon sits on the spine at its start, with its time and title in a capsule; a dashed outline as
+    /// long as the task hangs from it; and the start and end times are bold in the time column.
     private func dropPreviewIndicator(yOffset: CGFloat, endYOffset: CGFloat, minute: Int, accent: Color) -> some View {
         let isMinimal = preferences.densityMode == .minimal
         let duration = max(15, dragCoordinator.draggedTaskDurationMinutes ?? 15)
         let endMinute = min(1440, minute + duration)
-        let payloadIcon = dragCoordinator.payload?.iconName ?? "plus"
-        let payloadAccent = dragCoordinator.payload.map { TaskColorStyle(token: $0.colorToken).badgeColor } ?? accent
+        let payload = dragCoordinator.payload
+        let payloadIcon = payload?.iconName ?? "plus"
+        let payloadTitle = payload?.displayTitle ?? "New Task"
+        let payloadAccent = payload.map { TaskColorStyle(token: $0.colorToken).badgeColor } ?? accent
+        let outlineHeight = max(40, endYOffset - yOffset)
+        // The spine column starts after the time column (46pt + 8pt), as in the task rows.
+        let spineColumnX: CGFloat = isMinimal ? 0 : 54
 
-        return HStack(alignment: .center, spacing: 8) {
+        return ZStack(alignment: .topLeading) {
             if !isMinimal {
-                Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
-                    .font(.caption2.weight(.bold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(payloadAccent, in: .capsule)
-                    .frame(width: 46, alignment: .trailing)
+                dragGutterTime(minute, color: payloadAccent)
+                    .offset(y: -8)
+                if outlineHeight >= 32 {
+                    dragGutterTime(endMinute, color: payloadAccent)
+                        .offset(y: outlineHeight - 8)
+                }
             }
 
-            Circle()
-                .fill(payloadAccent)
-                .frame(width: 40, height: 40)
-                .overlay {
-                    Image(systemName: payloadIcon)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                .shadow(color: payloadAccent.opacity(0.32), radius: 8, y: 3)
-                .frame(width: 44, alignment: .center)
+            Capsule()
+                .strokeBorder(payloadAccent.opacity(0.9), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                .background(Capsule().fill(payloadAccent.opacity(0.10)))
+                .frame(width: 40, height: outlineHeight)
+                .offset(x: spineColumnX + 2)
 
-            HStack(spacing: 8) {
-                Text("\(DayKeyFormatter.formatTime(minuteOfDay: minute))–\(DayKeyFormatter.formatTime(minuteOfDay: endMinute))")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(payloadAccent)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 4)
-                    .background(StructTheme.paperCanvas, in: .rect(cornerRadius: 4))
-
-                if let edge = dragCoordinator.dayWindowEdge {
-                    Label(
-                        edge == .sleep
-                            ? "Bedtime \(DayKeyFormatter.formatTime(minuteOfDay: preferences.sleepMinuteOfDay))"
-                            : "Wake-up \(DayKeyFormatter.formatTime(minuteOfDay: preferences.wakeMinuteOfDay))",
-                        systemImage: edge == .sleep ? "moon.fill" : "sunrise.fill"
-                    )
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(StructTheme.inkPrimary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(StructTheme.elevatedSurface, in: .capsule)
-                    .transition(.scale(scale: 0.8).combined(with: .opacity))
-                    .accessibilityLabel(edge == .sleep ? "Held at bedtime" : "Held at wake-up")
+            HStack(spacing: 10) {
+                ZStack(alignment: .topTrailing) {
+                    Circle()
+                        .fill(payloadAccent)
+                        .frame(width: 40, height: 40)
+                        .overlay {
+                            Image(systemName: payloadIcon)
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                    if dragCoordinator.isDraggingFAB {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white, StructTheme.energyRecharge)
+                            .offset(x: 3, y: -3)
+                    }
                 }
 
-                Rectangle()
-                    .fill(payloadAccent.opacity(0.45))
-                    .frame(height: 1.5)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(DayKeyFormatter.formatTime(minuteOfDay: minute))–\(DayKeyFormatter.formatTime(minuteOfDay: endMinute)) (\(DayKeyFormatter.formatDuration(minutes: duration)))")
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .foregroundStyle(StructTheme.inkSecondary)
+                    Text(payloadTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(StructTheme.inkPrimary)
+                    if let edge = dragCoordinator.dayWindowEdge {
+                        Label(
+                            edge == .sleep
+                                ? "Bedtime \(DayKeyFormatter.formatTime(minuteOfDay: preferences.sleepMinuteOfDay))"
+                                : "Wake-up \(DayKeyFormatter.formatTime(minuteOfDay: preferences.wakeMinuteOfDay))",
+                            systemImage: edge == .sleep ? "moon.fill" : "sunrise.fill"
+                        )
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(payloadAccent)
+                        .transition(.opacity)
+                        .accessibilityLabel(edge == .sleep ? "Held at bedtime" : "Held at wake-up")
+                    }
+                }
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.trailing, 16)
             }
-            .animation(reduceMotion ? nil : StructMotion.snappy, value: dragCoordinator.dayWindowEdge)
+            .background(StructTheme.elevatedSurface, in: .capsule)
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            .offset(x: spineColumnX + 2)
         }
         .padding(.leading, isMinimal ? 10 : 8)
-        .padding(.trailing, 16)
-        .offset(y: max(6, yOffset - 20))
-        .background(alignment: .topLeading) {
-            // The landing slot: a hollow capsule as long as the task on the spine, with the end time
-            // in the time column, so the whole block's placement is visible before letting go.
-            let outlineHeight = max(40, endYOffset - yOffset)
-            HStack(alignment: .top, spacing: 8) {
-                if !isMinimal {
-                    Text(DayKeyFormatter.formatTime(minuteOfDay: endMinute))
-                        .font(.caption2.weight(.bold).monospacedDigit())
-                        .foregroundStyle(payloadAccent)
-                        .frame(width: 46, alignment: .trailing)
-                        .offset(y: outlineHeight - 8)
-                        .opacity(endYOffset - yOffset > 44 ? 1 : 0)
-                }
-                Capsule()
-                    .strokeBorder(payloadAccent.opacity(0.9), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
-                    .background(Capsule().fill(payloadAccent.opacity(0.10)))
-                    .frame(width: 40, height: outlineHeight)
-                    .frame(width: 44)
-            }
-            .padding(.leading, isMinimal ? 10 : 8)
-            .offset(y: max(6, yOffset - 20) + 20)
-            .animation(reduceMotion ? nil : StructMotion.snappy, value: outlineHeight)
-        }
+        .offset(y: yOffset)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: minute)
+        .animation(reduceMotion ? nil : StructMotion.snappy, value: dragCoordinator.dayWindowEdge)
         .allowsHitTesting(false)
+    }
+
+    /// A drag's start or end time, bold italic in the time column, covering the row label under it.
+    private func dragGutterTime(_ minute: Int, color: Color) -> some View {
+        Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
+            .font(.caption.weight(.bold).italic().monospacedDigit())
+            .foregroundStyle(color)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 1)
+            .background(StructTheme.paperCanvas, in: .rect(cornerRadius: 4))
+            .frame(width: 46, alignment: .trailing)
     }
 
     private func emptyDayCard(accent: Color) -> some View {

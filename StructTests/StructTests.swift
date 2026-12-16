@@ -652,7 +652,7 @@ struct StructDomainTests {
         coordinator.currentSlots = TimelineLayoutEngine.buildSlots(blocks: [block], includeGaps: true)
 
         // Grab it 30pt below its start and hold still.
-        let startY = TimelineLayoutEngine.yOffset(forMinute: 1262, in: coordinator.currentSlots)!
+        let startY = TimelineLayoutEngine.yOffset(forStartMinute: 1262, in: coordinator.currentSlots)!
         let fingerY = 100 + coordinator.timelineContentTopPadding + startY + 30
         coordinator.beginTaskDrag(task: task, at: CGPoint(x: 200, y: fingerY))
         #expect(coordinator.currentTarget == .timeline(minuteOfDay: 1262))

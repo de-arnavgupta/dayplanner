@@ -149,7 +149,7 @@ final class SpatialDragCoordinator {
         originalStartMinute = nil
         if !task.isInbox, !task.isAllDay, let start = task.startMinuteOfDay,
            timelineViewportFrame.contains(location),
-           let startY = TimelineLayoutEngine.yOffset(forMinute: start, in: currentSlots) {
+           let startY = TimelineLayoutEngine.yOffset(forStartMinute: start, in: currentSlots) {
             grabOffsetY = timelineLocalY(forGlobalY: location.y) - startY
             originalStartMinute = start
         }
