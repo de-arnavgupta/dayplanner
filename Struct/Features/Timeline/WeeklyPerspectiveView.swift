@@ -13,10 +13,6 @@ struct WeeklyPerspectiveView: View {
     private var calendar: Calendar { .current }
     private var preferences: AppPreferences { .shared }
 
-    /// Hour range shown; recomputed per week so early/late tasks (e.g. a 23:00 bedtime) are never clamped.
-    @State private var minHour = 6
-    @State private var maxHour = 23
-    private let pointsPerMinute: CGFloat = 0.8
     private let leadingRailWidth: CGFloat = 40
     private let nodeSize: CGFloat = 26
     /// Minimum vertical distance between two task nodes in one column so their icons never overlap.
@@ -26,7 +22,7 @@ struct WeeklyPerspectiveView: View {
         let weekStart = calendar.dateInterval(of: .weekOfYear, for: anchorDate)?.start ?? calendar.startOfDay(for: anchorDate)
         let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: weekStart) }
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
-        let range = hourRange(for: days)
+        let scale = weekScale(days: days)
 
         VStack(spacing: 0) {
             dayHeaderStrip(days: days, accent: accent)
@@ -36,13 +32,13 @@ struct WeeklyPerspectiveView: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 ZStack(alignment: .topLeading) {
-                    hourRail
+                    hourRail(scale)
 
                     HStack(alignment: .top, spacing: 0) {
                         Spacer().frame(width: leadingRailWidth)
 
                         ForEach(days, id: \.self) { day in
-                            daySpineColumn(for: day, accent: accent)
+                            daySpineColumn(for: day, accent: accent, scale: scale)
                         }
                     }
                     .padding(.horizontal, 12)
@@ -59,26 +55,22 @@ struct WeeklyPerspectiveView: View {
             }
         }
         .onAppear {
-            (minHour, maxHour) = range
             if selectedItemID == nil { selectedItemID = defaultItemID(days: days) }
         }
         .onChange(of: weekStart) { _, _ in
             selectedItemID = defaultItemID(days: days)
         }
-        .onChange(of: range.0) { _, _ in (minHour, maxHour) = range }
-        .onChange(of: range.1) { _, _ in (minHour, maxHour) = range }
     }
 
-    private func hourRange(for days: [Date]) -> (Int, Int) {
-        var lowest = min(6, preferences.wakeMinuteOfDay / 60)
-        var highest = max(22, Int(ceil(Double(preferences.sleepMinuteOfDay + 30) / 60.0)))
-        for day in days {
-            for block in TimelineLayoutEngine.dayBlocks(from: allTasks, on: day, calendar: calendar) {
-                lowest = min(lowest, block.startMinute / 60)
-                highest = max(highest, Int(ceil(Double(block.startMinute + 1) / 60.0)))
-            }
-        }
-        return (max(0, lowest), min(24, max(highest, lowest + 1)))
+    /// The week's shared time axis: from wake-up (or an earlier task) to bedtime, with empty hours
+    /// compressed, so the week isn't mostly blank space before each day starts.
+    private func weekScale(days: [Date]) -> WeekTimeScale {
+        let blocks = days.flatMap { TimelineLayoutEngine.dayBlocks(from: allTasks, on: $0, calendar: calendar) }
+        return WeekTimeScale(
+            blocks: blocks.map { ($0.startMinute, $0.durationMinutes) },
+            wakeMinute: preferences.wakeMinuteOfDay,
+            sleepMinute: preferences.sleepMinuteOfDay
+        )
     }
 
     private func dayHeaderStrip(days: [Date], accent: Color) -> some View {
@@ -119,36 +111,37 @@ struct WeeklyPerspectiveView: View {
         }
     }
 
-    private var hourRail: some View {
-        let totalMinutes = (maxHour - minHour) * 60
-        return ZStack(alignment: .topLeading) {
-            ForEach(minHour...maxHour, id: \.self) { hour in
-                let y = CGFloat((hour - minHour) * 60) * pointsPerMinute
+    private func hourRail(_ scale: WeekTimeScale) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(scale.hourMarks, id: \.self) { hour in
                 Text(DayKeyFormatter.formatTime(minuteOfDay: hour % 24 * 60))
                     .font(.caption2.weight(.medium).monospacedDigit())
                     .foregroundStyle(StructTheme.inkTertiary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .frame(width: leadingRailWidth - 4, alignment: .trailing)
-                    .offset(y: y - 7)
+                    .offset(y: scale.y(forMinute: hour * 60) - 7)
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: CGFloat(totalMinutes) * pointsPerMinute, alignment: .top)
+        .frame(height: scale.totalHeight, alignment: .top)
         .allowsHitTesting(false)
     }
 
-    private func daySpineColumn(for day: Date, accent: Color) -> some View {
-        let totalMinutes = (maxHour - minHour) * 60
-        let totalHeight = CGFloat(totalMinutes) * pointsPerMinute
+    private func daySpineColumn(for day: Date, accent: Color, scale: WeekTimeScale) -> some View {
+        let totalHeight = scale.totalHeight
         let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: day, calendar: calendar)
+        let positions = nodePositions(for: blocks, scale: scale)
+        // The day's line starts at its first item (normally wake-up), or at wake-up on an empty day,
+        // not at the top of the week.
+        let spineTop = positions.values.min() ?? scale.y(forMinute: preferences.wakeMinuteOfDay)
 
         return ZStack(alignment: .top) {
             Rectangle()
                 .fill(StructTheme.spineLine)
-                .frame(width: 1.5, height: totalHeight)
+                .frame(width: 1.5, height: max(0, totalHeight - spineTop))
+                .offset(y: spineTop)
 
-            let positions = nodePositions(for: blocks, totalHeight: totalHeight)
             ForEach(blocks) { block in
                 let style = TaskColorStyle(token: block.colorToken)
                 let y = positions[block.id] ?? 0
@@ -197,12 +190,11 @@ struct WeeklyPerspectiveView: View {
 
     /// Places each node at its true time, then nudges later nodes down just enough that no two icons
     /// in the same column overlap (tasks 15–30 minutes apart used to stack on top of each other).
-    private func nodePositions(for blocks: [TimelineRenderBlock], totalHeight: CGFloat) -> [UUID: CGFloat] {
+    private func nodePositions(for blocks: [TimelineRenderBlock], scale: WeekTimeScale) -> [UUID: CGFloat] {
         var result: [UUID: CGFloat] = [:]
         var lastY: CGFloat = -.infinity
         for block in blocks.sorted(by: { $0.startMinute < $1.startMinute }) {
-            let clampedStart = max(minHour * 60, min(maxHour * 60, block.startMinute))
-            let trueY = CGFloat(clampedStart - minHour * 60) * pointsPerMinute
+            let trueY = scale.y(forMinute: block.startMinute)
             let y = max(trueY, lastY + minNodeSpacing, nodeSize / 2)
             result[block.id] = y
             lastY = y
@@ -248,6 +240,9 @@ struct WeeklyPerspectiveView: View {
         }
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $selectedItemID)
+        // A horizontal scroll view is greedy vertically: without this it split the height with the
+        // week above and left a blank band over the card.
+        .fixedSize(horizontal: false, vertical: true)
         .onChange(of: selectedItemID) { old, new in
             if old != nil, new != nil { AudioHapticEngine.shared.playSelectionTick() }
         }
@@ -299,5 +294,59 @@ struct WeeklyPerspectiveView: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens this day. Swipe left or right for other tasks this week.")
+    }
+}
+
+/// The week view's time axis. It starts at wake-up (or the week's earliest task, if earlier) and ends
+/// at bedtime (or the latest task). Hours with a task on any day of the week get full height; empty
+/// hours are compressed, so the week reads at a glance instead of scrolling past blank evenings.
+struct WeekTimeScale: Equatable {
+    static let busyHourHeight: CGFloat = 48
+    static let quietHourHeight: CGFloat = 18
+    /// Room above the first minute so the first node (wake-up) isn't clipped.
+    static let topInset: CGFloat = 17
+
+    let startMinute: Int
+    let endMinute: Int
+    let busyHours: Set<Int>
+
+    init(blocks: [(startMinute: Int, durationMinutes: Int)], wakeMinute: Int, sleepMinute: Int) {
+        let earliest = blocks.map(\.startMinute).min() ?? wakeMinute
+        let latest = blocks.map(\.startMinute).max() ?? sleepMinute
+        startMinute = max(0, min(wakeMinute, earliest))
+        endMinute = min(24 * 60, max(sleepMinute, latest) + 30)
+        var busy = Set<Int>()
+        for block in blocks {
+            let end = block.startMinute + max(1, block.durationMinutes)
+            busy.formUnion((block.startMinute / 60)...((end - 1) / 60))
+        }
+        busyHours = busy
+    }
+
+    func hourHeight(_ hour: Int) -> CGFloat {
+        busyHours.contains(hour) ? Self.busyHourHeight : Self.quietHourHeight
+    }
+
+    /// Vertical position of a minute, measured from the top of the axis.
+    func y(forMinute minute: Int) -> CGFloat {
+        let target = max(startMinute, min(endMinute, minute))
+        var y = Self.topInset
+        var current = startMinute
+        while current < target {
+            let hour = current / 60
+            let next = min(target, (hour + 1) * 60)
+            y += CGFloat(next - current) / 60 * hourHeight(hour)
+            current = next
+        }
+        return y
+    }
+
+    var totalHeight: CGFloat { y(forMinute: endMinute) + Self.topInset }
+
+    /// Whole hours inside the axis, for the hour labels.
+    var hourMarks: [Int] {
+        let first = (startMinute + 59) / 60
+        let last = endMinute / 60
+        return first <= last ? Array(first...last) : []
     }
 }
