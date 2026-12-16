@@ -244,7 +244,7 @@ struct RootShellView: View {
                     selectedTab = .timeline
                     editorPresentation = TaskEditorPresentation(
                         prefilledDayKey: DayKeyFormatter.string(from: selectedDate),
-                        prefilledStartMinute: TimelineLayoutEngine.snap(minute: DayKeyFormatter.minuteOfDay(from: Date()))
+                        prefilledStartMinute: TimelineLayoutEngine.nextStartMinute(after: Date())
                     )
                 }
                 .keyboardShortcut("n", modifiers: .command)
@@ -782,7 +782,7 @@ struct RootShellView: View {
             } else {
                 editorPresentation = TaskEditorPresentation(
                     prefilledDayKey: DayKeyFormatter.string(from: selectedDate),
-                    prefilledStartMinute: TimelineLayoutEngine.snap(minute: DayKeyFormatter.minuteOfDay(from: Date()))
+                    prefilledStartMinute: TimelineLayoutEngine.nextStartMinute(after: Date())
                 )
             }
         }
@@ -1149,7 +1149,7 @@ struct RootShellView: View {
             perspective = .daily
             editorPresentation = TaskEditorPresentation(
                 prefilledDayKey: DayKeyFormatter.string(from: selectedDate),
-                prefilledStartMinute: TimelineLayoutEngine.snap(minute: DayKeyFormatter.minuteOfDay(from: Date()))
+                prefilledStartMinute: TimelineLayoutEngine.nextStartMinute(after: Date())
             )
         case .createInboxTask:
             selectedTab = .inbox
