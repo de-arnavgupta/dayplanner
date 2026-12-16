@@ -348,7 +348,9 @@ struct TimelineTaskCardView: View {
                 .frame(width: 1.5, height: height)
 
             GeometryReader { geo in
-                let filledHeight = geo.size.height * progress
+                let remainingColor = style.badgeColor.opacity(remainingOpacity)
+                // Soft blend band (in points) between elapsed and remaining time instead of a hard line.
+                let feather = min(0.18, 22 / max(1, geo.size.height))
 
                 ZStack {
                     Capsule()
@@ -356,22 +358,19 @@ struct TimelineTaskCardView: View {
 
                     if isPartiallyActive {
                         Capsule()
-                            .fill(style.badgeColor.opacity(remainingOpacity))
-
-                        VStack(spacing: 0) {
-                            Rectangle()
-                                .fill(filledColor)
-                                .frame(height: filledHeight)
-                            Spacer(minLength: 0)
-                        }
-
-                        VStack(spacing: 0) {
-                            Spacer().frame(height: max(0, filledHeight - 0.75))
-                            Rectangle()
-                                .fill(Color.white.opacity(0.7))
-                                .frame(height: 1.5)
-                            Spacer(minLength: 0)
-                        }
+                            .fill(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: filledColor, location: 0),
+                                        .init(color: filledColor, location: max(0, progress - feather)),
+                                        .init(color: remainingColor, location: min(1, progress + feather)),
+                                        .init(color: remainingColor, location: 1)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .animation(reduceMotion ? nil : .linear(duration: 1), value: progress)
                     } else {
                         Capsule()
                             .fill(filledColor)
