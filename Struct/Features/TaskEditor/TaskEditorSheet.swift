@@ -791,8 +791,12 @@ struct TaskEditorSheet: View {
         }
 
         ToolbarItem(placement: .confirmationAction) {
-            Button(editingTask == nil ? "Add" : "Done") {
+            Button {
                 saveAndDismiss()
+            } label: {
+                // White on the ink capsule in both modes (the system picks dark text in Dark Mode).
+                Text(editingTask == nil ? "Add" : "Done")
+                    .foregroundStyle(isEmptyTitle ? Color.white.opacity(0.5) : .white)
             }
             .confirmationToolbarButton()
             .tint(barInk)
