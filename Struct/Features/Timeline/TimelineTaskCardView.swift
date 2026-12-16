@@ -53,6 +53,7 @@ struct TimelineTaskCardView: View {
                     }
                 }
                 .frame(width: 46, height: pillHeight, alignment: .topTrailing)
+                .railTextSize()
                 .padding(.vertical, 4)
                 .padding(.trailing, 8)
             }

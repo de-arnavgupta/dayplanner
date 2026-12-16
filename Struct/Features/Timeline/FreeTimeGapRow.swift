@@ -87,6 +87,10 @@ struct FreeTimeGapRow: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 4) {
                             gapMessage
+                                // The row's height is the gap's length, so the line can't wrap;
+                                // shrink a little first (VoiceOver reads the full label).
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
                         // Knock out the now-line where it crosses the label (it runs beneath the rows).
                         .background {
@@ -140,9 +144,12 @@ struct NowMarker: View {
                 Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
                     .font(.caption2.weight(.heavy).monospacedDigit())
                     .foregroundStyle(StructTheme.liveIndicator)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .padding(.horizontal, 3)
                     .background(StructTheme.paperCanvas, in: .rect(cornerRadius: 4))
                     .frame(width: 46, alignment: .trailing)
+                    .railTextSize()
                     .padding(.trailing, 8)
             }
             if showsDot {

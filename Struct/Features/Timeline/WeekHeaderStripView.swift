@@ -118,8 +118,14 @@ struct WeekHeaderStripView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
                     .contentShape(Rectangle())
+                    // Seven days share the width, so the strip's text stops growing; a long press
+                    // at accessibility sizes shows the day enlarged.
+                    .railTextSize()
                 }
                 .buttonStyle(.plain)
+                .accessibilityShowsLargeContentViewer {
+                    Text(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                }
                 .background {
                     Color.clear.onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .global)

@@ -15,6 +15,7 @@ struct StructTabBar: View {
     static let height: CGFloat = 62
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         HStack(spacing: 0) {
@@ -40,12 +41,18 @@ struct StructTabBar: View {
         } label: {
             VStack(spacing: 2) {
                 Image(systemName: tab.iconName)
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.system(size: dynamicTypeSize.isAccessibilitySize ? 24 : 20, weight: .medium))
                     .frame(height: 26)
-                Text(tab.title)
-                    .font(.caption2.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                // Like the system tab bar: the bar keeps its height, labels stop growing at the
+                // largest standard size, and at accessibility sizes only icons show (a long press
+                // shows the large-content viewer instead).
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Text(tab.title)
+                        .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                }
             }
             .foregroundStyle(isSelected || isDragHover ? accent : StructTheme.inkPrimary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -70,5 +77,8 @@ struct StructTabBar: View {
         }
         .accessibilityLabel(tab.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer {
+            Label(tab.title, systemImage: tab.iconName)
+        }
     }
 }

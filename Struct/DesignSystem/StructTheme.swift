@@ -168,3 +168,12 @@ extension View {
         modifier(StructSheetTint())
     }
 }
+
+extension View {
+    /// For text in fixed-width rails (the timeline's time column, the week strip): it grows with
+    /// Dynamic Type up to a size that still fits, then stops, as the system Calendar's rails do.
+    /// The content it labels (titles, notes, buttons) keeps growing.
+    func railTextSize() -> some View {
+        dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+}
