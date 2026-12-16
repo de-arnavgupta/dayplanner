@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WeeklyPerspectiveView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let anchorDate: Date
     let allTasks: [PlannerTask]
     let onSelectDay: (Date) -> Void
@@ -149,7 +150,7 @@ struct WeeklyPerspectiveView: View {
                 let isSelectedNode = selectedItemID == itemID
 
                 Button {
-                    withAnimation(StructMotion.snappy) { selectedItemID = itemID }
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { selectedItemID = itemID }
                 } label: {
                     ZStack {
                         Circle()
@@ -157,7 +158,7 @@ struct WeeklyPerspectiveView: View {
                             .frame(width: nodeSize + 6, height: nodeSize + 6)
                             .scaleEffect(isSelectedNode ? 1 : 0.6)
                             .opacity(isSelectedNode ? 1 : 0)
-                            .animation(StructMotion.snappy, value: isSelectedNode)
+                            .animation(reduceMotion ? nil : StructMotion.snappy, value: isSelectedNode)
 
                         Circle()
                             .fill(style.badgeColor.opacity(block.isCompleted ? 0.55 : 1))

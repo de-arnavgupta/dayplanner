@@ -289,7 +289,7 @@ struct TimelineTaskCardView: View {
                     )
                     .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
                     .scaleEffect(isSubtaskDropTargeted ? 1.06 : 1.0)
-                    .animation(StructMotion.snappy, value: isSubtaskDropTargeted)
+                    .animation(reduceMotion ? nil : StructMotion.snappy, value: isSubtaskDropTargeted)
                     .padding(10)
                     .onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .global)
@@ -311,7 +311,7 @@ struct TimelineTaskCardView: View {
             // (not fully 0, so the in-flight drag gesture on it keeps tracking).
             .opacity(isBeingDragged ? 0.001 : (block.isCompleted ? 0.65 : 1.0))
             .scaleEffect(isBeingDragged ? 0.96 : 1.0)
-            .animation(StructMotion.snappy, value: isBeingDragged)
+            .animation(reduceMotion ? nil : StructMotion.snappy, value: isBeingDragged)
             .accessibilityElement(children: .contain)
             .accessibilityHint("Tap to edit, or long-press and drag to reschedule or delete.")
             .accessibilityAction(named: block.isCompleted ? "Mark Incomplete" : "Toggle Complete") {

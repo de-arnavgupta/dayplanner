@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 
 struct AllDayStripView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let date: Date
     let allDayTasks: [PlannerTask]
     let dragCoordinator: SpatialDragCoordinator
@@ -112,8 +113,8 @@ struct AllDayStripView: View {
             }
         }
         .frame(minHeight: (!allDayTasks.isEmpty || dragCoordinator.isDragging) ? 42 : 4)
-        .animation(StructMotion.snappy, value: isDropTargeted)
-        .animation(StructMotion.snappy, value: allDayTasks.count)
+        .animation(reduceMotion ? nil : StructMotion.snappy, value: isDropTargeted)
+        .animation(reduceMotion ? nil : StructMotion.snappy, value: allDayTasks.count)
         .background {
             Color.clear.onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .global)

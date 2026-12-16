@@ -3,6 +3,7 @@ import SwiftUI
 /// The floating copy of a dragged task (or the + button) under the finger, with a label saying what a
 /// drop here will do. Kept out of RootShellView so following the finger re-renders only this view.
 struct DragGhostOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let dragCoordinator: SpatialDragCoordinator
 
     private var isOverTimeline: Bool {
@@ -110,7 +111,7 @@ struct DragGhostOverlay: View {
             // hiding the floating copy avoids two competing targets.
             .opacity(isOverTimeline ? 0 : 1)
             .allowsHitTesting(false)
-            .animation(StructMotion.snappy, value: dragCoordinator.isHoveringTrash)
+            .animation(reduceMotion ? nil : StructMotion.snappy, value: dragCoordinator.isHoveringTrash)
         }
     }
 }
