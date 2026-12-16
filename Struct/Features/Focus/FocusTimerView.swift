@@ -15,6 +15,7 @@ struct FocusTimerView: View {
     let task: PlannerTask
     let dayKey: String
 
+    @ScaledMetric(relativeTo: .largeTitle) private var countdownSize: CGFloat = 52
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
@@ -102,12 +103,15 @@ struct FocusTimerView: View {
                 } label: {
                     VStack(spacing: 4) {
                         Text(isBreakPhase ? "BREAK TIME" : "FOCUSING")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .font(.caption2.weight(.bold))
+                            .fontDesign(.rounded)
                             .tracking(1.4)
                             .foregroundStyle(activeColor)
 
                         Text(formattedCountdown)
-                            .font(.system(size: 52, weight: .bold, design: .rounded))
+                            .font(.system(size: countdownSize, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
                             .monospacedDigit()
                             .foregroundStyle(StructTheme.inkPrimary)
                             .contentTransition(.numericText())

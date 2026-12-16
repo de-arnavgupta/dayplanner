@@ -22,7 +22,8 @@ struct AllDayStripView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         Text("ALL-DAY")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .font(.caption2.weight(.bold))
+                            .fontDesign(.rounded)
                             .foregroundStyle(StructTheme.inkTertiary)
                             .padding(.trailing, 2)
 
@@ -32,7 +33,7 @@ struct AllDayStripView: View {
 
                             HStack(spacing: 7) {
                                 Image(systemName: task.iconName)
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(style.badgeColor)
 
                                 Text(task.title)
@@ -45,7 +46,7 @@ struct AllDayStripView: View {
                                     onToggleComplete(task)
                                 } label: {
                                     Image(systemName: completed ? "checkmark.circle.fill" : "circle")
-                                        .font(.system(size: 14, weight: .semibold))
+                                        .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(completed ? style.badgeColor : StructTheme.inkTertiary)
                                 }
                                 .buttonStyle(.plain)
