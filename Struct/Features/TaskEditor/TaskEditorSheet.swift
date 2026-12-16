@@ -380,7 +380,12 @@ struct TaskEditorSheet: View {
                 ColorPicker("", selection: $customColor, supportsOpacity: false)
                     .labelsHidden()
                     .onChange(of: customColor) { _, newColor in
-                        colorToken = newColor.toHexString()
+                        // Only a genuinely new custom color replaces the token; re-syncing the picker
+                        // to a palette swatch must keep the named token (e.g. "sage").
+                        let hex = newColor.toHexString()
+                        if hex.caseInsensitiveCompare(TaskColorStyle(token: colorToken).hex) != .orderedSame {
+                            colorToken = hex
+                        }
                     }
                 Button("Save Preset") {
                     let hex = customColor.toHexString()
@@ -418,7 +423,7 @@ struct TaskEditorSheet: View {
         return Button {
             AudioHapticEngine.shared.playSelectionTick()
             colorToken = token
-            customColor = color
+            customColor = Color(hex: TaskColorStyle(token: token).hex)
         } label: {
             Circle()
                 .fill(color)
@@ -811,7 +816,7 @@ struct TaskEditorSheet: View {
             iconName = existing.iconName
             userManuallyPickedIcon = true
             colorToken = existing.colorToken
-            customColor = TaskColorStyle(token: existing.colorToken).badgeColor
+            customColor = Color(hex: TaskColorStyle(token: existing.colorToken).hex)
 
             if existing.isInbox {
                 scheduleMode = .inbox

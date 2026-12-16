@@ -379,7 +379,7 @@ struct TimelineTaskCardView: View {
 
                     Image(systemName: block.iconName)
                         .font(.system(size: symbolSize, weight: .semibold))
-                        .foregroundStyle(colorScheme == .dark ? Color(red: 0.12, green: 0.11, blue: 0.11) : .white)
+                        .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
                 }
                 .clipShape(Capsule())
             }

@@ -80,13 +80,13 @@ struct MonthlyPerspectiveView: View {
                                         .font(.subheadline.weight(isSelected || isToday ? .bold : .medium).monospacedDigit())
                                         .foregroundStyle(
                                             isSelected
-                                                ? (colorScheme == .dark ? Color.black : Color.white)
+                                                ? StructTheme.paperCanvas
                                                 : (isToday ? accent : StructTheme.inkPrimary)
                                         )
                                         .frame(width: 28, height: 28)
                                         .background {
                                             if isSelected {
-                                                Circle().fill(colorScheme == .dark ? Color.white : StructTheme.inkPrimary)
+                                                Circle().fill(StructTheme.inkPrimary)
                                             }
                                         }
 
