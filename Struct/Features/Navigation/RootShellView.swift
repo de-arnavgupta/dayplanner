@@ -335,24 +335,35 @@ struct RootShellView: View {
                 editorPresentation = TaskEditorPresentation(taskID: task.id)
             },
             onDragTask: handleInboxDrag,
-            onDragTaskEnded: endInboxDrag
+            onDragTaskEnded: endInboxDrag,
+            dragCoordinator: dragCoordinator
         )
     }
 
+    /// An Inbox drag stays in the Inbox: drop on the Completed box to finish the task, on the trash to
+    /// delete it, or rest on the Timeline tab to open the timeline (drawn inside the Inbox tab so the
+    /// row's drag keeps tracking) and drop it at a time there.
     private func handleInboxDrag(task: PlannerTask, location: CGPoint) {
         if !dragCoordinator.isDragging {
+            dragCoordinator.timelineTabFrame = timelineTabFrameEstimate
             dragCoordinator.beginTaskDrag(task: task, at: location)
-            isInboxDragInFlight = true
-            // Reveal the day timeline under the finger (drawn inside the Inbox tab), like lifting a card off a stack.
-            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
-                perspective = .daily
-            }
         } else {
-            dragCoordinator.updateDrag(to: location, onSwitchDay: switchDayDuringDrag, onOpenInbox: {})
+            dragCoordinator.updateDrag(
+                to: location,
+                onSwitchDay: switchDayDuringDrag,
+                onOpenInbox: {},
+                onOpenTimeline: {
+                    StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                        perspective = .daily
+                        isInboxDragInFlight = true
+                    }
+                }
+            )
         }
     }
 
     private func endInboxDrag() {
+        let revealedTimeline = isInboxDragInFlight
         let result = dragCoordinator.endDrag()
         isInboxDragInFlight = false
         guard let result, result.1 != .none else {
@@ -361,10 +372,26 @@ struct RootShellView: View {
             return
         }
         handleDropResult(result)
-        if result.1 != .inbox {
-            // Scheduled: follow the task to the Timeline tab.
+        if revealedTimeline, result.1 != .trash {
+            // Scheduled from the timeline: follow the task to the Timeline tab.
             selectedTab = .timeline
         }
+    }
+
+    /// The system tab bar doesn't report its items' frames. With three tabs, the Timeline tab is the
+    /// middle one: centred, just above the bottom safe area.
+    private var timelineTabFrameEstimate: CGRect {
+        guard horizontalSizeClass != .regular else { return .zero }
+        let root = dragCoordinator.rootGlobalFrame
+        let barHeight = max(0, tabContentBottomInset - rootBottomInset)
+        guard root.width > 0, barHeight > 0 else { return .zero }
+        let width = root.width * 0.26
+        return CGRect(
+            x: root.midX - width / 2,
+            y: root.maxY - rootBottomInset - barHeight,
+            width: width,
+            height: barHeight + rootBottomInset
+        )
     }
 
     private func switchDayDuringDrag(_ key: String) {
@@ -650,7 +677,7 @@ struct RootShellView: View {
             Spacer()
             AdaptiveGlassContainer(spacing: 12) {
                 HStack(spacing: 12) {
-                    if dragCoordinator.isDragging {
+                    if dragCoordinator.isDragging && !dragCoordinator.isDraggingFromInbox {
                         inboxDropTarget
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
@@ -793,6 +820,20 @@ struct RootShellView: View {
                         .background(StructTheme.liveIndicator, in: .capsule)
                 } else if dragCoordinator.currentTarget == .allDay {
                     Text("Drop for All-Day")
+                        .structText(.caption, weight: .bold)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(style.badgeColor, in: .capsule)
+                } else if dragCoordinator.currentTarget == .completeInboxTask {
+                    Text("Mark Complete")
+                        .structText(.caption, weight: .bold)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(StructTheme.energyRecharge, in: .capsule)
+                } else if dragCoordinator.isHoveringTimelineTab {
+                    Text("Opening Timeline…")
                         .structText(.caption, weight: .bold)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
@@ -966,6 +1007,13 @@ struct RootShellView: View {
                     modelContext.delete(task)
                 }
                 try? modelContext.save()
+                AudioHapticEngine.shared.playCompletionFeedback()
+
+            case .completeInboxTask:
+                StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                    task.isCompleted = true
+                    try? modelContext.save()
+                }
                 AudioHapticEngine.shared.playCompletionFeedback()
 
             case .none:
