@@ -65,14 +65,14 @@ struct WeekHeaderStripView: View {
                             .font(.subheadline.weight(isSelected || isToday ? .bold : .semibold).monospacedDigit())
                             .foregroundStyle(
                                 isSelected
-                                    ? (colorScheme == .dark ? Color.black : Color.white)
+                                    ? StructTheme.paperCanvas
                                     : (isToday ? accent : StructTheme.inkPrimary)
                             )
                             .frame(width: 28, height: 28)
                             .background {
                                 if isSelected {
                                     Circle()
-                                        .fill(colorScheme == .dark ? Color.white : StructTheme.inkPrimary)
+                                        .fill(StructTheme.inkPrimary)
                                         .matchedGeometryEffect(id: "selectedDayCircle", in: weekNamespace)
                                 } else if isHoveredForDrop {
                                     Circle()
