@@ -40,6 +40,9 @@ struct ReplanSheetView: View {
                     replanCard(for: current)
                         .offset(cardOffset)
                         .rotationEffect(.degrees(Double(cardOffset.width) * 0.04))
+                        // Each task is its own card, so the next one comes in rather than morphing.
+                        .id(current.id)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.95).combined(with: .opacity))
                         .gesture(
                             DragGesture()
                                 .onChanged { value in
@@ -47,9 +50,9 @@ struct ReplanSheetView: View {
                                 }
                                 .onEnded { value in
                                     if value.translation.width > 110 {
-                                        moveToToday(current)
+                                        flyOff(.right) { moveToToday(current) }
                                     } else if value.translation.width < -110 {
-                                        moveToInbox(current)
+                                        flyOff(.left) { moveToInbox(current) }
                                     } else {
                                         StructMotion.run(StructMotion.bouncy, reduceMotion: reduceMotion) {
                                             cardOffset = .zero
@@ -66,15 +69,15 @@ struct ReplanSheetView: View {
                     VStack(spacing: 10) {
                         HStack(spacing: 10) {
                             actionButton(title: "Mark Done", icon: "checkmark.circle.fill", color: TaskPaletteColor.sage.baseColor) {
-                                markDone(current)
+                                flyOff(.up) { markDone(current) }
                             }
                             actionButton(title: "Move to \(targetDayName)", icon: "calendar", color: accent) {
-                                moveToToday(current)
+                                flyOff(.right) { moveToToday(current) }
                             }
                         }
                         HStack(spacing: 10) {
                             actionButton(title: "To Inbox", icon: "tray.and.arrow.down.fill", color: TaskPaletteColor.sky.baseColor) {
-                                moveToInbox(current)
+                                flyOff(.left) { moveToInbox(current) }
                             }
                             actionButton(title: "Pick Day", icon: "calendar.badge.plus", color: TaskPaletteColor.lavender.baseColor) {
                                 showDatePicker = true
@@ -220,11 +223,41 @@ struct ReplanSheetView: View {
         .buttonStyle(.plain)
     }
 
+    private enum FlyDirection {
+        case left, right, up
+
+        var offset: CGSize {
+            switch self {
+            case .left: CGSize(width: -700, height: 0)
+            case .right: CGSize(width: 700, height: 0)
+            case .up: CGSize(width: 0, height: -900)
+            }
+        }
+    }
+
+    /// Sends the card off the way it was flung (or the way its button points), then applies the
+    /// change, so the next card comes in fresh. With Reduce Motion the cards just crossfade.
+    private func flyOff(_ direction: FlyDirection, then apply: @escaping () -> Void) {
+        guard !reduceMotion else {
+            cardOffset = .zero
+            apply()
+            return
+        }
+        withAnimation(StructMotion.snappy, completionCriteria: .logicallyComplete) {
+            cardOffset = direction.offset
+        } completion: {
+            // The card that comes next starts centred, not out where this one went.
+            var reset = Transaction()
+            reset.disablesAnimations = true
+            withTransaction(reset) { cardOffset = .zero }
+            apply()
+        }
+    }
+
     private func markDone(_ task: PlannerTask) {
         StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
             task.isCompleted = true
             try? modelContext.save()
-            cardOffset = .zero
         }
         AudioHapticEngine.shared.playCompletionFeedback()
     }
@@ -234,7 +267,6 @@ struct ReplanSheetView: View {
         StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
             task.dayKey = DayKeyFormatter.string(from: selectedTargetDate)
             try? modelContext.save()
-            cardOffset = .zero
         }
         AudioHapticEngine.shared.playSelectionTick()
     }
@@ -245,7 +277,6 @@ struct ReplanSheetView: View {
             task.startMinuteOfDay = nil
             task.isAllDay = false
             try? modelContext.save()
-            cardOffset = .zero
         }
         AudioHapticEngine.shared.playSelectionTick()
     }
@@ -254,7 +285,6 @@ struct ReplanSheetView: View {
         StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
             modelContext.delete(task)
             try? modelContext.save()
-            cardOffset = .zero
         }
         AudioHapticEngine.shared.playDeleteFeedback()
     }
