@@ -74,6 +74,8 @@ struct InboxView: View {
                 completedSection(accent: accent)
             }
             .listStyle(.insetGrouped)
+            // Swipe the list down to put the keyboard away.
+            .scrollDismissesKeyboard(.interactively)
             .animation(reduceMotion ? nil : StructMotion.snappy, value: completedTasks.map(\.id))
             .contentMargins(.bottom, floatingChromeClearance, for: .scrollContent)
             // Same warm canvas as the timeline so tabs don't jump between backgrounds.

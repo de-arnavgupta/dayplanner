@@ -202,6 +202,7 @@ struct SettingsView: View {
             // Same warm canvas as the timeline so tabs don't jump between backgrounds.
             .scrollContentBackground(.hidden)
             .background(StructTheme.paperCanvas)
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Settings")
             .fileExporter(
                 isPresented: $showExporter,

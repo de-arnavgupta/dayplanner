@@ -53,7 +53,11 @@ struct TaskEditorSheet: View {
     @State private var showFocusCover = false
     @State private var hasLoaded = false
     @State private var detectedParse: ParsedTaskDetails?
-    @FocusState private var isTitleFocused: Bool
+    /// One focus state for every field, so the keyboard's Done can release any of them.
+    enum EditorField: Hashable {
+        case title, newSubtask, subtask(UUID), notes
+    }
+    @FocusState private var focusedField: EditorField?
     /// Snapshot of the draft right after loading, to tell whether Cancel would throw edits away.
     @State private var initialDraftSignature = ""
     @State private var showDiscardConfirmation = false
@@ -109,6 +113,8 @@ struct TaskEditorSheet: View {
                 .padding(.top, 14)
                 .padding(.bottom, 24)
             }
+            // Swipe the content down to put the keyboard away, as in Mail and Notes.
+            .scrollDismissesKeyboard(.interactively)
             .background(StructTheme.paperCanvas)
         }
         .background(StructTheme.paperCanvas.ignoresSafeArea())
@@ -166,7 +172,7 @@ struct TaskEditorSheet: View {
             // New tasks start with the keyboard up on the title, like a quick-capture field.
             guard editingTask == nil else { return }
             try? await Task.sleep(for: .milliseconds(350))
-            isTitleFocused = true
+            focusedField = .title
         }
         .onChange(of: title) { _, newValue in
             if !userManuallyPickedIcon && editingTask == nil {
@@ -267,7 +273,7 @@ struct TaskEditorSheet: View {
                     .font(.title3.weight(.bold))
                     .foregroundStyle(headerTextColor)
                     .submitLabel(.done)
-                    .focused($isTitleFocused)
+                    .focused($focusedField, equals: .title)
                 }
 
                 if let existing = editingTask {
@@ -686,6 +692,7 @@ struct TaskEditorSheet: View {
                     ))
                     .font(.subheadline)
                     .foregroundStyle(StructTheme.inkPrimary)
+                    .focused($focusedField, equals: .subtask(item.id))
 
                     Button {
                         subtaskDrafts.remove(at: index)
@@ -704,7 +711,13 @@ struct TaskEditorSheet: View {
 
                 TextField("Add Subtask", text: $newSubtaskTitle)
                     .font(.subheadline)
-                    .onSubmit { appendNewSubtask() }
+                    .focused($focusedField, equals: .newSubtask)
+                    .submitLabel(.next)
+                    .onSubmit {
+                        // Stay in the field so a list of subtasks can be typed in one go.
+                        appendNewSubtask()
+                        focusedField = .newSubtask
+                    }
 
                 if !newSubtaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button {
@@ -731,6 +744,7 @@ struct TaskEditorSheet: View {
                 }
                 TextEditor(text: $notes)
                     .font(.subheadline)
+                    .focused($focusedField, equals: .notes)
                     .frame(minHeight: 74)
                     .scrollContentBackground(.hidden)
             }
@@ -763,6 +777,12 @@ struct TaskEditorSheet: View {
         let isEmptyTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         // Ink on the coloured bar reads in both modes; the band is always a mid-tone task colour.
         let barInk = Color(red: 0.12, green: 0.10, blue: 0.10)
+
+        ToolbarItemGroup(placement: .keyboard) {
+            Spacer()
+            Button("Done") { focusedField = nil }
+                .fontWeight(.semibold)
+        }
 
         ToolbarItem(placement: .cancellationAction) {
             Button("Cancel") {
