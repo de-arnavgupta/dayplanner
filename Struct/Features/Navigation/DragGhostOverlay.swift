@@ -11,59 +11,54 @@ struct DragGhostOverlay: View {
         return false
     }
 
+    private struct DropLabel {
+        let text: String
+        let color: Color
+        var isTime = false
+    }
+
+    /// What dropping here would do, and the colour that says it, or nothing over empty space.
+    private func dropLabel(accent: Color) -> DropLabel? {
+        switch dragCoordinator.currentTarget {
+        case .timeline(let minute):
+            return DropLabel(text: DayKeyFormatter.formatTime(minuteOfDay: minute), color: StructTheme.liveIndicator, isTime: true)
+        case .allDay:
+            return DropLabel(text: "Drop for All-Day", color: accent)
+        case .completeInboxTask:
+            return DropLabel(text: "Mark Complete", color: StructTheme.energyRecharge)
+        default:
+            break
+        }
+        // Holding over a tab opens that screen; that outranks the remaining targets.
+        if dragCoordinator.isHoveringTimelineTab || dragCoordinator.isHoveringInboxTab {
+            return DropLabel(text: dragCoordinator.isHoveringInboxTab ? "Opening Inbox…" : "Opening Timeline…", color: accent)
+        }
+        switch dragCoordinator.currentTarget {
+        case .inbox:
+            return DropLabel(text: "Move to Inbox", color: accent)
+        case .trash:
+            return DropLabel(text: "Release to Delete", color: StructTheme.destructiveRed)
+        case .nestAsSubtask(_, let parentTitle):
+            return DropLabel(text: "Subtask of \(parentTitle)", color: accent)
+        default:
+            return nil
+        }
+    }
+
     var body: some View {
         if let payload = dragCoordinator.payload {
             let style = TaskColorStyle(token: payload.colorToken)
             VStack(spacing: 6) {
-                if case .timeline(let minute) = dragCoordinator.currentTarget {
-                    Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
-                        .structText(.caption, weight: .bold, monospacedDigits: true)
+                if let label = dropLabel(accent: style.badgeColor) {
+                    Text(label.text)
+                        .structText(.caption, weight: .bold, monospacedDigits: label.isTime)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(StructTheme.liveIndicator, in: .capsule)
-                } else if dragCoordinator.currentTarget == .allDay {
-                    Text("Drop for All-Day")
-                        .structText(.caption, weight: .bold)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(style.badgeColor, in: .capsule)
-                } else if dragCoordinator.currentTarget == .completeInboxTask {
-                    Text("Mark Complete")
-                        .structText(.caption, weight: .bold)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(StructTheme.energyRecharge, in: .capsule)
-                } else if dragCoordinator.isHoveringTimelineTab || dragCoordinator.isHoveringInboxTab {
-                    Text(dragCoordinator.isHoveringInboxTab ? "Opening Inbox…" : "Opening Timeline…")
-                        .structText(.caption, weight: .bold)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(style.badgeColor, in: .capsule)
-                } else if dragCoordinator.currentTarget == .inbox {
-                    Text("Move to Inbox")
-                        .structText(.caption, weight: .bold)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(style.badgeColor, in: .capsule)
-                } else if dragCoordinator.currentTarget == .trash {
-                    Text("Release to Delete")
-                        .structText(.caption, weight: .bold)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(StructTheme.destructiveRed, in: .capsule)
-                } else if case .nestAsSubtask(_, let parentTitle) = dragCoordinator.currentTarget {
-                    Text("Subtask of \(parentTitle)")
-                        .structText(.caption, weight: .bold)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(style.badgeColor, in: .capsule)
+                        .background(label.color, in: .capsule)
+                        // The words change as the finger moves; crossfade rather than flash.
+                        .contentTransition(.opacity)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: label.text)
                 }
 
                 if case .creatingFromFAB = payload {
