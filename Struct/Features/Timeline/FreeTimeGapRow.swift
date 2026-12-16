@@ -8,6 +8,8 @@ struct FreeTimeGapRow: View {
     var elapsedFraction: Double = 0
     /// Today's current minute, or nil on other days.
     var nowMinute: Int? = nil
+    /// Hidden while dragging, so it doesn't collide with the drop marker's start time.
+    var showsNowTime = true
     let onTapGap: () -> Void
 
     @State private var isPressed = false
@@ -124,7 +126,7 @@ struct FreeTimeGapRow: View {
         .frame(height: gap.height)
         .overlay(alignment: .topLeading) {
             if let nowMinute, elapsedFraction > 0, elapsedFraction < 1 {
-                NowMarker(minute: nowMinute, showsTime: density != .minimal, showsDot: true)
+                NowMarker(minute: nowMinute, showsTime: density != .minimal && showsNowTime, showsDot: true)
                     .offset(y: gap.height * elapsedFraction)
             }
         }
