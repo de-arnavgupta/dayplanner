@@ -56,7 +56,9 @@ struct MonthlyPerspectiveView: View {
                 .padding(.horizontal, 4)
 
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 12) {
-                    ForEach(calendar.veryShortWeekdaySymbols, id: \.self) { symbol in
+                    // Index-based ids: "T" and "S" appear twice, and duplicate ids made SwiftUI drop them.
+                    // Rotated to the locale's first weekday so headers line up with the date columns.
+                    ForEach(Array(weekdayHeaderSymbols.enumerated()), id: \.offset) { _, symbol in
                         Text(symbol)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(StructTheme.inkSecondary)
@@ -117,6 +119,12 @@ struct MonthlyPerspectiveView: View {
             .padding(.top, 10)
             .padding(.bottom, 110)
         }
+    }
+
+    private var weekdayHeaderSymbols: [String] {
+        let symbols = calendar.veryShortWeekdaySymbols
+        let shift = (calendar.firstWeekday - 1) % symbols.count
+        return Array(symbols[shift...] + symbols[..<shift])
     }
 
     private func dotColors(for date: Date) -> [Color] {
