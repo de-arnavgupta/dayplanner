@@ -304,7 +304,9 @@ struct TimelineTaskCardView: View {
                 onDragChanged: onDragChanged,
                 onDragEnded: onDragEnded
             )
-            .opacity(isBeingDragged ? 0.14 : (block.isCompleted ? 0.65 : 1.0))
+            // While dragged, the task lives only in the drop preview on the spine; its old row steps aside
+            // (not fully 0, so the in-flight drag gesture on it keeps tracking).
+            .opacity(isBeingDragged ? 0.001 : (block.isCompleted ? 0.65 : 1.0))
             .scaleEffect(isBeingDragged ? 0.96 : 1.0)
             .animation(StructMotion.snappy, value: isBeingDragged)
             .accessibilityElement(children: .contain)
