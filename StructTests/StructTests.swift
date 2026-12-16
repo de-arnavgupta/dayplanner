@@ -609,6 +609,31 @@ struct StructDomainTests {
         #expect(overnight.minute == 120 && overnight.edge == nil)
     }
 
+    @Test("A drop flags the task whose time it would overlap, ignoring the dragged task")
+    func occupiedSlotDetection() {
+        func block(_ start: Int, _ duration: Int) -> TimelineRenderBlock {
+            TimelineRenderBlock(
+                id: UUID(), taskID: UUID(), title: "T", notes: "",
+                iconName: "circle", colorToken: "sage",
+                startMinute: start, durationMinutes: duration,
+                isCompleted: false, isBookendAnchor: false, isExternal: false,
+                energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+                height: TimelineLayoutEngine.cardHeight(durationMinutes: duration, visibleSubtasksCount: 0)
+            )
+        }
+        let walk = block(720, 45)   // 12:00–12:45
+        let dragged = block(600, 60) // 10:00–11:00
+        let slots = TimelineLayoutEngine.buildSlots(blocks: [walk, dragged], includeGaps: true)
+
+        // 11:50 for 30m runs into the walk.
+        #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 710, durationMinutes: 30, in: slots, excluding: dragged.taskID) == walk.taskID)
+        // Ending exactly at 12:00, or starting exactly at 12:45, doesn't overlap.
+        #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 690, durationMinutes: 30, in: slots, excluding: dragged.taskID) == nil)
+        #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 765, durationMinutes: 30, in: slots, excluding: dragged.taskID) == nil)
+        // Hovering over its own old slot isn't flagged.
+        #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 610, durationMinutes: 60, in: slots, excluding: dragged.taskID) == nil)
+    }
+
     @Test("New tasks default to the next quarter hour, never a time already past")
     func nextStartMinuteRoundsUp() {
         var calendar = Calendar(identifier: .gregorian)

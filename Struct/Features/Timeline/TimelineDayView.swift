@@ -103,6 +103,7 @@ struct TimelineDayView: View {
                                             isActiveNow: isActiveNow,
                                             progress: progress,
                                             isBeingDragged: isDragged,
+                                            isNudgedByDrop: dragCoordinator.hoveredOccupiedTaskID == block.taskID,
                                             isSubtaskDropEligible: subtaskEligible,
                                             isSubtaskDropTargeted: subtaskTargeted,
                                             onSubtaskDropFrameChanged: { frame in
