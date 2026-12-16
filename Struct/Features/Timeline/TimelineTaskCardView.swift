@@ -317,6 +317,15 @@ struct TimelineTaskCardView: View {
                 onDeleteTask()
             }
         }
+        .overlay(alignment: .topLeading) {
+            // While this task is running, the bold current time sits in the time column at the fill line.
+            if isActiveNow && density != .minimal {
+                let pillHeight = max(block.height, measuredCardHeight)
+                let nowMinute = block.startMinute + Int(Double(block.durationMinutes) * max(0, min(1, progress)))
+                NowMarker(minute: nowMinute, showsTime: true, showsDot: false)
+                    .offset(y: 4 + pillHeight * max(0, min(1, progress)))
+            }
+        }
         .padding(.trailing, 16)
         .padding(.leading, density == .minimal ? 10 : 8)
     }
