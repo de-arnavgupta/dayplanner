@@ -547,6 +547,13 @@ struct StructDomainTests {
         let fingerY = 100 + ghostContentY + SpatialDragCoordinator.ghostLift
         coordinator.beginTaskDrag(task: task, at: CGPoint(x: 200, y: fingerY))
 
+        // An Inbox task doesn't land on the timeline until the Timeline tab has opened it.
+        #expect(coordinator.isDraggingFromInbox)
+        #expect(coordinator.currentTarget == .none)
+
+        coordinator.isTimelineRevealedForInboxDrag = true
+        coordinator.updateDrag(to: CGPoint(x: 200, y: fingerY), onSwitchDay: { _ in }, onOpenInbox: {})
+
         let expected = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: 200, in: [], stepMinutes: 5)
         #expect(coordinator.currentTarget == .timeline(minuteOfDay: expected))
         coordinator.cancelDrag()
