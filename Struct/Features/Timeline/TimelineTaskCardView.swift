@@ -110,16 +110,9 @@ struct TimelineTaskCardView: View {
                             Text(block.title)
                                 .structText(.body, weight: .semibold)
                                 .foregroundStyle(block.isCompleted ? StructTheme.inkSecondary : StructTheme.inkPrimary)
-                                .overlay(alignment: .leading) {
-                                    GeometryReader { geo in
-                                        Rectangle()
-                                            .fill(StructTheme.inkSecondary)
-                                            .frame(height: 1.5)
-                                            .frame(width: block.isCompleted ? geo.size.width : 0)
-                                            .offset(y: geo.size.height * 0.52)
-                                            .animation(reduceMotion ? .none : StructMotion.snappy, value: block.isCompleted)
-                                    }
-                                }
+                                // Text's own strikethrough crosses every line of a two-line title; the drawn
+                                // line it replaces crossed only the middle of the block.
+                                .strikethrough(block.isCompleted, color: StructTheme.inkSecondary)
                                 .lineLimit(2)
                         }
 
