@@ -43,12 +43,17 @@ struct TimelineTaskCardView: View {
                 VStack(alignment: .trailing, spacing: 0) {
                     Text(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))
                         .structText(.caption2, weight: isActiveNow ? .bold : .medium, monospacedDigits: true)
+                        // "11:30 PM" in 12-hour regions is wider than the column; shrink, don't wrap.
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .foregroundStyle(isActiveNow ? StructTheme.liveIndicator.readable() : StructTheme.inkTertiary)
 
                     if block.durationMinutes >= 45 && !block.isBookendAnchor {
                         Spacer(minLength: 4)
                         Text(DayKeyFormatter.formatTime(minuteOfDay: block.endMinute))
                             .structText(.caption2, weight: .medium, monospacedDigits: true)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                             .foregroundStyle(StructTheme.inkTertiary)
                     }
                 }

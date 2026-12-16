@@ -947,3 +947,12 @@ func readableAccentsMeetContrast() {
         #expect(fill.contrastRatio(with: .white) >= 4.5, "white on \(palette)")
     }
 }
+
+@Test("Times follow the locale's 12- or 24-hour clock")
+func timesFollowLocaleClock() {
+    let text = DayKeyFormatter.formatTime(minuteOfDay: 23 * 60 + 30)
+    // Whichever clock the device uses, the formatter must follow it rather than hard-code one.
+    let uses12Hour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == true
+    #expect(text.contains("11") == uses12Hour, "\(text)")
+    #expect(text.contains("23") == !uses12Hour, "\(text)")
+}
