@@ -154,6 +154,9 @@ nonisolated enum TimelineLayoutEngine {
     static let minimumGapMinutes = 15
     static let slotSpacing: CGFloat = 10
 
+    /// Rise & Shine and Wind Down are drawn as one-line markers, not cards.
+    static let dayMarkerHeight: CGFloat = 40
+
     nonisolated static func cardHeight(durationMinutes: Int, visibleSubtasksCount: Int) -> CGFloat {
         let base = max(66, min(220, 48 + CGFloat(durationMinutes) * 0.85))
         // Subtasks collapse into a compact single-row pill by default; expanding updates height dynamically
@@ -435,7 +438,9 @@ nonisolated enum TimelineLayoutEngine {
                 energyImpact: task.energyImpact,
                 subtaskCount: subs.count,
                 completedSubtaskCount: completedSubs,
-                height: cardHeight(durationMinutes: task.durationMinutes, visibleSubtasksCount: subs.count)
+                height: task.isBookendAnchor
+                    ? dayMarkerHeight
+                    : cardHeight(durationMinutes: task.durationMinutes, visibleSubtasksCount: subs.count)
             )
         }
         return markOverlaps(in: rawBlocks)

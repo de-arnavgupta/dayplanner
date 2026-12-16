@@ -51,6 +51,84 @@ struct TimelineTaskCardView: View {
     @State private var areSubtasksExpanded = false
 
     var body: some View {
+        if block.isBookendAnchor {
+            dayMarker
+        } else {
+            taskCard
+        }
+    }
+
+    /// Rise & Shine and Wind Down mark where the day starts and ends. They are not tasks to tick off,
+    /// so each is a small glyph on the spine and one quiet line. Tap to edit; hold and drag to move
+    /// that edge of the day.
+    private var dayMarker: some View {
+        let style = TaskColorStyle(token: block.colorToken)
+        let height = TimelineLayoutEngine.dayMarkerHeight
+        let clampedProgress = max(0.0, min(1.0, progress))
+        // While the marker's half hour is running, the rail shows the current time in its place.
+        let nowMinute = block.startMinute + Int(Double(block.durationMinutes) * clampedProgress)
+        let timeText = DayKeyFormatter.formatTime(minuteOfDay: isActiveNow ? nowMinute : block.startMinute)
+
+        return HStack(alignment: .center, spacing: 0) {
+            if density != .minimal {
+                Text(timeText)
+                    .structText(.caption2, weight: isActiveNow ? .heavy : .medium, monospacedDigits: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .foregroundStyle(isActiveNow ? StructTheme.liveIndicator.readable() : StructTheme.inkTertiary)
+                    .frame(width: 46, alignment: .trailing)
+                    .railTextSize()
+                    .padding(.trailing, 8)
+            }
+
+            HStack(spacing: 0) {
+                Image(systemName: block.iconName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(style.badgeColor.readable())
+                    .frame(width: 28, height: 28)
+                    .background(StructTheme.paperCanvas, in: .circle)
+                    .background(style.badgeColor.opacity(0.18), in: .circle)
+                    .overlay(Circle().strokeBorder(style.badgeColor.opacity(0.4), lineWidth: 1))
+                    .frame(width: 44, height: height)
+                    .overlay(alignment: .top) {
+                        if let joinFromAbove {
+                            let reach = TimelineLayoutEngine.slotSpacing + (height - 28) / 2
+                            SpineJoinLine(join: joinFromAbove, accentColor: accentColor, length: reach)
+                                .offset(y: -TimelineLayoutEngine.slotSpacing)
+                        }
+                    }
+                    .padding(.trailing, 10)
+
+                Text(block.title)
+                    .structText(.subheadline, weight: .semibold)
+                    .foregroundStyle(StructTheme.inkSecondary)
+                    .lineLimit(1)
+                    .padding(.leading, 6)
+
+                Spacer(minLength: 0)
+            }
+            .frame(height: height)
+            .contentShape(Rectangle())
+            .tapAndLongPressDrag(
+                onTap: onTapCard,
+                onDragChanged: onDragChanged,
+                onDragEnded: onDragEnded
+            )
+            .opacity(isBeingDragged ? 0.001 : 1)
+            .animation(reduceMotion ? nil : StructMotion.snappy, value: isBeingDragged)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(block.title), \(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))")
+            .accessibilityHint("Marks an edge of your day. Double tap to edit.")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(named: "Move 15 Minutes Earlier") { onShiftMinutes(-15) }
+            .accessibilityAction(named: "Move 15 Minutes Later") { onShiftMinutes(15) }
+        }
+        .padding(.trailing, 16)
+        .padding(.leading, density == .minimal ? 10 : 8)
+    }
+
+    @ViewBuilder
+    private var taskCard: some View {
         let style = TaskColorStyle(token: block.colorToken)
         let subtasks = task?.sortedSubtasks ?? []
         let clampedProgress = max(0.0, min(1.0, progress))
@@ -66,14 +144,18 @@ struct TimelineTaskCardView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .foregroundStyle(isActiveNow ? StructTheme.liveIndicator.readable() : StructTheme.inkTertiary)
+                        // The current-time label moves down this column as the task runs. Near the
+                        // top or bottom it would print over these, so it takes their place.
+                        .opacity(isActiveNow && pillHeight * clampedProgress < 16 ? 0 : 1)
 
-                    if block.durationMinutes >= 45 && !block.isBookendAnchor {
+                    if block.durationMinutes >= 45 {
                         Spacer(minLength: 4)
                         Text(DayKeyFormatter.formatTime(minuteOfDay: block.endMinute))
                             .structText(.caption2, weight: .medium, monospacedDigits: true)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                             .foregroundStyle(StructTheme.inkTertiary)
+                            .opacity(isActiveNow && pillHeight * (1 - clampedProgress) < 20 ? 0 : 1)
                     }
                 }
                 .frame(width: 46, height: pillHeight, alignment: .topTrailing)
