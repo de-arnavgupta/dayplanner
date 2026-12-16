@@ -255,7 +255,6 @@ struct MonthlyPerspectiveView: View {
 
 struct MonthCalendarSheet: View {
     @Binding var selectedDate: Date
-    @Binding var perspective: TimelinePerspective
     let allTasks: [PlannerTask]
 
     @Environment(\.dismiss) private var dismiss
@@ -263,31 +262,13 @@ struct MonthCalendarSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 8) {
-                // Choosing a perspective applies it to the main timeline and closes the sheet,
-                // so the change is visible immediately instead of only behind the sheet.
-                Picker("View", selection: Binding(
-                    get: { perspective },
-                    set: { newValue in
-                        AudioHapticEngine.shared.playSelectionTick()
-                        perspective = newValue
-                        dismiss()
-                    }
-                )) {
-                    ForEach(TimelinePerspective.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-
                 MonthlyPerspectiveView(
                     anchorDate: selectedDate,
                     allTasks: allTasks,
                     onSelectDay: { day in
                         AudioHapticEngine.shared.playSelectionTick()
+                        // The date changes; the view (day, week or month) stays as it was.
                         selectedDate = day
-                        perspective = .daily
                         dismiss()
                     }
                 )

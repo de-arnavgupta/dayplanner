@@ -82,14 +82,13 @@ struct DropPreviewLayer: View {
                     if let edge = dragCoordinator.dayWindowEdge {
                         Label(
                             edge == .sleep
-                                ? "Bedtime \(DayKeyFormatter.formatTime(minuteOfDay: dragCoordinator.dayWindow.sleep % 1440))"
-                                : "Wake-up \(DayKeyFormatter.formatTime(minuteOfDay: dragCoordinator.dayWindow.wake))",
-                            systemImage: edge == .sleep ? "moon.fill" : "sunrise.fill"
+                                ? "After bedtime (\(DayKeyFormatter.formatTime(minuteOfDay: dragCoordinator.dayWindow.sleep % 1440)))"
+                                : "Before wake-up (\(DayKeyFormatter.formatTime(minuteOfDay: dragCoordinator.dayWindow.wake)))",
+                            systemImage: edge == .sleep ? "moon.zzz.fill" : "moon.zzz.fill"
                         )
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(payloadAccent)
+                        .foregroundStyle(StructTheme.liveIndicator.readable(against: StructTheme.elevatedSurface))
                         .transition(.opacity)
-                        .accessibilityLabel(edge == .sleep ? "Held at bedtime" : "Held at wake-up")
                     }
                 }
                 .lineLimit(1)

@@ -702,29 +702,32 @@ struct StructDomainTests {
         #expect(remaining.filter { $0.title == "Read" }.count == 2)
     }
 
-    @Test("Timeline drops are held between wake-up and bedtime")
-    func dayWindowClamp() {
+    @Test("Wake-up and bedtime are a soft boundary: drops land anywhere in the day and are flagged")
+    func dayWindowIsSoft() {
         // Wake 07:30, bed 23:00.
-        let inside = SpatialDragCoordinator.clampToDayWindow(minute: 600, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        let inside = SpatialDragCoordinator.placeInDay(minute: 600, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
         #expect(inside.minute == 600 && inside.edge == nil)
 
-        let early = SpatialDragCoordinator.clampToDayWindow(minute: 300, durationMinutes: 30, wakeMinute: 450, sleepMinute: 1380)
-        #expect(early.minute == 450 && early.edge == .wake)
+        // Before wake-up: allowed where it was dropped, and flagged.
+        let early = SpatialDragCoordinator.placeInDay(minute: 300, durationMinutes: 30, wakeMinute: 450, sleepMinute: 1380)
+        #expect(early.minute == 300 && early.edge == .wake)
 
-        // A 60m task can start at 22:00 at the latest, so it ends by bedtime.
-        let late = SpatialDragCoordinator.clampToDayWindow(minute: 1350, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
-        #expect(late.minute == 1320 && late.edge == .sleep)
+        // A 60m task at 22:30 ends after bedtime: allowed, and flagged.
+        let late = SpatialDragCoordinator.placeInDay(minute: 1350, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        #expect(late.minute == 1350 && late.edge == .sleep)
 
-        let exactlyFits = SpatialDragCoordinator.clampToDayWindow(minute: 1320, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        let exactlyFits = SpatialDragCoordinator.placeInDay(minute: 1320, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
         #expect(exactlyFits.minute == 1320 && exactlyFits.edge == nil)
 
-        // A bedtime after midnight (0:30) holds drops at the end of the day, and still at wake-up.
-        let lateNight = SpatialDragCoordinator.clampToDayWindow(minute: 1430, durationMinutes: 30, wakeMinute: 420, sleepMinute: 30)
-        #expect(lateNight.minute == 1410 && lateNight.edge == .sleep)
-        let beforeWake = SpatialDragCoordinator.clampToDayWindow(minute: 120, durationMinutes: 30, wakeMinute: 420, sleepMinute: 30)
-        #expect(beforeWake.minute == 420 && beforeWake.edge == .wake)
-        let evening = SpatialDragCoordinator.clampToDayWindow(minute: 1320, durationMinutes: 60, wakeMinute: 420, sleepMinute: 30)
-        #expect(evening.minute == 1320 && evening.edge == nil)
+        // The calendar day is still a hard edge: a task cannot run past midnight.
+        let pastMidnight = SpatialDragCoordinator.placeInDay(minute: 1430, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        #expect(pastMidnight.minute == 1380 && pastMidnight.edge == .sleep)
+
+        // A bedtime after midnight (0:30) counts as the end of the day.
+        let lateNight = SpatialDragCoordinator.placeInDay(minute: 1410, durationMinutes: 30, wakeMinute: 420, sleepMinute: 30)
+        #expect(lateNight.minute == 1410 && lateNight.edge == nil)
+        let beforeWake = SpatialDragCoordinator.placeInDay(minute: 120, durationMinutes: 30, wakeMinute: 420, sleepMinute: 30)
+        #expect(beforeWake.minute == 120 && beforeWake.edge == .wake)
 
         // Onboarding keeps a bedtime after midnight as chosen, and Wind Down closes the day.
         #expect(DayWindow.normalizedSleepMinute(wake: 420, sleep: 30) == 30)

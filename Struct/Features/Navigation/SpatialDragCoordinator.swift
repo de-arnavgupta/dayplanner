@@ -55,7 +55,7 @@ struct NestLanding: Equatable, Identifiable {
     let colorToken: String
 }
 
-/// The edge of the waking day a timeline drop was held at.
+/// Which side of the waking day a task falls outside: before wake-up or after bedtime.
 enum DayWindowEdge: Equatable, Sendable {
     case wake
     case sleep
@@ -471,10 +471,10 @@ final class SpatialDragCoordinator {
             continuousTimelineY = max(timelineContentTopPadding, localY + timelineContentTopPadding)
             lastFingerMinute = minuteUnderFinger(in: currentSlots)
             let rawSnapped = Self.dropMinute(rawMinute: rawMinute, originalStartMinute: originalStartMinute)
-            // A soft limit: the drop stops at wake-up and at bedtime minus the task's length, rather
-            // than letting a task land while you sleep. A firmer tap marks the moment it stops.
+            // Wake-up and bedtime are a soft boundary: the drop is allowed anywhere in the day, and
+            // the preview says when it would land outside it. A firmer tap marks crossing the line.
             let window = dayWindow
-            let (snapped, edge) = Self.clampToDayWindow(
+            let (snapped, edge) = Self.placeInDay(
                 minute: rawSnapped,
                 durationMinutes: draggedTaskDurationMinutes ?? 15,
                 wakeMinute: window.wake,
@@ -573,20 +573,31 @@ final class SpatialDragCoordinator {
         return (morning ?? fallbackWake, evening ?? fallbackSleep)
     }
 
-    /// Keeps a drop between wake-up and bedtime: the task starts no earlier than `wakeMinute` and ends
-    /// no later than `sleepMinute`. Returns the edge it was held at, if any. A bedtime after midnight
-    /// holds drops at the end of the day.
-    nonisolated static func clampToDayWindow(
+    /// Keeps a drop inside the calendar day and reports whether it falls outside the waking day:
+    /// starting before `wakeMinute`, or ending after `sleepMinute`. A bedtime after midnight counts
+    /// as the end of the day.
+    nonisolated static func placeInDay(
         minute: Int,
         durationMinutes: Int,
         wakeMinute: Int,
         sleepMinute: Int
     ) -> (minute: Int, edge: DayWindowEdge?) {
+        let duration = max(0, durationMinutes)
+        let placed = max(0, min(1440 - duration, minute))
+        return (placed, outsideDay(startMinute: placed, durationMinutes: duration, wakeMinute: wakeMinute, sleepMinute: sleepMinute))
+    }
+
+    /// Which side of the waking day a task at this time falls outside, if either.
+    nonisolated static func outsideDay(
+        startMinute: Int,
+        durationMinutes: Int,
+        wakeMinute: Int,
+        sleepMinute: Int
+    ) -> DayWindowEdge? {
         let bedtime = min(1440, DayWindow.sleepMinuteAfterWake(wake: wakeMinute, sleep: sleepMinute))
-        let latestStart = max(wakeMinute, bedtime - max(0, durationMinutes))
-        if minute < wakeMinute { return (wakeMinute, .wake) }
-        if minute > latestStart { return (latestStart, .sleep) }
-        return (minute, nil)
+        if startMinute < wakeMinute { return .wake }
+        if startMinute + durationMinutes > bedtime { return .sleep }
+        return nil
     }
 
     /// Starts (or keeps) the hold timer for a card under the finger. Drifting more than

@@ -44,6 +44,13 @@ struct TimelineDayView: View {
             layoutSlots, measuredRowHeights, measuringGaps: !isExpandedForDrag
         )
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
+        // Where this day's waking hours start and end, to point out tasks planned outside them.
+        let dayWindow = SpatialDragCoordinator.dayWindow(
+            in: layoutSlots,
+            draggedTaskID: nil,
+            fallbackWake: preferences.wakeMinuteOfDay,
+            fallbackSleep: preferences.sleepMinuteOfDay
+        )
         let dayStart = calendar.startOfDay(for: date)
         // One lookup per render instead of a search through every task for each row.
         let tasksByID = Dictionary(allTasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -120,6 +127,7 @@ struct TimelineDayView: View {
                                                 isBookendAnchor: block.isBookendAnchor
                                             )
                                             let subtaskTargeted = dragCoordinator.nestTargetTaskID == block.taskID
+                                            let outsideDay: DayWindowEdge? = edgeOutsideDay(block, wake: dayWindow.wake, sleep: dayWindow.sleep)
 
                                             TimelineTaskCardView(
                                                 block: block,
@@ -148,6 +156,7 @@ struct TimelineDayView: View {
                                                 onNestPreviewFrameChanged: { frame in
                                                     dragCoordinator.nestPreviewFrame = frame
                                                 },
+                                                outsideDay: outsideDay,
                                                 onNestInto: { parentID in
                                                     guard let modelTask, let parent = tasksByID[parentID] else { return }
                                                     StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
@@ -402,6 +411,16 @@ struct TimelineDayView: View {
     }
 
     /// The other tasks on this day that `block` could go inside, for its VoiceOver actions.
+    private func edgeOutsideDay(_ block: TimelineRenderBlock, wake: Int, sleep: Int) -> DayWindowEdge? {
+        guard !block.isBookendAnchor else { return nil }
+        return SpatialDragCoordinator.outsideDay(
+            startMinute: block.startMinute,
+            durationMinutes: block.durationMinutes,
+            wakeMinute: wake,
+            sleepMinute: sleep
+        )
+    }
+
     private func nestTargets(for block: TimelineRenderBlock, among slots: [TimelineSlot]) -> [NestTarget] {
         guard !block.isBookendAnchor else { return [] }
         return slots.compactMap { slot in
