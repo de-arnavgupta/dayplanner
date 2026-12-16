@@ -532,6 +532,74 @@ struct StructDomainTests {
     @Test func taskTitleParserReturnsNilWhenNoScheduleTokensPresent() {
         #expect(TaskTitleParser.parse("Buy oat milk") == nil)
     }
+
+    @Test("Timeline drop time is read at the lifted drag ghost, not under the fingertip")
+    @MainActor
+    func timelineDropUsesGhostPosition() {
+        let coordinator = SpatialDragCoordinator()
+        coordinator.timelineViewportFrame = CGRect(x: 0, y: 100, width: 393, height: 600)
+        coordinator.timelineScrollOffsetY = 0
+        coordinator.currentSlots = []
+        let task = PlannerTask(title: "Dentist", dayKey: nil, startMinuteOfDay: nil, durationMinutes: 30)
+
+        // Ghost sits `ghostLift` above the finger; aim it at local y = 200 on the timeline.
+        let ghostContentY: CGFloat = 200 + coordinator.timelineContentTopPadding
+        let fingerY = 100 + ghostContentY + SpatialDragCoordinator.ghostLift
+        coordinator.beginTaskDrag(task: task, at: CGPoint(x: 200, y: fingerY))
+
+        let expected = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: 200, in: [], stepMinutes: 5)
+        #expect(coordinator.currentTarget == .timeline(minuteOfDay: expected))
+        coordinator.cancelDrag()
+    }
+
+    @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")
+    @MainActor
+    func duplicateCleanupRemovesRepeatedAnchorsAndImports() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+
+        let original = PlannerTask(title: "Wind Down", iconName: "moon.stars.fill", dayKey: "2026-12-01",
+                                   startMinuteOfDay: 1380, isBookendAnchor: true, recurrence: .daily)
+        original.createdAt = Date(timeIntervalSince1970: 1_000)
+        let copy = PlannerTask(title: "Wind Down", iconName: "moon.stars.fill", dayKey: "2026-12-10",
+                               startMinuteOfDay: 1350, isBookendAnchor: true, recurrence: .daily)
+        copy.createdAt = Date(timeIntervalSince1970: 2_000)
+        let morning = PlannerTask(title: "Rise & Shine", iconName: "sun.max.fill", dayKey: "2026-12-01",
+                                  startMinuteOfDay: 450, isBookendAnchor: true, recurrence: .daily)
+        let eventA = PlannerTask(title: "Sleep", dayKey: "2026-12-16", startMinuteOfDay: 1380,
+                                 externalSource: .appleCalendar, externalIdentifier: "cal-1-2026-12-16")
+        let eventB = PlannerTask(title: "Sleep", dayKey: "2026-12-16", startMinuteOfDay: 1380,
+                                 externalSource: .appleCalendar, externalIdentifier: "cal-1-2026-12-16")
+        eventB.createdAt = eventA.createdAt.addingTimeInterval(5)
+        let twinA = PlannerTask(title: "Read", dayKey: "2026-12-16", startMinuteOfDay: 1300)
+        let twinB = PlannerTask(title: "Read", dayKey: "2026-12-16", startMinuteOfDay: 1300)
+        for task in [original, copy, morning, eventA, eventB, twinA, twinB] { context.insert(task) }
+        try context.save()
+
+        let removed = TaskDeduplicator.removeDuplicates(in: context)
+        let remaining = try context.fetch(FetchDescriptor<PlannerTask>())
+
+        #expect(removed == 2)
+        #expect(remaining.contains { $0.id == original.id })
+        #expect(!remaining.contains { $0.id == copy.id })
+        #expect(remaining.contains { $0.id == morning.id })
+        #expect(remaining.filter { $0.externalIdentifier == "cal-1-2026-12-16" }.count == 1)
+        // User-created look-alikes are intentional and must survive.
+        #expect(remaining.filter { $0.title == "Read" }.count == 2)
+    }
+
+    @Test("New tasks default to the next quarter hour, never a time already past")
+    func nextStartMinuteRoundsUp() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func at(_ h: Int, _ m: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: h, minute: m))!
+        }
+        #expect(TimelineLayoutEngine.nextStartMinute(after: at(16, 21), calendar: calendar) == 16 * 60 + 30)
+        #expect(TimelineLayoutEngine.nextStartMinute(after: at(16, 30), calendar: calendar) == 16 * 60 + 30)
+        #expect(TimelineLayoutEngine.nextStartMinute(after: at(16, 31), calendar: calendar) == 16 * 60 + 45)
+        #expect(TimelineLayoutEngine.nextStartMinute(after: at(23, 55), calendar: calendar) == 1425)
+    }
 }
 
 private extension JSONDecoder {
