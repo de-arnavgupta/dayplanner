@@ -37,6 +37,8 @@ struct TaskEditorSheet: View {
     @State private var notes = ""
     @State private var iconName = "checklist"
     @State private var userManuallyPickedIcon = false
+    /// Once the user picks a colour, retyping the title no longer changes it.
+    @State private var userManuallyPickedColor = false
     @State private var colorToken = AppPreferences.shared.defaultColorToken
     @State private var customColor: Color = TaskPaletteColor.coral.baseColor
 
@@ -182,6 +184,9 @@ struct TaskEditorSheet: View {
         .onChange(of: title) { _, newValue in
             if !userManuallyPickedIcon && editingTask == nil {
                 iconName = IconSuggestionEngine.suggestSymbol(for: newValue)
+            }
+            if !userManuallyPickedColor && editingTask == nil {
+                suggestColor(for: newValue)
             }
             if editingTask == nil {
                 detectedParse = TaskTitleParser.parse(newValue)
@@ -421,6 +426,7 @@ struct TaskEditorSheet: View {
                         let hex = newColor.toHexString()
                         if hex.caseInsensitiveCompare(TaskColorStyle(token: colorToken).hex) != .orderedSame {
                             colorToken = hex
+                            userManuallyPickedColor = true
                         }
                     }
                 Button("Save Preset") {
@@ -458,6 +464,7 @@ struct TaskEditorSheet: View {
         let selected = colorToken.caseInsensitiveCompare(token) == .orderedSame
         return Button {
             AudioHapticEngine.shared.playSelectionTick()
+            userManuallyPickedColor = true
             colorToken = token
             customColor = Color(hex: TaskColorStyle(token: token).hex)
         } label: {
@@ -889,6 +896,16 @@ struct TaskEditorSheet: View {
         return parts.joined(separator: " · ")
     }
 
+    /// Recolours a new task from its title (its type's colour), crossfading the banner.
+    private func suggestColor(for title: String) {
+        let token = preferences.colorToken(forNewTaskTitled: title)
+        guard token != colorToken else { return }
+        StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+            colorToken = token
+            customColor = Color(hex: TaskColorStyle(token: token).hex)
+        }
+    }
+
     private func applyParsedDetails(_ parsed: ParsedTaskDetails, playsTick: Bool = true) {
         if playsTick { AudioHapticEngine.shared.playSelectionTick() }
         title = parsed.cleanedTitle
@@ -896,6 +913,9 @@ struct TaskEditorSheet: View {
         // Set it here as well as in onChange(title), which runs too late for a save in the same tap.
         if !userManuallyPickedIcon {
             iconName = IconSuggestionEngine.suggestSymbol(for: parsed.cleanedTitle)
+        }
+        if !userManuallyPickedColor && editingTask == nil {
+            suggestColor(for: parsed.cleanedTitle)
         }
         if let offset = parsed.dayOffset,
            let newDate = Calendar.current.date(byAdding: .day, value: offset, to: Calendar.current.startOfDay(for: Date())) {
