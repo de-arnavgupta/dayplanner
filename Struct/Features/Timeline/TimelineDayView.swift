@@ -193,6 +193,8 @@ struct TimelineDayView: View {
                                             gap: gap,
                                             density: preferences.densityMode,
                                             accentColor: accent,
+                                            elapsedFraction: Self.elapsedFraction(of: gap, relation: relation, nowSecond: nowSecond),
+                                            nowMinute: isToday ? nowMinute : nil,
                                             onTapGap: { onTapGap(gap) }
                                         )
                                     }
@@ -202,17 +204,8 @@ struct TimelineDayView: View {
                             .padding(.bottom, 120)
                         }
 
-                        // Live Current-Time Line (Today only). Hidden while "now" is inside a task: the
-                        // line would cut through the task's icon and title, and the active card already
-                        // shows the moment through its progress fill, red start time and "remaining" label.
-                        let nowIsInsideTask = blocks.contains { nowMinute >= $0.startMinute && nowMinute < $0.endMinute }
-                        // The line runs beneath the rows (so it passes behind a free-time label); only the dot sits on top.
-                        if let liveY, !nowIsInsideTask {
-                            currentTimeIndicator(yOffset: liveY + dragCoordinator.timelineContentTopPadding, part: .line)
-                                .zIndex(-1)
-                            currentTimeIndicator(yOffset: liveY + dragCoordinator.timelineContentTopPadding, part: .dot)
-                                .zIndex(2)
-                        }
+                        // The now marker (dot, tick, bold time) is drawn by the gap row or active card that
+                        // contains "now", using that row's real height, so it lines up with the spine colour.
 
                         // Live Drag Drop Insertion Indicator (continuous glide + solid logo circle)
                         if case .timeline(let snappedMinute) = dragCoordinator.currentTarget {
@@ -310,30 +303,15 @@ struct TimelineDayView: View {
         return lineY >= currentScrollY + 24 && lineY <= currentScrollY + viewportHeight - 120
     }
 
-    private enum NowIndicatorPart { case dot, line }
-
-    private func currentTimeIndicator(yOffset: CGFloat, part: NowIndicatorPart) -> some View {
-        let leadingX: CGFloat = preferences.densityMode == .minimal ? 29 : 87
-        return HStack(spacing: 0) {
-            Spacer().frame(width: leadingX)
-            Circle()
-                .fill(StructTheme.liveIndicator)
-                .frame(width: 10, height: 10)
-                .opacity(part == .dot ? 1 : 0)
-            Rectangle()
-                .fill(
-                    LinearGradient(
-                        colors: [StructTheme.liveIndicator.opacity(0.55), StructTheme.liveIndicator.opacity(0.06)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .frame(height: 1.5)
-                .opacity(part == .line ? 1 : 0)
+    nonisolated static func elapsedFraction(of gap: FreeTimeGap, relation: DayRelation, nowSecond: Int) -> Double {
+        switch relation {
+        case .past: return 1
+        case .future: return 0
+        case .today:
+            let exactNow = Double(nowSecond) / 60.0
+            guard gap.durationMinutes > 0 else { return exactNow >= Double(gap.endMinute) ? 1 : 0 }
+            return min(1, max(0, (exactNow - Double(gap.startMinute)) / Double(gap.durationMinutes)))
         }
-        .padding(.trailing, 18)
-        .offset(y: max(4, yOffset - 5))
-        .allowsHitTesting(false)
     }
 
     private func dropPreviewIndicator(yOffset: CGFloat, minute: Int, accent: Color) -> some View {
