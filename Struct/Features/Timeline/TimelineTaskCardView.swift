@@ -153,9 +153,7 @@ struct TimelineTaskCardView: View {
                                 .background(StructTheme.secondarySurface.opacity(0.85), in: .capsule)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(areSubtasksExpanded
-                                ? "Collapse \(subtasks.count == 1 ? "1 subtask" : "\(subtasks.count) subtasks")"
-                                : "Expand \(subtasks.count == 1 ? "1 subtask" : "\(subtasks.count) subtasks"), \(completedCount) completed")
+                            .accessibilityLabel(subtaskToggleLabel(count: subtasks.count, completed: completedCount))
 
                             if areSubtasksExpanded {
                                 VStack(alignment: .leading, spacing: 6) {
@@ -308,26 +306,7 @@ struct TimelineTaskCardView: View {
             .opacity(isBeingDragged ? 0.001 : (block.isCompleted ? 0.65 : 1.0))
             .scaleEffect(isBeingDragged ? 0.96 : 1.0)
             .animation(reduceMotion ? nil : StructMotion.snappy, value: isBeingDragged)
-            .accessibilityElement(children: .contain)
-            .accessibilityHint("Tap to edit, or long-press and drag to reschedule or delete.")
-            .accessibilityAction(named: block.isCompleted ? "Mark Incomplete" : "Toggle Complete") {
-                onToggleComplete()
-            }
-            .accessibilityAction(named: "Start Focus") {
-                onStartFocus()
-            }
-            .accessibilityAction(named: "Move +15m") {
-                onShiftMinutes(15)
-            }
-            .accessibilityAction(named: "Move -15m") {
-                onShiftMinutes(-15)
-            }
-            .accessibilityAction(named: "Move to Inbox") {
-                onMoveToInbox()
-            }
-            .accessibilityAction(named: "Delete") {
-                onDeleteTask()
-            }
+            .modifier(CardAccessibility(card: self, subtasks: subtasks, progress: clampedProgress))
         }
         .overlay(alignment: .topLeading) {
             // While this task is running, the bold current time sits in the time column at the fill line.
@@ -349,6 +328,44 @@ struct TimelineTaskCardView: View {
         }
         .offset(y: isNudgedByDrop && !reduceMotion ? 10 : 0)
         .animation(reduceMotion ? nil : StructMotion.bouncy, value: isNudgedByDrop)
+    }
+
+    private func subtaskToggleLabel(count: Int, completed: Int) -> String {
+        let noun = count == 1 ? "1 subtask" : "\(count) subtasks"
+        return areSubtasksExpanded ? "Collapse \(noun)" : "Expand \(noun), \(completed) completed"
+    }
+
+    /// What VoiceOver reads for the card: "gym, 8:00 to 9:00, in progress, 25 minutes left,
+    /// 1 of 3 subtasks done".
+    fileprivate func spokenSummary(subtasks: [TaskSubtask], progress: Double) -> String {
+        var parts = [block.title]
+        if block.isBookendAnchor {
+            parts.append(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))
+        } else {
+            parts.append("\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute)) to \(DayKeyFormatter.formatTime(minuteOfDay: block.endMinute))")
+        }
+        if block.isCompleted {
+            parts.append("completed")
+        } else if isActiveNow {
+            let left = max(1, Int((Double(block.durationMinutes) * (1 - progress)).rounded()))
+            parts.append("in progress, \(left == 1 ? "1 minute" : "\(left) minutes") left")
+        }
+        if block.isOverlapping && !block.isCompleted {
+            parts.append("overlaps another task")
+        }
+        if block.energyImpact != .neutral {
+            parts.append(block.energyPoints > 0
+                ? "uses \(block.energyPoints) energy"
+                : "recharges \(abs(block.energyPoints)) energy")
+        }
+        if !subtasks.isEmpty {
+            let done = subtasks.filter(\.isCompleted).count
+            parts.append("\(done) of \(subtasks.count == 1 ? "1 subtask" : "\(subtasks.count) subtasks") done")
+        }
+        if block.isExternal {
+            parts.append("from your calendar")
+        }
+        return parts.joined(separator: ", ")
     }
 
     private func captionLine(clampedProgress: Double) -> String {
@@ -457,5 +474,49 @@ struct SpineJoinLine: View {
         .frame(width: 2, height: length)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// The card's VoiceOver element: one stop, read as a sentence, with every button's job as an action.
+/// Kept out of the card's body, whose modifier chain is already long for the type checker.
+private struct CardAccessibility: ViewModifier {
+    let card: TimelineTaskCardView
+    let subtasks: [TaskSubtask]
+    let progress: Double
+
+    func body(content: Content) -> some View {
+        content
+            // One VoiceOver stop per task, read as a sentence, instead of a stop for each time,
+            // caption, badge and button. Everything the buttons did is an action here.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(card.spokenSummary(subtasks: subtasks, progress: progress))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Opens the task.")
+            .accessibilityAction { card.onTapCard() }
+            .accessibilityAction(named: card.block.isCompleted ? "Mark Incomplete" : "Mark Complete") {
+                card.onToggleComplete()
+            }
+            .accessibilityActions {
+                ForEach(subtasks) { sub in
+                    Button(sub.isCompleted ? "Uncheck \(sub.title)" : "Check \(sub.title)") {
+                        card.onToggleSubtask(sub)
+                    }
+                }
+            }
+            .accessibilityAction(named: "Start Focus") {
+                card.onStartFocus()
+            }
+            .accessibilityAction(named: "Move 15 Minutes Later") {
+                card.onShiftMinutes(15)
+            }
+            .accessibilityAction(named: "Move 15 Minutes Earlier") {
+                card.onShiftMinutes(-15)
+            }
+            .accessibilityAction(named: "Move to Inbox") {
+                card.onMoveToInbox()
+            }
+            .accessibilityAction(named: "Delete") {
+                card.onDeleteTask()
+            }
     }
 }
