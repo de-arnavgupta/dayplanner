@@ -56,7 +56,7 @@ final class SpatialDragCoordinator {
     var rootGlobalFrame: CGRect = .zero
     var timelineViewportFrame: CGRect = .zero
     var allDayZoneFrame: CGRect = .zero
-    var inboxTabFrame: CGRect = .zero
+    var inboxDropFrame: CGRect = .zero
     var fabTrashFrame: CGRect = .zero
     var dayChipFrames: [String: CGRect] = [:]
     var subtaskDropFrames: [UUID: SubtaskDropZone] = [:]
@@ -191,7 +191,7 @@ final class SpatialDragCoordinator {
             clearDayHover()
         }
 
-        if inboxTabFrame.insetBy(dx: -10, dy: -10).contains(dragLocation) {
+        if inboxDropFrame.insetBy(dx: -10, dy: -10).contains(dragLocation) {
             if currentTarget != .inbox {
                 AudioHapticEngine.shared.playSelectionTick()
             }
