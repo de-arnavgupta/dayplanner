@@ -44,6 +44,14 @@ nonisolated enum EnergyImpact: String, CaseIterable, Codable, Identifiable, Send
         }
     }
 
+    /// The choice as the editor menu lists it, with its rate spelled out.
+    var menuLabel: String {
+        switch self {
+        case .neutral: displayName
+        default: "\(displayName) · \(hourlyDelta < 0 ? "+" : "−")\(Int(abs(hourlyDelta))) per hour"
+        }
+    }
+
     var shortLabel: String {
         switch self {
         case .rechargingHigh: "+20/hr"
