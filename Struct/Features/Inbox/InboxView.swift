@@ -9,6 +9,7 @@ struct InboxView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.floatingChromeClearance) private var floatingChromeClearance
 
     @Query(sort: \PlannerTask.createdAt, order: .reverse) private var allTasks: [PlannerTask]
     @State private var quickCaptureText = ""
@@ -161,6 +162,7 @@ struct InboxView: View {
                         }
                     }
                     .listStyle(.insetGrouped)
+                    .contentMargins(.bottom, floatingChromeClearance, for: .scrollContent)
                 }
             }
             .navigationTitle("Inbox")
