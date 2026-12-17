@@ -1,0 +1,1346 @@
+import CoreGraphics
+import Foundation
+import SwiftData
+import SwiftUI
+import Testing
+@testable import Slotwise
+
+@Suite("Slotwise Domain Logic & Timeline Engine")
+struct SlotwiseDomainTests {
+
+    @Test("Gap detection inserts free time only when >= 15 minutes")
+    func timelineGapDetection() {
+        let b1 = TimelineRenderBlock(
+            id: UUID(), taskID: UUID(), title: "Morning", notes: "",
+            iconName: "sun.max.fill", colorToken: "butter",
+            startMinute: 480, durationMinutes: 30,
+            isCompleted: false, isBookendAnchor: false, isExternal: false,
+            energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+            height: TimelineLayoutEngine.cardHeight(durationMinutes: 30, visibleSubtasksCount: 0)
+        )
+        let b2 = TimelineRenderBlock(
+            id: UUID(), taskID: UUID(), title: "Short Break", notes: "",
+            iconName: "cup.and.saucer.fill", colorToken: "peach",
+            startMinute: 520, durationMinutes: 15, // only 10m gap after b1
+            isCompleted: false, isBookendAnchor: false, isExternal: false,
+            energyImpact: .rechargingLow, subtaskCount: 0, completedSubtaskCount: 0,
+            height: TimelineLayoutEngine.cardHeight(durationMinutes: 15, visibleSubtasksCount: 0)
+        )
+        let b3 = TimelineRenderBlock(
+            id: UUID(), taskID: UUID(), title: "Deep Work", notes: "",
+            iconName: "laptopcomputer", colorToken: "coral",
+            startMinute: 600, durationMinutes: 90, // 65m gap after b2
+            isCompleted: false, isBookendAnchor: false, isExternal: false,
+            energyImpact: .drainingHigh, subtaskCount: 2, completedSubtaskCount: 1,
+            height: TimelineLayoutEngine.cardHeight(durationMinutes: 90, visibleSubtasksCount: 2)
+        )
+
+        let slots = TimelineLayoutEngine.buildSlots(blocks: [b3, b1, b2], includeGaps: true)
+        #expect(slots.count == 4) // b1, b2, gap(535->600), b3
+        if case .gap(let gap) = slots[2] {
+            #expect(gap.startMinute == 535)
+            #expect(gap.durationMinutes == 65)
+        } else {
+            Issue.record("Expected free time gap at index 2")
+        }
+
+        let minimalSlots = TimelineLayoutEngine.buildSlots(blocks: [b1, b2, b3], includeGaps: false)
+        #expect(minimalSlots.count == 3)
+    }
+
+    @Test("Card height clamps cleanly across 5m to 300m durations")
+    func cardHeightClamping() {
+        let shortH = TimelineLayoutEngine.cardHeight(durationMinutes: 5, visibleSubtasksCount: 0)
+        let medH = TimelineLayoutEngine.cardHeight(durationMinutes: 60, visibleSubtasksCount: 0)
+        let longH = TimelineLayoutEngine.cardHeight(durationMinutes: 300, visibleSubtasksCount: 0)
+        let withSubtasks = TimelineLayoutEngine.cardHeight(durationMinutes: 60, visibleSubtasksCount: 3)
+
+        #expect(shortH >= 66)
+        #expect(medH > shortH)
+        #expect(longH <= 220)
+        #expect(withSubtasks > medH)
+    }
+
+    @Test("Y-offset maps back to snapped 15-minute slots")
+    func coordinateSnapping() {
+        let b1 = TimelineRenderBlock(
+            id: UUID(), taskID: UUID(), title: "Work", notes: "",
+            iconName: "laptopcomputer", colorToken: "coral",
+            startMinute: 540, durationMinutes: 60,
+            isCompleted: false, isBookendAnchor: false, isExternal: false,
+            energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+            height: 100
+        )
+        let slots = TimelineLayoutEngine.buildSlots(blocks: [b1], includeGaps: true)
+        let midY = TimelineLayoutEngine.yOffset(forMinute: 570, in: slots)
+        #expect(midY != nil)
+        let snapped = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: midY ?? 50, in: slots, stepMinutes: 15)
+        #expect(snapped == 570)
+    }
+
+    @Test("Energy Monitor computes net load and overload correctly")
+    func energyCalculations() {
+        let draining = TimelineRenderBlock(
+            id: UUID(), taskID: UUID(), title: "Deep Work", notes: "",
+            iconName: "laptopcomputer", colorToken: "coral",
+            startMinute: 540, durationMinutes: 120,
+            isCompleted: false, isBookendAnchor: false, isExternal: false,
+            energyImpact: .drainingHigh, subtaskCount: 0, completedSubtaskCount: 0, height: 120
+        )
+        let recharging = TimelineRenderBlock(
+            id: UUID(), taskID: UUID(), title: "Walk", notes: "",
+            iconName: "figure.walk", colorToken: "sage",
+            startMinute: 720, durationMinutes: 60,
+            isCompleted: false, isBookendAnchor: false, isExternal: false,
+            energyImpact: .rechargingHigh, subtaskCount: 0, completedSubtaskCount: 0, height: 80
+        )
+
+        let summary = TimelineLayoutEngine.computeEnergySummary(forTimedBlocks: [draining, recharging], dailyLimit: 35)
+        #expect(summary.drainedPoints == 60)
+        #expect(summary.rechargedPoints == 20)
+        #expect(summary.netUsedPoints == 40)
+        #expect(summary.isOverloaded == true)
+    }
+
+    @Test("IconSuggestionEngine matches task titles semantically")
+    func iconMatching() {
+        #expect(IconSuggestionEngine.suggestSymbol(for: "Morning gym workout") == "dumbbell.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "Buy groceries") == "cart.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "Wind down and sleep") == "moon.stars.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "Team video meeting") == "video.fill")
+    }
+
+    @Test("Add takes times read from a new task's title unless dismissed")
+    func parseAutoApply() {
+        let parse = TaskTitleParser.parse("gym 6pm 1h tomorrow")
+        #expect(parse?.startMinute == 18 * 60)
+        #expect(TaskTitleParser.shouldAutoApply(parse: parse, isDismissed: false, isEditing: false))
+        #expect(!TaskTitleParser.shouldAutoApply(parse: parse, isDismissed: true, isEditing: false))
+        #expect(!TaskTitleParser.shouldAutoApply(parse: parse, isDismissed: false, isEditing: true))
+        #expect(!TaskTitleParser.shouldAutoApply(parse: TaskTitleParser.parse("gym"), isDismissed: false, isEditing: false))
+    }
+
+    @Test("A plain call is a phone call, and ties go to what the task is about")
+    func iconCallsAndTies() {
+        #expect(IconSuggestionEngine.suggestSymbol(for: "call mom") == "phone.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "Call the bank") == "dollarsign.circle.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "Call the dentist") == "pills.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "zoom video call with team") == "video.fill")
+        #expect(IconSuggestionEngine.suggestSymbol(for: "FaceTime grandma") == "video.fill")
+    }
+
+    @Test("Recurring tasks track per-day completion and exclusions independently")
+    @MainActor
+    func recurringTaskLifecycle() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+
+        let calendar = Calendar(identifier: .gregorian)
+        let monday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 12))!
+        let tuesday = calendar.date(byAdding: .day, value: 1, to: monday)!
+        let saturday = calendar.date(byAdding: .day, value: 5, to: monday)!
+
+        let weekdayStandup = PlannerTask(
+            title: "Standup",
+            dayKey: DayKeyFormatter.string(from: monday, calendar: calendar),
+            startMinuteOfDay: 570,
+            durationMinutes: 15,
+            recurrence: .weekdays
+        )
+        context.insert(weekdayStandup)
+
+        #expect(weekdayStandup.occurs(on: monday, calendar: calendar) == true)
+        #expect(weekdayStandup.occurs(on: tuesday, calendar: calendar) == true)
+        #expect(weekdayStandup.occurs(on: saturday, calendar: calendar) == false)
+
+        let mondayKey = DayKeyFormatter.string(from: monday, calendar: calendar)
+        let tuesdayKey = DayKeyFormatter.string(from: tuesday, calendar: calendar)
+
+        weekdayStandup.toggleCompleted(on: mondayKey)
+        #expect(weekdayStandup.isCompleted(on: mondayKey) == true)
+        #expect(weekdayStandup.isCompleted(on: tuesdayKey) == false)
+
+        weekdayStandup.excludedDayKeys.append(tuesdayKey)
+        #expect(weekdayStandup.occurs(on: tuesday, calendar: calendar) == false)
+    }
+
+    @Test("JSON backup export and restore round-trips tasks and subtasks")
+    @MainActor
+    func jsonBackupRoundTrip() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+
+        let task = PlannerTask(
+            title: "Prepare Demo",
+            notes: "Check slides",
+            iconName: "laptopcomputer",
+            colorToken: TaskPaletteColor.sky.rawValue,
+            dayKey: "2026-12-10",
+            startMinuteOfDay: 600,
+            durationMinutes: 45,
+            energyImpact: .drainingMedium
+        )
+        task.subtasks.append(TaskSubtask(title: "Export screenshots", isCompleted: true, sortOrder: 0))
+        context.insert(task)
+        try context.save()
+
+        let data = try BackupExportService.makeExportData(from: [task])
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("struct-test-backup.json")
+        try data.write(to: tempURL)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let restoreContainer = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let restoreContext = restoreContainer.mainContext
+        try BackupExportService.restoreBackup(from: tempURL, into: restoreContext)
+
+        let restored = try restoreContext.fetch(FetchDescriptor<PlannerTask>())
+        #expect(restored.count == 1)
+        #expect(restored.first?.title == "Prepare Demo")
+        #expect(restored.first?.subtasks.count == 1)
+        #expect(restored.first?.subtasks.first?.isCompleted == true)
+    }
+
+    @Test("Safe restore snapshots current tasks first, replaces native tasks, and keeps external ones")
+    @MainActor
+    func safeRestoreSnapshotsAndKeepsExternal() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("struct-restore-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        // Backup containing a single task.
+        let sourceContainer = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let backed = PlannerTask(title: "From Backup", dayKey: "2026-12-10", startMinuteOfDay: 540, durationMinutes: 30)
+        sourceContainer.mainContext.insert(backed)
+        let backupURL = try BackupExportService.writeSnapshot(tasks: [backed], name: "struct-backup-2026-12-10", in: dir)
+
+        // Current state: one native task and one imported calendar event.
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        context.insert(PlannerTask(title: "Current Native", dayKey: "2026-12-16", startMinuteOfDay: 600))
+        context.insert(PlannerTask(
+            title: "Calendar Event",
+            dayKey: "2026-12-16",
+            startMinuteOfDay: 660,
+            externalSource: .appleCalendar,
+            externalIdentifier: "cal-1"
+        ))
+        try context.save()
+
+        let snapshotURL = try BackupExportService.restoreBackupSafely(
+            from: backupURL,
+            into: context,
+            snapshotDirectory: dir,
+            now: Date(timeIntervalSince1970: 0)
+        )
+
+        let titles = Set(try context.fetch(FetchDescriptor<PlannerTask>()).map(\.title))
+        #expect(titles == ["From Backup", "Calendar Event"])
+
+        // The pre-restore snapshot holds the replaced native task (external items are never backed up).
+        #expect(fm.fileExists(atPath: snapshotURL.path))
+        #expect(snapshotURL.lastPathComponent.hasPrefix(BackupExportService.preRestorePrefix))
+        let snapshot = try JSONDecoder.iso8601.decode(PlannerBackupPayload.self, from: Data(contentsOf: snapshotURL))
+        #expect(snapshot.tasks.map(\.title) == ["Current Native"])
+
+        #expect(BackupExportService.displayName(for: backupURL).hasPrefix("Backup from"))
+        #expect(BackupExportService.displayName(for: snapshotURL).hasPrefix("Saved before restore"))
+    }
+
+    @Test("Safe restore leaves tasks untouched when the backup file is unreadable")
+    @MainActor
+    func safeRestoreFailureLeavesTasksUntouched() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("struct-restore-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: dir) }
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let badURL = dir.appendingPathComponent("struct-backup-2026-12-01.json")
+        try Data("not json".utf8).write(to: badURL)
+
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        context.insert(PlannerTask(title: "Keep Me", dayKey: "2026-12-16", startMinuteOfDay: 600))
+        try context.save()
+
+        #expect(throws: (any Error).self) {
+            try BackupExportService.restoreBackupSafely(from: badURL, into: context, snapshotDirectory: dir)
+        }
+        #expect(try context.fetch(FetchDescriptor<PlannerTask>()).map(\.title) == ["Keep Me"])
+    }
+
+    @Test("AppPreferences emits observation notifications for stored flags")
+    @MainActor
+    func preferencesObservationTracking() {
+        let prefs = AppPreferences.shared
+        let initialOnboarding = prefs.hasCompletedOnboarding
+        let initialDensity = prefs.densityMode
+        defer {
+            prefs.hasCompletedOnboarding = initialOnboarding
+            prefs.densityMode = initialDensity
+        }
+
+        var didChangeOnboarding = false
+        withObservationTracking {
+            _ = prefs.hasCompletedOnboarding
+        } onChange: {
+            didChangeOnboarding = true
+        }
+        prefs.hasCompletedOnboarding = !initialOnboarding
+        #expect(didChangeOnboarding == true)
+
+        var didChangeDensity = false
+        withObservationTracking {
+            _ = prefs.densityMode
+        } onChange: {
+            didChangeDensity = true
+        }
+        prefs.densityMode = (initialDensity == .full) ? .minimal : .full
+        #expect(didChangeDensity == true)
+    }
+
+    @Test("WidgetSnapshotStore persists and reloads timeline and inbox snapshots")
+    func widgetSnapshotRoundTrip() {
+        let taskID = UUID()
+        let inboxID = UUID()
+        let snapshot = WidgetDaySnapshot(
+            upcomingBlocks: [
+                WidgetTaskItem(
+                    id: taskID,
+                    title: "Architecture Spec",
+                    iconName: "doc.text.fill",
+                    colorToken: "coral",
+                    startMinute: 570,
+                    durationMinutes: 45,
+                    isCompleted: false,
+                    isAllDay: false
+                )
+            ],
+            inboxItems: [
+                WidgetTaskItem(
+                    id: inboxID,
+                    title: "Order adapters",
+                    iconName: "shippingbox.fill",
+                    colorToken: "sage",
+                    startMinute: nil,
+                    durationMinutes: 15,
+                    isCompleted: false,
+                    isAllDay: false
+                )
+            ],
+            dailyEnergyUsed: 35,
+            dailyEnergyLimit: 100,
+            updatedAt: Date(timeIntervalSince1970: 1_765_000_000)
+        )
+
+        WidgetSnapshotStore.save(snapshot)
+        let loaded = WidgetSnapshotStore.load()
+
+        #expect(loaded.upcomingBlocks.first?.id == taskID)
+        #expect(loaded.upcomingBlocks.first?.title == "Architecture Spec")
+        #expect(loaded.inboxItems.first?.id == inboxID)
+        #expect(loaded.dailyEnergyUsed == 35)
+
+        // The same content with only a new timestamp isn't written again (no widget reload);
+        // a real change is.
+        var sameContent = snapshot
+        sameContent.updatedAt = Date(timeIntervalSince1970: 1_765_000_900)
+        #expect(!WidgetSnapshotStore.save(sameContent))
+        var changed = snapshot
+        changed.dailyEnergyUsed = 40
+        #expect(WidgetSnapshotStore.save(changed))
+    }
+
+    @Test("PendingIntentActionStore consumes queued intent deep links once")
+    @MainActor
+    func pendingIntentActionConsumeOnce() {
+        let store = PendingIntentActionStore.shared
+        _ = store.consume()
+
+        let targetID = UUID()
+        store.pendingAction = .openTask(targetID)
+        #expect(store.consume() == .openTask(targetID))
+        #expect(store.consume() == nil)
+    }
+
+    @Test("Timeline progress fraction interpolates accurately across today, past, future, and completed tasks")
+    func timelineProgressFraction() {
+        // 09:00 (540m) for 60 minutes -> 09:00..10:00 (32400s..36000s)
+        let before = TimelineLayoutEngine.progressFraction(
+            startMinute: 540, durationMinutes: 60, isCompleted: false, dayRelation: .today, secondOfDay: 30_000
+        )
+        #expect(before == 0.0)
+
+        let halfway = TimelineLayoutEngine.progressFraction(
+            startMinute: 540, durationMinutes: 60, isCompleted: false, dayRelation: .today, secondOfDay: 34_200
+        )
+        #expect(abs(halfway - 0.5) < 0.0001)
+
+        let quarter = TimelineLayoutEngine.progressFraction(
+            startMinute: 540, durationMinutes: 60, isCompleted: false, dayRelation: .today, secondOfDay: 33_300
+        )
+        #expect(abs(quarter - 0.25) < 0.0001)
+
+        let after = TimelineLayoutEngine.progressFraction(
+            startMinute: 540, durationMinutes: 60, isCompleted: false, dayRelation: .today, secondOfDay: 38_000
+        )
+        #expect(after == 1.0)
+
+        let future = TimelineLayoutEngine.progressFraction(
+            startMinute: 540, durationMinutes: 60, isCompleted: false, dayRelation: .future, secondOfDay: 34_200
+        )
+        #expect(future == 0.0)
+
+        let completedFuture = TimelineLayoutEngine.progressFraction(
+            startMinute: 540, durationMinutes: 60, isCompleted: true, dayRelation: .future, secondOfDay: 0
+        )
+        #expect(completedFuture == 1.0)
+
+        let pastIncomplete = TimelineLayoutEngine.progressFraction(
+            startMinute: 540, durationMinutes: 60, isCompleted: false, dayRelation: .past, secondOfDay: 0
+        )
+        #expect(pastIncomplete == 1.0)
+    }
+
+    @Test("DayRelation classifies yesterday, today, and tomorrow correctly")
+    func dayRelationClassification() {
+        let cal = Calendar(identifier: .gregorian)
+        let today = cal.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 12))!
+        let yesterday = cal.date(byAdding: .day, value: -1, to: today)!
+        let tomorrow = cal.date(byAdding: .day, value: 1, to: today)!
+
+        #expect(TimelineLayoutEngine.dayRelation(for: yesterday, relativeTo: today, calendar: cal) == .past)
+        #expect(TimelineLayoutEngine.dayRelation(for: today, relativeTo: today, calendar: cal) == .today)
+        #expect(TimelineLayoutEngine.dayRelation(for: tomorrow, relativeTo: today, calendar: cal) == .future)
+    }
+
+    @Test("Overlap detection flags colliding intervals without flagging back-to-back blocks")
+    func overlapDetection() {
+        let blockA = TimelineRenderBlock(
+            id: UUID(), taskID: UUID(), title: "Standup", notes: "",
+            iconName: "person.2.fill", colorToken: "coral",
+            startMinute: 540, durationMinutes: 60, // 09:00-10:00
+            isCompleted: false, isBookendAnchor: false, isExternal: false,
+            energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+            height: 99
+        )
+        let blockB = TimelineRenderBlock(
+            id: UUID(), taskID: UUID(), title: "Sync Call", notes: "",
+            iconName: "video.fill", colorToken: "sky",
+            startMinute: 570, durationMinutes: 45, // 09:30-10:15 (overlaps A)
+            isCompleted: false, isBookendAnchor: false, isExternal: true,
+            energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+            height: 86
+        )
+        let blockC = TimelineRenderBlock(
+            id: UUID(), taskID: UUID(), title: "Lunch", notes: "",
+            iconName: "fork.knife", colorToken: "sage",
+            startMinute: 615, durationMinutes: 45, // 10:15-11:00 (back-to-back with B)
+            isCompleted: false, isBookendAnchor: false, isExternal: false,
+            energyImpact: .rechargingLow, subtaskCount: 0, completedSubtaskCount: 0,
+            height: 86
+        )
+
+        let marked = TimelineLayoutEngine.markOverlaps(in: [blockA, blockB, blockC])
+        #expect(marked[0].isOverlapping == true)
+        #expect(marked[1].isOverlapping == true)
+        #expect(marked[2].isOverlapping == false)
+
+        // Only the later task of a pair carries the join: which task it runs into, for how long,
+        // and when that one ends.
+        #expect(marked[0].overlap == nil)
+        #expect(marked[1].overlap == TimelineOverlap(taskID: blockA.taskID, title: "Standup", minutes: 30, endMinute: 600))
+        #expect(marked[2].overlap == nil)
+        #expect(TimelineLayoutEngine.startAfterOverlap(marked[1].overlap!, durationMinutes: 45) == 600)
+        // No room left in the day after the earlier task: no move is offered.
+        let late = TimelineOverlap(taskID: UUID(), title: "Late", minutes: 10, endMinute: 1430)
+        #expect(TimelineLayoutEngine.startAfterOverlap(late, durationMinutes: 30) == nil)
+    }
+
+    @Test("An overlap names the task above: the longer one at the same start, never a finished task or a day marker")
+    func overlapPartner() {
+        func block(_ title: String, _ start: Int, _ duration: Int, done: Bool = false, marker: Bool = false) -> TimelineRenderBlock {
+            TimelineRenderBlock(
+                id: UUID(), taskID: UUID(), title: title, notes: "",
+                iconName: "circle", colorToken: "coral",
+                startMinute: start, durationMinutes: duration,
+                isCompleted: done, isBookendAnchor: marker, isExternal: false,
+                energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+                height: 80
+            )
+        }
+        // A short task inside a long one overlaps it for its whole length.
+        let inside = TimelineLayoutEngine.markOverlaps(in: [block("Long", 540, 180), block("Short", 600, 30)])
+        #expect(inside[1].overlap?.title == "Long")
+        #expect(inside[1].overlap?.minutes == 30)
+        #expect(inside[1].overlap?.endMinute == 720)
+
+        // Same start: the day lists the shorter first, so the longer one carries the join.
+        let sameStart = TimelineLayoutEngine.markOverlaps(in: [block("Hour", 540, 60), block("Quarter", 540, 15)])
+        #expect(sameStart[0].overlap?.title == "Quarter")
+        #expect(sameStart[0].overlap?.minutes == 15)
+        #expect(sameStart[1].overlap == nil)
+
+        // Of two earlier tasks, the one sharing more time is named.
+        let two = TimelineLayoutEngine.markOverlaps(in: [block("A", 540, 70), block("B", 570, 120), block("C", 600, 60)])
+        #expect(two[2].overlap?.title == "B")
+        #expect(two[2].overlap?.minutes == 60)
+
+        // A finished task or a marker of the day's edge leaves nothing to resolve.
+        let done = TimelineLayoutEngine.markOverlaps(in: [block("Done", 540, 60, done: true), block("Next", 570, 60)])
+        #expect(done[1].isOverlapping)
+        #expect(done[1].overlap == nil)
+        let marker = TimelineLayoutEngine.markOverlaps(in: [block("Rise", 420, 30, marker: true), block("Run", 430, 30)])
+        #expect(marker[1].overlap == nil)
+    }
+
+    @Test("Default icon suggestion uses checklist when title is empty or unmatched")
+    func defaultChecklistIcon() {
+        #expect(IconSuggestionEngine.suggestSymbol(for: "") == "checklist")
+    }
+
+    @Test("Pending widget completion toggles deduplicate and clear on consume")
+    func widgetPendingCompletionToggles() {
+        _ = WidgetSnapshotStore.consumePendingToggles()
+        let taskID = UUID()
+
+        WidgetSnapshotStore.recordPendingToggle(taskID: taskID, isCompleted: true, dayKey: "2026-12-11")
+        WidgetSnapshotStore.recordPendingToggle(taskID: taskID, isCompleted: false, dayKey: "2026-12-11")
+
+        let consumed = WidgetSnapshotStore.consumePendingToggles()
+        #expect(consumed.count == 1)
+        #expect(consumed.first?.taskID == taskID)
+        #expect(consumed.first?.isCompleted == false)
+        #expect(WidgetSnapshotStore.consumePendingToggles().isEmpty)
+    }
+
+    @Test("Subtasks sort chronologically by startMinuteOfDay ahead of untimed subtasks")
+    @MainActor
+    func chronologicalSubtaskSorting() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+
+        let parent = PlannerTask(
+            title: "Academy",
+            dayKey: "2026-12-14",
+            startMinuteOfDay: 540,
+            durationMinutes: 240
+        )
+        parent.subtasks.append(TaskSubtask(title: "11:00 · Workshop", sortOrder: 0, startMinuteOfDay: 660))
+        parent.subtasks.append(TaskSubtask(title: "Bring notebook", sortOrder: 1, startMinuteOfDay: nil))
+        parent.subtasks.append(TaskSubtask(title: "09:00 · Morning Lecture", sortOrder: 2, startMinuteOfDay: 540))
+        parent.subtasks.append(TaskSubtask(title: "09:30 · Lab Check-in", sortOrder: 3, startMinuteOfDay: 570))
+        context.insert(parent)
+
+        let titles = parent.sortedSubtasks.map(\.title)
+        #expect(titles == [
+            "09:00 · Morning Lecture",
+            "09:30 · Lab Check-in",
+            "11:00 · Workshop",
+            "Bring notebook"
+        ])
+    }
+
+    @Test func taskTitleParserExtracts12HourTimeDurationAndTomorrow() {
+        let parsed = TaskTitleParser.parse("Gym tomorrow at 6pm for 45m")
+        #expect(parsed?.cleanedTitle == "Gym")
+        #expect(parsed?.dayOffset == 1)
+        #expect(parsed?.startMinute == 18 * 60)
+        #expect(parsed?.durationMinutes == 45)
+    }
+
+    @Test func taskTitleParserExtracts24HourTimeAndCombinedDuration() {
+        let parsed = TaskTitleParser.parse("Deep work 14:30 1h 30m")
+        #expect(parsed?.cleanedTitle == "Deep work")
+        #expect(parsed?.dayOffset == nil)
+        #expect(parsed?.startMinute == 14 * 60 + 30)
+        #expect(parsed?.durationMinutes == 90)
+    }
+
+    @Test func taskTitleParserReturnsNilWhenNoScheduleTokensPresent() {
+        #expect(TaskTitleParser.parse("Buy oat milk") == nil)
+    }
+
+    @Test("Timeline drop time is read at the lifted drag ghost, not under the fingertip")
+    @MainActor
+    func timelineDropUsesGhostPosition() {
+        let coordinator = SpatialDragCoordinator()
+        coordinator.timelineViewportFrame = CGRect(x: 0, y: 100, width: 393, height: 600)
+        coordinator.timelineScrollOffsetY = 0
+        coordinator.currentSlots = []
+        let task = PlannerTask(title: "Dentist", dayKey: nil, startMinuteOfDay: nil, durationMinutes: 30)
+
+        // Ghost sits `ghostLift` above the finger; aim it at local y = 200 on the timeline.
+        let ghostContentY: CGFloat = 200 + coordinator.timelineContentTopPadding
+        let fingerY = 100 + ghostContentY + SpatialDragCoordinator.ghostLift
+        coordinator.beginTaskDrag(task: task, at: CGPoint(x: 200, y: fingerY))
+
+        // An Inbox task doesn't land on the timeline until the Timeline tab has opened it.
+        #expect(coordinator.isDraggingFromInbox)
+        #expect(coordinator.currentTarget == .none)
+
+        coordinator.isTimelineRevealedForInboxDrag = true
+        coordinator.updateDrag(to: CGPoint(x: 200, y: fingerY), onSwitchDay: { _ in }, onOpenInbox: {})
+
+        let expected = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: 200, in: [], stepMinutes: 5)
+        #expect(coordinator.currentTarget == .timeline(minuteOfDay: expected))
+        coordinator.cancelDrag()
+    }
+
+    @Test("A timeline task goes to the Inbox only after resting on the Inbox tab has opened it")
+    @MainActor
+    func timelineTaskToInboxViaTab() {
+        let coordinator = SpatialDragCoordinator()
+        coordinator.timelineViewportFrame = CGRect(x: 0, y: 100, width: 393, height: 600)
+        coordinator.inboxTabFrame = CGRect(x: 20, y: 780, width: 90, height: 54)
+        let task = PlannerTask(title: "Reading", dayKey: "2026-12-16", startMinuteOfDay: 1200, durationMinutes: 60)
+        coordinator.beginTaskDrag(task: task, at: CGPoint(x: 200, y: 400))
+        #expect(!coordinator.isDraggingFromInbox)
+
+        // Over the tab: it's being held, not dropped there.
+        coordinator.updateDrag(to: CGPoint(x: 60, y: 800), onSwitchDay: { _ in }, onOpenInbox: {})
+        #expect(coordinator.isHoveringInboxTab)
+        #expect(coordinator.currentTarget == .none)
+
+        // Once the Inbox is open, anywhere over it is a drop into the Inbox.
+        coordinator.isInboxRevealedForTimelineDrag = true
+        coordinator.updateDrag(to: CGPoint(x: 200, y: 400), onSwitchDay: { _ in }, onOpenInbox: {})
+        #expect(coordinator.currentTarget == .inbox)
+
+        coordinator.cancelDrag()
+        #expect(!coordinator.isInboxRevealedForTimelineDrag)
+        #expect(!coordinator.isHoveringInboxTab)
+    }
+
+    @Test("The week axis is linear, on whole hours, from wake-up to bedtime")
+    func weekTimeScaleIsLinear() {
+        // Wake 7:30 with its bookend, a 9:00–10:30 task, Wind Down at 22:30; bedtime 22:30.
+        let scale = WeekTimeScale(
+            blocks: [(450, 5), (540, 90), (1350, 5)],
+            wakeMinute: 450,
+            sleepMinute: 1350
+        )
+        #expect(scale.startMinute == 420)
+        #expect(scale.endMinute == 1380)
+        #expect(scale.hourMarks.first == 7 && scale.hourMarks.last == 23)
+        // Nothing is drawn before the axis starts.
+        #expect(scale.y(forMinute: 300) == WeekTimeScale.topInset)
+        // Equal time, equal height: a 90-minute task is three times a 30-minute one, anywhere.
+        let ninety = scale.y(forMinute: 630) - scale.y(forMinute: 540)
+        let thirty = scale.y(forMinute: 1230) - scale.y(forMinute: 1200)
+        #expect(abs(ninety - thirty * 3) < 0.001)
+
+        // An early task pulls the start earlier than wake-up; a late one pushes the end.
+        let early = WeekTimeScale(blocks: [(360, 30), (1380, 45)], wakeMinute: 450, sleepMinute: 1350)
+        #expect(early.startMinute == 360)
+        #expect(early.endMinute == 1440)
+
+        // A short day stretches to fill the screen; a long one keeps its minimum and scrolls.
+        let fitted = scale.fitted(to: 900)
+        #expect(abs(fitted.totalHeight - 900) < 0.001)
+        #expect(scale.fitted(to: 200).hourHeight == WeekTimeScale.minimumHourHeight)
+    }
+
+    @Test("The week draws each day in one column: a later task over an earlier one, a task inside another narrower")
+    func weekStack() {
+        // 9:00–10:00 and 9:30–10:30 overlap; 11:00–12:00 stands alone.
+        let pair = WeekTimeScale.stack(for: [(540, 600), (570, 630), (660, 720)], minMinutes: 20)
+        #expect(pair.map(\.depth) == [0, 0, 0])
+        #expect(pair.map(\.coversEarlier) == [false, true, false])
+        // The first task's icon goes in the half the second leaves uncovered.
+        #expect(pair[0].clearStart == 540 && pair[0].clearEnd == 570)
+        #expect(pair[1].clearStart == 570 && pair[1].clearEnd == 630)
+
+        // A short task inside a long one is drawn narrower on top; the long one's icon takes the
+        // longer free stretch, here the part after it.
+        let inside = WeekTimeScale.stack(for: [(540, 720), (570, 600)], minMinutes: 20)
+        #expect(inside.map(\.depth) == [0, 1])
+        #expect(inside[0].clearStart == 600 && inside[0].clearEnd == 720)
+
+        // Two tasks at the same time: the second sits inside the first, so both can be seen.
+        let same = WeekTimeScale.stack(for: [(540, 600), (540, 600), (540, 600), (540, 600)], minMinutes: 20)
+        #expect(same.map(\.depth) == [0, 1, 2, 2])
+        #expect(same[0].clearEnd == same[0].clearStart)
+
+        // A 5-minute task is drawn 20 minutes tall. Alone, it grows down from its start.
+        let alone = WeekTimeScale.stack(for: [(540, 545), (660, 720)], minMinutes: 20)
+        #expect(alone[0].drawStart == 540 && alone[0].drawEnd == 560)
+        // When the next task starts as it ends, it grows up into the free time before it, so the
+        // next task keeps its start and length and is not treated as an overlap.
+        let short = WeekTimeScale.stack(for: [(540, 545), (545, 660)], minMinutes: 20)
+        #expect(short[0].drawStart == 525 && short[0].drawEnd == 545)
+        #expect(short[1].drawStart == 545 && short[1].drawEnd == 660)
+        #expect(short[1].coversEarlier == false)
+        // No free time on either side: it keeps its height and the next task starts below it.
+        let packed = WeekTimeScale.stack(for: [(540, 600), (600, 605), (605, 660)], minMinutes: 20)
+        #expect(packed[1].drawStart == 600 && packed[1].drawEnd == 620)
+        #expect(packed[2].drawStart == 620 && packed[2].drawEnd == 660)
+        #expect(packed[2].coversEarlier == false)
+
+        #expect(WeekTimeScale.stack(for: [], minMinutes: 20).isEmpty)
+    }
+
+    @Test("The week card: sideways swipes change the day, vertical swipes the task, and short drags do nothing")
+    func weekCardSwipes() {
+        typealias Nav = WeekCardNavigation
+        // Left and up move forward, as content moves under a finger.
+        #expect(Nav.swipe(translation: CGSize(width: -80, height: 10), predicted: CGSize(width: -200, height: 20)) == .day(1))
+        #expect(Nav.swipe(translation: CGSize(width: 80, height: -10), predicted: CGSize(width: 200, height: 0)) == .day(-1))
+        #expect(Nav.swipe(translation: CGSize(width: 5, height: -60), predicted: CGSize(width: 0, height: -150)) == .task(1))
+        #expect(Nav.swipe(translation: CGSize(width: -5, height: 60), predicted: CGSize(width: 0, height: 150)) == .task(-1))
+        // A short drag counts only when it was thrown.
+        #expect(Nav.swipe(translation: CGSize(width: 0, height: -20), predicted: CGSize(width: 0, height: -40)) == nil)
+        #expect(Nav.swipe(translation: CGSize(width: 0, height: -20), predicted: CGSize(width: 0, height: -180)) == .task(1))
+        #expect(Nav.swipe(translation: CGSize(width: 4, height: 6), predicted: CGSize(width: 300, height: 300)) == nil)
+
+        // A day's tasks do not wrap around.
+        #expect(Nav.step(0, count: 3, by: 1) == 1)
+        #expect(Nav.step(2, count: 3, by: 1) == nil)
+        #expect(Nav.step(0, count: 3, by: -1) == nil)
+
+        // Moving to another day lands on the task nearest the time that was picked.
+        #expect(Nav.closestIndex(toMinute: 600, starts: [480, 590, 900]) == 1)
+        #expect(Nav.closestIndex(toMinute: 540, starts: [480, 600]) == 0)
+        #expect(Nav.closestIndex(toMinute: 600, starts: []) == nil)
+
+        // Today starts on the task running now, else the next one, else the last.
+        let spans = [(start: 480, end: 540), (start: 600, end: 660), (start: 900, end: 960)]
+        #expect(Nav.indexForNow(620, spans: spans) == 1)
+        #expect(Nav.indexForNow(700, spans: spans) == 2)
+        #expect(Nav.indexForNow(1200, spans: spans) == 2)
+        #expect(Nav.indexForNow(300, spans: spans) == 0)
+        #expect(Nav.indexForNow(300, spans: []) == nil)
+    }
+
+    @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")
+    @MainActor
+    func duplicateCleanupRemovesRepeatedAnchorsAndImports() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+
+        let original = PlannerTask(title: "Wind Down", iconName: "moon.stars.fill", dayKey: "2026-12-01",
+                                   startMinuteOfDay: 1380, isBookendAnchor: true, recurrence: .daily)
+        original.createdAt = Date(timeIntervalSince1970: 1_000)
+        let copy = PlannerTask(title: "Wind Down", iconName: "moon.stars.fill", dayKey: "2026-12-10",
+                               startMinuteOfDay: 1350, isBookendAnchor: true, recurrence: .daily)
+        copy.createdAt = Date(timeIntervalSince1970: 2_000)
+        let morning = PlannerTask(title: "Rise & Shine", iconName: "sun.max.fill", dayKey: "2026-12-01",
+                                  startMinuteOfDay: 450, isBookendAnchor: true, recurrence: .daily)
+        let eventA = PlannerTask(title: "Sleep", dayKey: "2026-12-16", startMinuteOfDay: 1380,
+                                 externalSource: .appleCalendar, externalIdentifier: "cal-1-2026-12-16")
+        let eventB = PlannerTask(title: "Sleep", dayKey: "2026-12-16", startMinuteOfDay: 1380,
+                                 externalSource: .appleCalendar, externalIdentifier: "cal-1-2026-12-16")
+        eventB.createdAt = eventA.createdAt.addingTimeInterval(5)
+        let twinA = PlannerTask(title: "Read", dayKey: "2026-12-16", startMinuteOfDay: 1300)
+        let twinB = PlannerTask(title: "Read", dayKey: "2026-12-16", startMinuteOfDay: 1300)
+        for task in [original, copy, morning, eventA, eventB, twinA, twinB] { context.insert(task) }
+        try context.save()
+
+        let removed = TaskDeduplicator.removeDuplicates(in: context)
+        let remaining = try context.fetch(FetchDescriptor<PlannerTask>())
+
+        #expect(removed == 2)
+        #expect(remaining.contains { $0.id == original.id })
+        #expect(!remaining.contains { $0.id == copy.id })
+        #expect(remaining.contains { $0.id == morning.id })
+        #expect(remaining.filter { $0.externalIdentifier == "cal-1-2026-12-16" }.count == 1)
+        // User-created look-alikes are intentional and must survive.
+        #expect(remaining.filter { $0.title == "Read" }.count == 2)
+    }
+
+    @Test("Wake-up and bedtime are a soft boundary: drops land anywhere in the day and are flagged")
+    func dayWindowIsSoft() {
+        // Wake 07:30, bed 23:00.
+        let inside = SpatialDragCoordinator.placeInDay(minute: 600, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        #expect(inside.minute == 600 && inside.edge == nil)
+
+        // Before wake-up: allowed where it was dropped, and flagged.
+        let early = SpatialDragCoordinator.placeInDay(minute: 300, durationMinutes: 30, wakeMinute: 450, sleepMinute: 1380)
+        #expect(early.minute == 300 && early.edge == .wake)
+
+        // A 60m task at 22:30 ends after bedtime: allowed, and flagged.
+        let late = SpatialDragCoordinator.placeInDay(minute: 1350, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        #expect(late.minute == 1350 && late.edge == .sleep)
+
+        let exactlyFits = SpatialDragCoordinator.placeInDay(minute: 1320, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        #expect(exactlyFits.minute == 1320 && exactlyFits.edge == nil)
+
+        // The calendar day is still a hard edge: a task cannot run past midnight.
+        let pastMidnight = SpatialDragCoordinator.placeInDay(minute: 1430, durationMinutes: 60, wakeMinute: 450, sleepMinute: 1380)
+        #expect(pastMidnight.minute == 1380 && pastMidnight.edge == .sleep)
+
+        // A bedtime after midnight (0:30) counts as the end of the day.
+        let lateNight = SpatialDragCoordinator.placeInDay(minute: 1410, durationMinutes: 30, wakeMinute: 420, sleepMinute: 30)
+        #expect(lateNight.minute == 1410 && lateNight.edge == nil)
+        let beforeWake = SpatialDragCoordinator.placeInDay(minute: 120, durationMinutes: 30, wakeMinute: 420, sleepMinute: 30)
+        #expect(beforeWake.minute == 120 && beforeWake.edge == .wake)
+
+        // Onboarding keeps a bedtime after midnight as chosen, and Wind Down closes the day.
+        #expect(DayWindow.normalizedSleepMinute(wake: 420, sleep: 30) == 30)
+        #expect(DayWindow.normalizedSleepMinute(wake: 420, sleep: 480) == 540)
+        #expect(DayWindow.windDownStartMinute(wake: 420, sleep: 30) == 1410)
+        #expect(DayWindow.windDownStartMinute(wake: 420, sleep: 1380) == 1380)
+        #expect(WeekTimeScale(blocks: [], wakeMinute: 420, sleepMinute: 30).endMinute == 1440)
+    }
+
+    @Test("A drop flags the task whose time it would overlap, ignoring the dragged task")
+    func occupiedSlotDetection() {
+        func block(_ start: Int, _ duration: Int) -> TimelineRenderBlock {
+            TimelineRenderBlock(
+                id: UUID(), taskID: UUID(), title: "T", notes: "",
+                iconName: "circle", colorToken: "sage",
+                startMinute: start, durationMinutes: duration,
+                isCompleted: false, isBookendAnchor: false, isExternal: false,
+                energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+                height: TimelineLayoutEngine.cardHeight(durationMinutes: duration, visibleSubtasksCount: 0)
+            )
+        }
+        let walk = block(720, 45)   // 12:00–12:45
+        let dragged = block(600, 60) // 10:00–11:00
+        let slots = TimelineLayoutEngine.buildSlots(blocks: [walk, dragged], includeGaps: true)
+
+        // 11:50 for 30m runs into the walk.
+        #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 710, durationMinutes: 30, in: slots, excluding: dragged.taskID) == walk.taskID)
+        // Ending exactly at 12:00, or starting exactly at 12:45, doesn't overlap.
+        #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 690, durationMinutes: 30, in: slots, excluding: dragged.taskID) == nil)
+        #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 765, durationMinutes: 30, in: slots, excluding: dragged.taskID) == nil)
+        // Hovering over its own old slot isn't flagged.
+        #expect(SpatialDragCoordinator.occupiedTaskID(startMinute: 610, durationMinutes: 60, in: slots, excluding: dragged.taskID) == nil)
+    }
+
+    @Test("A task picked up and put down without moving keeps its own time, even off the 5-minute grid")
+    @MainActor
+    func dropAtOriginalTime() {
+        let coordinator = SpatialDragCoordinator()
+        coordinator.timelineViewportFrame = CGRect(x: 0, y: 100, width: 393, height: 700)
+        coordinator.timelineScrollOffsetY = 0
+        let task = PlannerTask(title: "Reading", dayKey: "2026-12-16", startMinuteOfDay: 1262, durationMinutes: 60) // 21:02
+        let block = TimelineRenderBlock(
+            id: UUID(), taskID: task.id, title: task.title, notes: "",
+            iconName: "book.fill", colorToken: "sky",
+            startMinute: 1262, durationMinutes: 60,
+            isCompleted: false, isBookendAnchor: false, isExternal: false,
+            energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+            height: TimelineLayoutEngine.cardHeight(durationMinutes: 60, visibleSubtasksCount: 0)
+        )
+        coordinator.currentSlots = TimelineLayoutEngine.buildSlots(blocks: [block], includeGaps: true)
+
+        // Grab it 30pt below its start and hold still.
+        let startY = TimelineLayoutEngine.yOffset(forStartMinute: 1262, in: coordinator.currentSlots)!
+        let fingerY = 100 + coordinator.timelineContentTopPadding + startY + 30
+        coordinator.beginTaskDrag(task: task, at: CGPoint(x: 200, y: fingerY))
+        #expect(coordinator.currentTarget == .timeline(minuteOfDay: 1262))
+        coordinator.cancelDrag()
+
+        #expect(SpatialDragCoordinator.dropMinute(rawMinute: 1264, originalStartMinute: 1262) == 1262)
+        #expect(SpatialDragCoordinator.dropMinute(rawMinute: 1260, originalStartMinute: 1262) == 1262)
+        #expect(SpatialDragCoordinator.dropMinute(rawMinute: 1266, originalStartMinute: 1262) == 1265)
+        #expect(SpatialDragCoordinator.dropMinute(rawMinute: 1263, originalStartMinute: nil) == 1265)
+    }
+
+    @Test("Free time opens to about a minute per point while dragging")
+    func gapsExpandForDrag() {
+        #expect(TimelineLayoutEngine.gapHeight(durationMinutes: 600) == 116)
+        #expect(TimelineLayoutEngine.gapHeight(durationMinutes: 600, expandedForDrag: true) == 600)
+        #expect(TimelineLayoutEngine.gapHeight(durationMinutes: 20, expandedForDrag: true) == 46)
+        #expect(TimelineLayoutEngine.gapHeight(durationMinutes: 1000, expandedForDrag: true) == TimelineLayoutEngine.dragGapMaxHeight)
+
+        func block(_ start: Int, _ duration: Int) -> TimelineRenderBlock {
+            TimelineRenderBlock(
+                id: UUID(), taskID: UUID(), title: "t", notes: "",
+                iconName: "book.fill", colorToken: "sky",
+                startMinute: start, durationMinutes: duration,
+                isCompleted: false, isBookendAnchor: false, isExternal: false,
+                energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+                height: TimelineLayoutEngine.cardHeight(durationMinutes: duration, visibleSubtasksCount: 0)
+            )
+        }
+        // 9:00-10:00, then free until 20:00: ten hours.
+        let blocks = [block(540, 60), block(1200, 60)]
+        let open = TimelineLayoutEngine.buildSlots(blocks: blocks, expandedForDrag: true)
+        let gapTop = TimelineLayoutEngine.yOffset(forStartMinute: 600, in: open)!
+        // Ten points into the open gap is ten minutes in, not ~50.
+        let minute = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: gapTop + 10, in: open, stepMinutes: 1)
+        #expect(abs(minute - 610) <= 1)
+    }
+
+    @Test("The focus countdown keeps time from its deadline, through pauses and time away")
+    func focusCountdownKeepsDeadline() {
+        let start = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        var countdown = FocusCountdown(seconds: 900, startingAt: start)
+        #expect(countdown.remainingSeconds(at: start) == 900)
+        // Half a second in still reads 15:00, and 30s away in the background counts.
+        #expect(countdown.remainingSeconds(at: start + 0.5) == 900)
+        #expect(countdown.remainingSeconds(at: start + 30) == 870)
+
+        countdown.pause(at: start + 30)
+        #expect(!countdown.isRunning)
+        #expect(countdown.remainingSeconds(at: start + 500) == 870)
+
+        countdown.resume(at: start + 500)
+        #expect(countdown.remainingSeconds(at: start + 510) == 860)
+        #expect(!countdown.isFinished(at: start + 1369))
+        #expect(countdown.isFinished(at: start + 1370))
+        #expect(countdown.remainingSeconds(at: start + 2000) == 0)
+    }
+
+    @Test("A full focus block runs to the block's end once it's under way")
+    func fullBlockUsesTimeLeft() {
+        // 18:00-19:00, focusing at 18:20.
+        #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: true, nowSecond: 1100 * 60) == 40 * 60)
+        // Before it starts, or on another day: the whole block.
+        #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: true, nowSecond: 1000 * 60) == 3600)
+        #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: false, nowSecond: 1100 * 60) == 3600)
+        // Never less than a minute in its last moments.
+        #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: true, nowSecond: 1139 * 60 + 50) == 60)
+    }
+
+    @Test("Deleting a repeating task removes one day, the days after it, or the series")
+    @MainActor
+    func recurringDeleteScopes() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        let calendar = Calendar(identifier: .gregorian)
+        let monday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 12))!
+        let wednesday = calendar.date(byAdding: .day, value: 2, to: monday)!
+        let thursday = calendar.date(byAdding: .day, value: 3, to: monday)!
+
+        let task = PlannerTask(title: "Stretch", dayKey: DayKeyFormatter.string(from: monday, calendar: calendar), startMinuteOfDay: 480, durationMinutes: 15, recurrence: .daily)
+        context.insert(task)
+
+        task.deleteRecurring(.thisOccurrence, on: wednesday, in: context, calendar: calendar)
+        #expect(!task.occurs(on: wednesday, calendar: calendar))
+        #expect(task.occurs(on: thursday, calendar: calendar))
+
+        task.deleteRecurring(.futureOccurrences, on: thursday, in: context, calendar: calendar)
+        #expect(task.occurs(on: monday, calendar: calendar))
+        #expect(!task.occurs(on: thursday, calendar: calendar))
+
+        task.deleteRecurring(.entireSeries, on: monday, in: context, calendar: calendar)
+        #expect(try context.fetch(FetchDescriptor<PlannerTask>()).isEmpty)
+    }
+
+    @Test("A timeline row ticks only while now is inside it")
+    func rowScheduleTicksOnlyInsideItsSpan() {
+        let base = Date(timeIntervalSinceReferenceDate: 0)
+        let schedule = RowSpanSchedule(start: base + 600, end: base + 660)
+        // Before it starts: now, then the start, then every 15s to the end, then nothing.
+        let entries = Array(schedule.entries(from: base, mode: .normal).prefix(20))
+        #expect(entries == [base, base + 600, base + 615, base + 630, base + 645, base + 660])
+        // Already over: a single entry and no more ticks.
+        #expect(Array(schedule.entries(from: base + 900, mode: .normal).prefix(5)) == [base + 900])
+    }
+
+    @Test("Undo puts a moved task back, and brings a deleted one back with its subtasks")
+    @MainActor
+    func undoRestoresMovesAndDeletes() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        let task = PlannerTask(title: "gym", dayKey: "2026-12-16", startMinuteOfDay: 1080, recurrence: .daily)
+        task.excludedDayKeys = ["2026-12-20"]
+        task.subtasks.append(TaskSubtask(title: "stretch", sortOrder: 0))
+        context.insert(task)
+        try context.save()
+        let center = UndoCenter()
+
+        center.record("Moved to 08:00", before: [task])
+        task.startMinuteOfDay = 480
+        task.dayKey = "2026-12-17"
+        try context.save()
+        center.undo(in: context)
+        #expect(task.startMinuteOfDay == 1080)
+        #expect(task.dayKey == "2026-12-16")
+        #expect(center.entry == nil)
+
+        let id = task.id
+        center.record("Deleted gym", before: [task])
+        context.delete(task)
+        try context.save()
+        center.undo(in: context)
+        let restored = try context.fetch(FetchDescriptor<PlannerTask>(predicate: #Predicate { $0.id == id }))
+        #expect(restored.count == 1)
+        #expect(restored.first?.startMinuteOfDay == 1080)
+        #expect(restored.first?.recurrence == .daily)
+        #expect(restored.first?.excludedDayKeys == ["2026-12-20"])
+        #expect(restored.first?.subtasks.map(\.title) == ["stretch"])
+    }
+
+    @Test("Calendar dots show each day's task colours once, leaving out bookends")
+    func dotColorTokensPerDay() {
+        let calendar = Calendar(identifier: .gregorian)
+        let monday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 12))!
+        let tuesday = calendar.date(byAdding: .day, value: 1, to: monday)!
+        let mondayKey = DayKeyFormatter.string(from: monday, calendar: calendar)
+        let tuesdayKey = DayKeyFormatter.string(from: tuesday, calendar: calendar)
+
+        let tasks = [
+            PlannerTask(title: "a", colorToken: "coral", dayKey: mondayKey, startMinuteOfDay: 540),
+            PlannerTask(title: "b", colorToken: "coral", dayKey: mondayKey, startMinuteOfDay: 600),
+            PlannerTask(title: "c", colorToken: "sky", dayKey: tuesdayKey, startMinuteOfDay: 600),
+            PlannerTask(title: "daily", colorToken: "sage", dayKey: mondayKey, startMinuteOfDay: 480, recurrence: .daily),
+            PlannerTask(title: "wake", colorToken: "butter", dayKey: mondayKey, startMinuteOfDay: 420, isBookendAnchor: true, recurrence: .daily)
+        ]
+        let dots = TimelineLayoutEngine.dotColorTokens(for: [monday, tuesday], tasks: tasks, calendar: calendar)
+        #expect(dots[mondayKey] == ["coral", "sage"])
+        #expect(dots[tuesdayKey] == ["sky", "sage"])
+    }
+
+    @Test("New tasks default to the next quarter hour, never a time already past")
+    func nextStartMinuteRoundsUp() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func at(_ h: Int, _ m: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: h, minute: m))!
+        }
+        #expect(TimelineLayoutEngine.nextStartMinute(after: at(16, 21), calendar: calendar) == 16 * 60 + 30)
+        #expect(TimelineLayoutEngine.nextStartMinute(after: at(16, 30), calendar: calendar) == 16 * 60 + 30)
+        #expect(TimelineLayoutEngine.nextStartMinute(after: at(16, 31), calendar: calendar) == 16 * 60 + 45)
+        #expect(TimelineLayoutEngine.nextStartMinute(after: at(23, 55), calendar: calendar) == 1425)
+    }
+}
+
+private extension JSONDecoder {
+    static var iso8601: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+}
+
+@Test("Readable accents reach 4.5:1 on the canvas in both appearances, and white reads on deepened fills")
+func readableAccentsMeetContrast() {
+    let light = UITraitCollection(userInterfaceStyle: .light)
+    let dark = UITraitCollection(userInterfaceStyle: .dark)
+    for palette in TaskPaletteColor.allCases {
+        let accent = TaskColorStyle(token: palette.rawValue).badgeColor
+        for traits in [light, dark] {
+            let text = UIColor(accent.readable()).resolvedColor(with: traits)
+            let canvas = UIColor(SlotwiseTheme.paperCanvas).resolvedColor(with: traits)
+            #expect(text.contrastRatio(with: canvas) >= 4.5, "\(palette) text in \(traits.userInterfaceStyle == .dark ? "dark" : "light")")
+        }
+        let fill = UIColor(palette.baseColor.readable(against: .white)).resolvedColor(with: light)
+        #expect(fill.contrastRatio(with: .white) >= 4.5, "white on \(palette)")
+    }
+}
+
+@Test("Times follow the locale's 12- or 24-hour clock")
+func timesFollowLocaleClock() {
+    let text = DayKeyFormatter.formatTime(minuteOfDay: 23 * 60 + 30)
+    // Whichever clock the device uses, the formatter must follow it rather than hard-code one.
+    let uses12Hour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == true
+    #expect(text.contains("11") == uses12Hour, "\(text)")
+    #expect(text.contains("23") == !uses12Hour, "\(text)")
+}
+
+@Test("New tasks take their type's colour, a neutral when nothing matches, and the app colour when asked")
+func taskColoursFollowType() {
+    #expect(IconSuggestionEngine.suggestColorToken(for: "gym") == TaskPaletteColor.sage.rawValue)
+    #expect(IconSuggestionEngine.suggestColorToken(for: "call mom") == IconCategory.food.paletteColor.rawValue)
+    #expect(IconSuggestionEngine.suggestColorToken(for: "qzxv") == TaskPaletteColor.stone.rawValue)
+    #expect(!TaskPaletteColor.appColorChoices.contains(.stone))
+
+    let preferences = AppPreferences.shared
+    let savedMode = preferences.taskColorsByType
+    defer { preferences.taskColorsByType = savedMode }
+
+    preferences.taskColorsByType = true
+    #expect(preferences.colorToken(forNewTaskTitled: "   ") == preferences.defaultColorToken)
+    #expect(preferences.colorToken(forNewTaskTitled: "gym") == TaskPaletteColor.sage.rawValue)
+    preferences.taskColorsByType = false
+    #expect(preferences.colorToken(forNewTaskTitled: "gym") == preferences.defaultColorToken)
+}
+
+@Test("A task only goes inside a different, longer task that isn't a wake-up or bedtime anchor")
+func nestingRules() {
+    let a = UUID(), b = UUID()
+    #expect(TaskNesting.canNest(childID: a, childDuration: 15, parentID: b, parentDuration: 60, parentIsBookend: false))
+    #expect(!TaskNesting.canNest(childID: a, childDuration: 60, parentID: b, parentDuration: 60, parentIsBookend: false))
+    #expect(!TaskNesting.canNest(childID: a, childDuration: 15, parentID: a, parentDuration: 60, parentIsBookend: false))
+    #expect(!TaskNesting.canNest(childID: a, childDuration: 15, parentID: b, parentDuration: 60, parentIsBookend: true))
+}
+
+@Test("Subtasks made by the old drag show their title without the time typed into it")
+func subtaskDisplayTitleDropsLegacyTime() {
+    let time = DayKeyFormatter.formatTime(minuteOfDay: 360)
+    #expect(TaskSubtask.displayTitle("\(time) · walk", startMinuteOfDay: 360) == "walk")
+    #expect(TaskSubtask.displayTitle("walk", startMinuteOfDay: 360) == "walk")
+    #expect(TaskSubtask.displayTitle("\(time) · walk", startMinuteOfDay: nil) == "\(time) · walk")
+}
+
+@MainActor
+@Test("Nesting a repeating task gives up only that day's occurrence")
+func nestingRepeatingTaskKeepsSeries() throws {
+    let container = try ModelContainer(
+        for: PlannerTask.self, TaskSubtask.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+    )
+    let context = container.mainContext
+    let parent = PlannerTask(title: "stretch", dayKey: "2026-12-16", startMinuteOfDay: 420, durationMinutes: 60)
+    let child = PlannerTask(title: "walk", dayKey: "2026-12-16", startMinuteOfDay: 360, durationMinutes: 15)
+    child.recurrenceRaw = RecurrenceFrequency.daily.rawValue
+    context.insert(parent)
+    context.insert(child)
+    TaskNesting.nest(child, into: parent, on: "2026-12-16", in: context)
+    #expect(parent.subtasks.map(\.title) == ["walk"])
+    #expect(parent.subtasks.first?.startMinuteOfDay == 360)
+    #expect(child.excludedDayKeys == ["2026-12-16"])
+    #expect(try context.fetch(FetchDescriptor<PlannerTask>()).count == 2)
+}
+
+@MainActor
+@Test("A day's drop limits follow its own Rise & Shine and Wind Down, and the anchors move freely")
+func dayWindowFollowsAnchors() {
+    func block(_ title: String, start: Int, bookend: Bool) -> TimelineRenderBlock {
+        TimelineLayoutEngine.dayBlocks(
+            from: [PlannerTask(title: title, dayKey: "2026-12-16", startMinuteOfDay: start, durationMinutes: 30, isBookendAnchor: bookend)],
+            on: DayKeyFormatter.date(from: "2026-12-16")!
+        )[0]
+    }
+    let rise = block("Rise & Shine", start: 390, bookend: true)
+    let wind = block("Wind Down", start: 1380, bookend: true)
+    let slots: [TimelineSlot] = [.task(rise), .task(wind)]
+
+    let window = SpatialDragCoordinator.dayWindow(in: slots, draggedTaskID: nil, fallbackWake: 450, fallbackSleep: 1350)
+    #expect(window.wake == 390)
+    #expect(window.sleep == 1380)
+
+    let none = SpatialDragCoordinator.dayWindow(in: [], draggedTaskID: nil, fallbackWake: 450, fallbackSleep: 1350)
+    #expect(none.wake == 450 && none.sleep == 1350)
+
+    let draggingAnchor = SpatialDragCoordinator.dayWindow(in: slots, draggedTaskID: rise.taskID, fallbackWake: 450, fallbackSleep: 1350)
+    #expect(draggingAnchor.wake == 0 && draggingAnchor.sleep == 1440)
+}
+
+@Test("Swim gets a swimming icon")
+func swimIcon() {
+    #expect(IconSuggestionEngine.suggestSymbol(for: "swim") == "figure.pool.swim")
+}
+
+@Test("A new task's type gives it a starting energy level; unknown titles stay neutral")
+func energyFollowsType() {
+    #expect(IconSuggestionEngine.suggestEnergyImpact(for: "gym") == .rechargingLow)
+    #expect(IconSuggestionEngine.suggestEnergyImpact(for: "team standup") == .drainingMedium)
+    #expect(IconSuggestionEngine.suggestEnergyImpact(for: "qwertyuiop") == .neutral)
+    #expect(IconSuggestionEngine.suggestEnergyImpact(for: "") == .neutral)
+}
+
+@MainActor
+@Test("Recoloring by type skips calendar items, day markers and tasks already the right color")
+func recolorChanges() {
+    let gym = PlannerTask(title: "gym", colorToken: TaskPaletteColor.coral.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 480, durationMinutes: 60)
+    let already = PlannerTask(title: "gym", colorToken: IconSuggestionEngine.suggestColorToken(for: "gym"), dayKey: "2026-12-16", startMinuteOfDay: 600, durationMinutes: 60)
+    let marker = PlannerTask(title: "Rise & Shine", colorToken: TaskPaletteColor.butter.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 390, durationMinutes: 30, isBookendAnchor: true)
+    let event = PlannerTask(title: "gym", colorToken: TaskPaletteColor.coral.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 700, durationMinutes: 60)
+    event.externalSource = .appleCalendar
+
+    let changes = TaskRecoloring.changes(in: [gym, already, marker, event])
+    #expect(changes.count == 1)
+    #expect(changes.first?.task.id == gym.id)
+    #expect(changes.first?.token == IconSuggestionEngine.suggestColorToken(for: "gym"))
+}
+
+@Test("The Inbox plan sheet opens on the next quarter hour")
+func planSheetStartsAhead() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9, minute: 7, second: 30))!
+    let next = InboxPlanSheet.nextQuarterHour(after: now, calendar: calendar)
+    #expect(calendar.component(.hour, from: next) == 9)
+    #expect(calendar.component(.minute, from: next) == 15)
+    #expect(calendar.component(.second, from: next) == 0)
+    // On the quarter hour it moves to the next one, so the time is always ahead.
+    let onTheDot = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9, minute: 45))!
+    #expect(calendar.component(.minute, from: InboxPlanSheet.nextQuarterHour(after: onTheDot, calendar: calendar)) == 0)
+}
+
+@MainActor
+@Test("A backup keeps a repeating task's end day, skipped days and done days")
+func backupKeepsRecurrence() throws {
+    // The container has to outlive its context.
+    let contextContainer1 = try ModelContainerFactory.makeModelContainer(inMemory: true)
+    let context = contextContainer1.mainContext
+    let task = PlannerTask(
+        title: "gym", dayKey: "2026-12-01", startMinuteOfDay: 480, durationMinutes: 60,
+        recurrence: .daily, recurrenceEndDayKey: "2026-12-31"
+    )
+    task.excludedDayKeys = ["2026-12-05"]
+    task.completedDayKeys = ["2026-12-02", "2026-12-03"]
+    task.inboxOrder = 4
+    task.allDayOrder = 2
+    context.insert(task)
+    try context.save()
+
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("struct-recurrence-\(UUID().uuidString).json")
+    try BackupExportService.makeExportData(from: [task]).write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    // The container has to outlive its context.
+    let restoreContextContainer1 = try ModelContainerFactory.makeModelContainer(inMemory: true)
+    let restoreContext = restoreContextContainer1.mainContext
+    try BackupExportService.restoreBackup(from: url, into: restoreContext)
+    let restored = try #require(try restoreContext.fetch(FetchDescriptor<PlannerTask>()).first)
+    #expect(restored.recurrence == .daily)
+    #expect(restored.recurrenceEndDayKey == "2026-12-31")
+    #expect(restored.excludedDayKeys == ["2026-12-05"])
+    #expect(restored.completedDayKeys == ["2026-12-02", "2026-12-03"])
+    #expect(restored.inboxOrder == 4)
+    #expect(restored.allDayOrder == 2)
+    #expect(abs(restored.createdAt.timeIntervalSince(task.createdAt)) < 1)
+}
+
+@MainActor
+@Test("A backup written before the repeat fields existed still restores")
+func oldBackupStillRestores() throws {
+    let json = """
+    {"appVersion":"1.0","exportedAt":"2026-12-01T08:00:00Z","tasks":[{"id":"\(UUID().uuidString)","title":"old","notes":"","iconName":"checklist","colorToken":"coral","dayKey":"2026-12-01","startMinuteOfDay":480,"durationMinutes":30,"isCompleted":false,"isAllDay":false,"isBookendAnchor":false,"recurrenceRaw":"none","energyImpactRaw":"neutral","alertOffsets":[0],"alertAtEnd":true,"subtasks":[]}]}
+    """
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("struct-old-\(UUID().uuidString).json")
+    try Data(json.utf8).write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    // The container has to outlive its context.
+    let contextContainer2 = try ModelContainerFactory.makeModelContainer(inMemory: true)
+    let context = contextContainer2.mainContext
+    try BackupExportService.restoreBackup(from: url, into: context)
+    let restored = try #require(try context.fetch(FetchDescriptor<PlannerTask>()).first)
+    #expect(restored.title == "old")
+    #expect(restored.excludedDayKeys.isEmpty)
+    #expect(restored.completedDayKeys.isEmpty)
+}
+
+@Test("While dragging, free time opens just far enough for the day to fill the screen")
+func dragOpensToFitTheScreen() {
+    func block(_ start: Int, _ duration: Int) -> TimelineRenderBlock {
+        TimelineLayoutEngine.dayBlocks(
+            from: [PlannerTask(title: "t\(start)", dayKey: "2026-12-16", startMinuteOfDay: start, durationMinutes: duration)],
+            on: DayKeyFormatter.date(from: "2026-12-16")!
+        )[0]
+    }
+    // A quiet day: 14 hours free between two tasks.
+    let quiet = [block(420, 60), block(1320, 30)]
+    let rate = TimelineLayoutEngine.dragPointsPerMinute(blocks: quiet, availableHeight: 700)
+    #expect(rate >= TimelineLayoutEngine.dragGapMinPointsPerMinute)
+    #expect(rate < 1)
+    let open = TimelineLayoutEngine.buildSlots(blocks: quiet, expandedForDrag: true, dragPointsPerMinute: rate)
+    let total = open.reduce(CGFloat(0)) { $0 + $1.height } + TimelineLayoutEngine.slotSpacing * CGFloat(open.count - 1)
+    #expect(total <= 701)
+
+    // A very tall screen never opens past one point per minute; an unknown height keeps full scale.
+    #expect(TimelineLayoutEngine.dragPointsPerMinute(blocks: quiet, availableHeight: 5000) == 1)
+    #expect(TimelineLayoutEngine.dragPointsPerMinute(blocks: quiet, availableHeight: 0) == 1)
+    // A screen too short for the day keeps the minimum, so 5 minutes can still be aimed at.
+    #expect(TimelineLayoutEngine.dragPointsPerMinute(blocks: quiet, availableHeight: 200) == TimelineLayoutEngine.dragGapMinPointsPerMinute)
+}
+
+@Test("The edge scroll starts slow, speeds up toward the edge, and rests in the middle")
+func edgeScrollSpeedGrowsTowardTheEdge() {
+    func speed(_ y: CGFloat) -> CGFloat {
+        SpatialDragCoordinator.edgeScrollSpeed(fingerY: y, viewportMinY: 100, viewportMaxY: 900)
+    }
+    #expect(speed(500) == 0)
+    #expect(speed(810) > 0)
+    #expect(speed(810) < speed(860))
+    #expect(speed(860) < speed(900))
+    #expect(speed(900) == speed(950))
+    #expect(speed(150) < 0)
+    #expect(speed(150) == -speed(850))
+}
+
+@MainActor
+@Test("The edge scroll moves by speed and time, eases in, and stops at the ends")
+func edgeScrollStepsEvenly() {
+    let state = EdgeScrollState()
+    state.start(at: 40)
+    let t0 = Date(timeIntervalSinceReferenceDate: 0)
+    // The first frame only sets the clock.
+    #expect(state.step(now: t0, targetSpeed: 600, maxY: 1000) == nil)
+    let first = state.step(now: t0.addingTimeInterval(1.0 / 60), targetSpeed: 600, maxY: 1000)
+    #expect(first != nil)
+    // Eased in: the first frame covers less than full speed would.
+    #expect((first ?? 0) - 40 < 600.0 / 60)
+    var y = first ?? 0
+    for frame in 2...240 {
+        if let next = state.step(now: t0.addingTimeInterval(Double(frame) / 60), targetSpeed: 600, maxY: 1000) {
+            #expect(next > y)
+            y = next
+        }
+    }
+    #expect(y == 1000)
+    #expect(state.step(now: t0.addingTimeInterval(5), targetSpeed: 600, maxY: 1000) == nil)
+}
+
+@MainActor
+@Test("A new task carried back onto the + is cancelled instead of dropped on the day")
+func newTaskBackOnPlusCancels() {
+    let drag = SpatialDragCoordinator()
+    drag.timelineViewportFrame = CGRect(x: 0, y: 100, width: 400, height: 800)
+    drag.fabTrashFrame = CGRect(x: 320, y: 800, width: 62, height: 62)
+    drag.beginFABDrag(at: CGPoint(x: 350, y: 815))
+    // Still on the + where it started: nothing to cancel yet.
+    #expect(drag.isHoveringPlusHome == false)
+    #expect(drag.currentTarget == .none)
+
+    drag.updateDrag(to: CGPoint(x: 200, y: 500), onSwitchDay: { _ in }, onOpenInbox: {})
+    if case .timeline = drag.currentTarget {} else { Issue.record("Expected a timeline drop target") }
+
+    drag.updateDrag(to: CGPoint(x: 350, y: 830), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.isHoveringPlusHome)
+    #expect(drag.currentTarget == .none)
+    #expect(drag.autoScrollVelocity == 0)
+    let result = drag.endDrag()
+    #expect(result?.1 == DragDropTarget.none)
+    #expect(drag.isHoveringPlusHome == false)
+}
+
+@MainActor
+@Test("A drag let go over nothing is remembered, so the day can scroll back to where it was")
+func dragWithoutDropIsRemembered() {
+    let drag = SpatialDragCoordinator()
+    drag.timelineViewportFrame = CGRect(x: 0, y: 100, width: 400, height: 800)
+    drag.fabTrashFrame = CGRect(x: 320, y: 800, width: 62, height: 62)
+    drag.beginFABDrag(at: CGPoint(x: 350, y: 815))
+    drag.updateDrag(to: CGPoint(x: 200, y: 500), onSwitchDay: { _ in }, onOpenInbox: {})
+    _ = drag.endDrag()
+    #expect(drag.lastDragEndedWithoutDrop == false)
+
+    drag.beginFABDrag(at: CGPoint(x: 350, y: 815))
+    drag.updateDrag(to: CGPoint(x: 200, y: 500), onSwitchDay: { _ in }, onOpenInbox: {})
+    drag.updateDrag(to: CGPoint(x: 350, y: 830), onSwitchDay: { _ in }, onOpenInbox: {})
+    _ = drag.endDrag()
+    #expect(drag.lastDragEndedWithoutDrop)
+}
+
+@MainActor
+@Test("A new task dragged off the + on the Inbox screen can only go to the Inbox")
+func plusDragInInboxStaysInInbox() {
+    let drag = SpatialDragCoordinator()
+    // The timeline's frame is still remembered from when it was last on screen.
+    drag.timelineViewportFrame = CGRect(x: 0, y: 100, width: 400, height: 800)
+    drag.fabTrashFrame = CGRect(x: 320, y: 800, width: 62, height: 62)
+    drag.beginFABDrag(at: CGPoint(x: 350, y: 815), inboxOnly: true)
+    drag.updateDrag(to: CGPoint(x: 200, y: 500), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.currentTarget == .inbox)
+    drag.updateDrag(to: CGPoint(x: 200, y: 880), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.currentTarget == .inbox)
+    #expect(drag.autoScrollVelocity == 0)
+    // Back on the + still cancels.
+    drag.updateDrag(to: CGPoint(x: 350, y: 830), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.currentTarget == .none)
+}
+
+@MainActor
+@Test("A finger held just below the timeline, over the tab bar, still scrolls the day down")
+func dragBelowTimelineStillScrolls() {
+    let drag = SpatialDragCoordinator()
+    drag.timelineViewportFrame = CGRect(x: 0, y: 100, width: 400, height: 800)
+    drag.fabTrashFrame = CGRect(x: 320, y: 880, width: 62, height: 62)
+    drag.beginFABDrag(at: CGPoint(x: 350, y: 900))
+    drag.updateDrag(to: CGPoint(x: 150, y: 600), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.autoScrollVelocity == 0)
+    // 40 points under the timeline's bottom edge.
+    drag.updateDrag(to: CGPoint(x: 150, y: 940), onSwitchDay: { _ in }, onOpenInbox: {})
+    if case .timeline = drag.currentTarget {} else { Issue.record("Expected a timeline drop target") }
+    #expect(drag.autoScrollVelocity == 1)
+    #expect(drag.autoScrollSpeed > 500)
+    // Far below it is no longer the timeline.
+    drag.updateDrag(to: CGPoint(x: 150, y: 1100), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.currentTarget == .none)
+}

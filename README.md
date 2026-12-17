@@ -1,14 +1,14 @@
-# Struct
+# Slotwise
 
-A native iOS day planner, inspired by structured scheduler apps. Struct pulls your calendars and other scheduling information into one place and shows your day as a clear, easy-to-read timeline.
+A native iOS day planner that finds the right slot for each task. Slotwise pulls your calendars and other scheduling information into one place and shows your day as a clear, easy-to-read timeline.
 
 ---
 
 ## Vision
 
-Struct should be **easy to use**, and it should do more than add tasks and display them on a timeline.
+Slotwise should be **easy to use**, and it should do more than add tasks and display them on a timeline.
 
-**Smart scheduling.** When you create a task without a time, Struct should look at the rest of your day and suggest when the task would fit best. That means:
+**Smart scheduling.** When you create a task without a time, Slotwise should look at the rest of your day and suggest when the task would fit best. That means:
 
 - taking into account **your energy and preferences at different times of day**, for example:
   > Say that in the morning a person focuses heavily on performance, the afternoon is pretty chill, and the evening is laid back.
@@ -17,7 +17,7 @@ Struct should be **easy to use**, and it should do more than add tasks and displ
 
 **One place for everything.** Calendars and other scheduling sources should feed straight into the timeline. **Calendar integration still needs to be done properly** (see [Where things stand](#where-things-stand)).
 
-**Email integration (possible later addition).** Struct could spot relevant items in your email and suggest when to prepare for them, for example:
+**Email integration (possible later addition).** Slotwise could spot relevant items in your email and suggest when to prepare for them, for example:
 > There's an email about my university exam next Sunday. Instead of me adding it to my calendar, the app adds it directly and suggests when to schedule preparation.
 
 ---
@@ -28,7 +28,7 @@ Struct should be **easy to use**, and it should do more than add tasks and displ
 |---|---|---|
 | **Visual day timeline** | ✅ Day, week and month views. Drag and drop to reschedule, an all-day strip, an Inbox for unscheduled tasks, and free-time gaps with a "What's free?" prompt. | — |
 | **Easy task entry** | ✅ Task editor with a natural-language parser: typing "gym 6pm 1h tomorrow" fills in the time, duration and day. Icons are suggested from the title. | — |
-| **Calendar integration** | 🟡 **Partial, one-way import only.** Apple Calendar events and Apple Reminders from yesterday through the next two weeks are copied in as tasks when the app opens. | Nothing is written back to Calendar or Reminders. Events deleted in Calendar aren't removed. The two-week window is fixed. Changes aren't picked up live. You can't choose which calendars to include. Reminders completed in Struct don't sync back. |
+| **Calendar integration** | 🟡 **Partial, one-way import only.** Apple Calendar events and Apple Reminders from yesterday through the next two weeks are copied in as tasks when the app opens. | Nothing is written back to Calendar or Reminders. Events deleted in Calendar aren't removed. The two-week window is fixed. Changes aren't picked up live. You can't choose which calendars to include. Reminders completed in Slotwise don't sync back. |
 | **Energy awareness** | 🟡 Each task has a fixed energy rating, from "Deep Recharge" to "Heavy Effort". The app adds up a daily total and warns when you go over a limit. Wake and sleep times are collected during onboarding. | There's no **time-of-day energy profile** (intense mornings, relaxed evenings). Energy is only totalled; it isn't used to make decisions. |
 | **Smart scheduling suggestions** | ❌ Not started. The Replan sheet only offers manual actions for overdue tasks: mark done, move to today, move to Inbox, or delete. | No suggestion of a best day or time for a task, and no recommendation to move or replace other tasks. |
 | **Email integration** | ❌ Not started. | A possible later addition. |
@@ -58,21 +58,21 @@ Struct should be **easy to use**, and it should do more than add tasks and displ
 ## Project layout
 
 ```
-Struct/              The app
+Slotwise/            The app
   Models/            PlannerTask & TaskSubtask (SwiftData)
   Features/          Timeline, Inbox, TaskEditor, Focus, Energy, Replan, Settings, Onboarding, Navigation
   Services/          Timeline layout, calendar import, notifications, title parser, backups, Spotlight
   DesignSystem/      Theme, typography, motion, haptics, glass styling
-StructShared/        Code shared by the app and widgets (snapshot store, intents, Live Activity model)
-StructWidgets/       Widget extension
-StructTests/         Unit tests
+SlotwiseShared/      Code shared by the app and widgets (snapshot store, intents, Live Activity model)
+SlotwiseWidgets/     Widget extension
+SlotwiseTests/       Unit tests
 Support/             Entitlements and the widget Info.plist
 ```
 
 ## Running it
 
-1. Open `Struct.xcodeproj` in Xcode.
-2. Select the **Struct** scheme and an iPhone simulator, then press **Run** (⌘R).
+1. Open `Slotwise.xcodeproj` in Xcode.
+2. Select the **Slotwise** scheme and an iPhone simulator, then press **Run** (⌘R).
 3. Run the tests with **⌘U**.
 
 In debug builds, add the launch argument `-demoTimeline` (Product → Scheme → Edit Scheme → Arguments) to start with sample tasks in memory.
