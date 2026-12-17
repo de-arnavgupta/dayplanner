@@ -62,23 +62,14 @@ struct DayDialDayView: View {
         )
 
         VStack(spacing: 0) {
-            // All-day tasks on the left, and on today the time now on the right.
-            HStack(spacing: 4) {
-                AllDayStripView(
-                    date: date,
-                    allDayTasks: allDayTasks,
-                    dragCoordinator: dragCoordinator,
-                    onTapTask: onTapTask,
-                    onToggleComplete: { toggleCompleted($0, on: dayKey) },
-                    onDropComplete: onDropComplete
-                )
-
-                if calendar.isDateInToday(date) {
-                    DayClock()
-                        .padding(.trailing, 20)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            AllDayStripView(
+                date: date,
+                allDayTasks: allDayTasks,
+                dragCoordinator: dragCoordinator,
+                onTapTask: onTapTask,
+                onToggleComplete: { toggleCompleted($0, on: dayKey) },
+                onDropComplete: onDropComplete
+            )
 
             // One clock for the day: twice a minute is often enough for color to keep pace.
             TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -90,6 +81,15 @@ struct DayDialDayView: View {
                         dial(blocks, tasksByID: tasksByID, window: window, relation: relation, nowSecond: nowSecond)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4)
+                            // The time now sits in the corner the circle leaves empty, on today
+                            // only: it belongs to the dial, and takes no row of its own.
+                            .overlay(alignment: .topTrailing) {
+                                if relation == .today {
+                                    DayClock()
+                                        .fixedSize()
+                                        .padding(.trailing, 8)
+                                }
+                            }
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets())
                     }

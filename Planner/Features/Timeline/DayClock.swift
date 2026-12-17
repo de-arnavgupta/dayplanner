@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The time now, to the second, in the system's rounded numerals: hours and minutes large, seconds
-/// smaller beside them. It is shown on today only, where it says how far round the dial the day
-/// has got.
+/// smaller beside them. It sits in the corner above the day dial on today only, where it says how
+/// far round the dial the day has got.
 ///
 /// The digits change without moving. A clock that rolled or faded every second would be motion
 /// nobody asked for, in the corner of the eye for as long as the screen is open.
@@ -13,7 +13,7 @@ struct DayClock: View {
 
         TimelineView(.periodic(from: start, by: 1)) { context in
             Text(Self.text(for: context.date))
-                .font(.system(.title, design: .rounded, weight: .medium))
+                .font(.system(.title2, design: .rounded, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(PlannerTheme.inkPrimary)
                 .lineLimit(1)
@@ -29,7 +29,7 @@ struct DayClock: View {
     /// smaller and quieter than the hours and minutes.
     static func text(for date: Date, locale: Locale = .autoupdatingCurrent) -> AttributedString {
         var text = date.formatted(.dateTime.hour().minute().second().locale(locale).attributedStyle)
-        let small = Font.system(.title3, design: .rounded, weight: .medium).monospacedDigit()
+        let small = Font.system(.callout, design: .rounded, weight: .medium).monospacedDigit()
 
         for (field, range) in text.runs[\.dateField] {
             guard field == .second || field == .amPM else { continue }
