@@ -1419,26 +1419,29 @@ func dayMarkersAreOnEveryDay() throws {
 @Suite("Day dial scale")
 struct DayDialScaleTests {
     @Test func anEmptyDayIsAnHonestClock() {
-        let scale = DayDialScale(tasks: [], floorMinutes: 64)
+        let scale = DayDialScale.resting(tasks: [])
         #expect(abs(scale.angle(at: 0)) < 0.001)
         #expect(abs(scale.angle(at: 360) - 90) < 0.001)
         #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
         #expect(abs(scale.minute(at: 180) - 720) < 0.001)
     }
 
-    @Test func aBriefTaskIsGivenTheFloorAndFreeTimePaysForIt() {
-        // 15 minutes at 10:00, drawn with the room of 64.
-        let scale = DayDialScale(tasks: [(start: 600, end: 615)], floorMinutes: 64)
-        let span = scale.angle(at: 615) - scale.angle(at: 600)
-        #expect(abs(span - 64.0 / 1440 * 360) < 0.001)
-        // The day still closes the circle, and free time is a little smaller than true.
-        #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
+    @Test func atRestTasksAreLargerThanTrueAndLongBlanksAreSqueezed() {
+        // 15 minutes at 10:00 and two hours at 14:00.
+        let scale = DayDialScale.resting(tasks: [(start: 600, end: 615), (start: 840, end: 960)])
+        let brief = scale.angle(at: 615) - scale.angle(at: 600)
+        let long = scale.angle(at: 960) - scale.angle(at: 840)
+        // The brief task has at least the room of 64 minutes, and the long one more than its own.
+        #expect(brief >= 64.0 / 1440 * 360)
+        #expect(long > 120.0 / 1440 * 360)
+        #expect(long > brief)
+        // The ten empty hours before the first task are drawn smaller than true.
         #expect(scale.angle(at: 600) < 600.0 / 1440 * 360)
+        #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
     }
 
-    @Test func aLongTaskKeepsItsTrueSizeAndTheScaleReadsBothWays() {
-        let scale = DayDialScale(tasks: [(start: 540, end: 660), (start: 700, end: 710)], floorMinutes: 64)
-        #expect(abs(scale.angle(at: 660) - scale.angle(at: 540) - 30) < 0.001)
+    @Test func theScaleReadsBothWays() {
+        let scale = DayDialScale.resting(tasks: [(start: 540, end: 660), (start: 700, end: 710)])
         for minute in stride(from: 0.0, through: 1440, by: 35) {
             #expect(abs(scale.minute(at: scale.angle(at: minute)) - minute) < 0.001)
         }
@@ -1447,8 +1450,34 @@ struct DayDialScaleTests {
     @Test func aDayTooFullStillClosesTheCircle() {
         // Forty-eight 10-minute tasks, one every half hour: the floors alone would overfill the day.
         let tasks = (0..<48).map { (start: Double($0) * 30, end: Double($0) * 30 + 10) }
-        let scale = DayDialScale(tasks: tasks, floorMinutes: 64)
-        #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
-        #expect(scale.angle(at: 30) > scale.angle(at: 10))
+        for scale in [DayDialScale.resting(tasks: tasks), DayDialScale.moving(tasks: tasks)] {
+            #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
+            #expect(scale.angle(at: 30) > scale.angle(at: 10))
+        }
+    }
+
+    @Test func whileMovingEveryTaskIsTheSameSmallSizeAndBlankTimeGrows() {
+        let tasks = [(start: 540.0, end: 660.0), (start: 700.0, end: 715.0)]
+        let resting = DayDialScale.resting(tasks: tasks)
+        let moving = DayDialScale.moving(tasks: tasks)
+        let long = moving.angle(at: 660) - moving.angle(at: 540)
+        let brief = moving.angle(at: 715) - moving.angle(at: 700)
+        #expect(abs(long - brief) < 0.001)
+        #expect(abs(long - 15) < 0.001)
+        // The empty 40 minutes between them has more room than it had at rest.
+        #expect(moving.angle(at: 700) - moving.angle(at: 660) > resting.angle(at: 700) - resting.angle(at: 660))
+    }
+
+    @Test func theMovingLayoutKeepsThePinnedMinuteWhereItWas() {
+        let others = [(start: 540.0, end: 660.0), (start: 1080.0, end: 1140.0)]
+        // A task picked up at 15:00, which the resting layout had drawn at 231 degrees.
+        let moving = DayDialScale.moving(tasks: others, pin: (minute: 900, degrees: 231))
+        #expect(abs(moving.angle(at: 900) - 231) < 0.001)
+        #expect(abs(moving.angle(at: 1440) - 360) < 0.001)
+        #expect(abs(moving.minute(at: 231) - 900) < 0.001)
+        // Pinned inside another task, it still closes the circle and keeps the order of the day.
+        let inside = DayDialScale.moving(tasks: others, pin: (minute: 600, degrees: 140))
+        #expect(abs(inside.angle(at: 1440) - 360) < 0.001)
+        #expect(inside.angle(at: 660) > inside.angle(at: 540))
     }
 }
