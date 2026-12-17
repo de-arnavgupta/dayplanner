@@ -25,7 +25,8 @@ struct StructTabBar: View {
         }
         .padding(4)
         .frame(height: Self.height)
-        .adaptiveGlass(in: Capsule())
+        // Interactive glass: the bar answers a touch with the system's own highlight and flex.
+        .adaptiveGlass(in: Capsule(), interactive: true)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isTabBar)
         .structFeedback(trigger: selection)

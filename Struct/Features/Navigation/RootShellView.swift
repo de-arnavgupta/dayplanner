@@ -849,10 +849,12 @@ struct RootShellView: View {
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     }
                 }
-                // Content scrolls under the glass bar and stayed readable through it, colliding with
-                // the tab labels. It now fades into the page colour before it gets there.
+                // Before Liquid Glass the bar is a thin material, and content scrolling under it stayed
+                // readable and collided with the tab labels, so it fades into the page colour first.
+                // With Liquid Glass there is no fade: the glass needs the content behind it to
+                // refract and blur, and over a flat page colour it only looked like a gray capsule.
                 .background(alignment: .bottom) {
-                    if !isKeyboardVisible {
+                    if !hasLiquidGlass, !isKeyboardVisible {
                         LinearGradient(
                             stops: [
                                 .init(color: StructTheme.paperCanvas.opacity(0), location: 0),
@@ -877,6 +879,11 @@ struct RootShellView: View {
                 }
             }
         }
+    }
+
+    private var hasLiquidGlass: Bool {
+        if #available(iOS 26.0, *) { return true }
+        return false
     }
 
     /// After the editor closes, show the day a task was just saved to if it's not the one on screen,
