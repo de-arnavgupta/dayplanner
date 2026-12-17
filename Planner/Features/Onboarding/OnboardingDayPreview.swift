@@ -4,6 +4,9 @@ import SwiftUI
 /// first pill takes its color as its task passes, and the second fills part of the way. That is
 /// how the dial is read, shown once. The faint stretch of the line follows the wake-up and bedtime,
 /// and a calendar event joins the day once the calendar is switched on.
+///
+/// The sample tasks can be held and glided round the circle, so the one gesture the dial has can be
+/// tried before there is anything real to move.
 struct OnboardingDayPreview: View, Animatable {
     var elapsed: Double
     var wakeMinute: Int
@@ -20,6 +23,8 @@ struct OnboardingDayPreview: View, Animatable {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Where each sample task was glided to, as minutes after midnight.
+    @State private var movedStarts: [String: Int] = [:]
 
     private struct Sample {
         let id: String
@@ -35,6 +40,7 @@ struct OnboardingDayPreview: View, Animatable {
         Sample(id: "walk", title: "Morning walk", symbol: "figure.walk", color: .sage, offset: 30, length: 45),
         Sample(id: "work", title: "Deep work", symbol: "laptopcomputer", color: .sky, offset: 120, length: 120),
         Sample(id: "lunch", title: "Lunch", symbol: "fork.knife", color: .peach, offset: 300, length: 60),
+        Sample(id: "call", title: "Call home", symbol: "phone.fill", color: .lavender, offset: 450, length: 15),
         Sample(id: "gym", title: "Gym", symbol: "dumbbell.fill", color: .coral, offset: 630, length: 60)
     ]
 
@@ -44,9 +50,13 @@ struct OnboardingDayPreview: View, Animatable {
         return Double(wakeMinute) + rest * max(0, min(1, elapsed))
     }
 
+    private func start(of sample: Sample) -> Int {
+        movedStarts[sample.id] ?? wakeMinute + sample.offset
+    }
+
     private var pills: [DayDialPill] {
         Self.samples.map { sample in
-            let start = wakeMinute + sample.offset
+            let start = start(of: sample)
             let end = start + sample.length
             let style = TaskColorStyle(token: sample.color.rawValue)
             let state: DayDialPill.State =
@@ -63,26 +73,36 @@ struct OnboardingDayPreview: View, Animatable {
                 state: state
             )
         }
+        .laidInLanes()
     }
 
     private var bands: [DayDialBand] {
         guard showsCalendarEvent else { return [] }
-        return [DayDialBand(id: "event", startMinute: wakeMinute + 420, endMinute: wakeMinute + 510, color: Color(.systemRed))]
+        return [DayDialBand(id: "event", startMinute: wakeMinute + 510, endMinute: wakeMinute + 600, color: Color(.systemRed))]
     }
 
     var body: some View {
-        let running = Self.samples.first { sample in
-            nowMinute > Double(wakeMinute + sample.offset) && nowMinute < Double(wakeMinute + sample.offset + sample.length)
+        let byStart = Self.samples.sorted { start(of: $0) < start(of: $1) }
+        let running = byStart.first { sample in
+            nowMinute > Double(start(of: sample)) && nowMinute < Double(start(of: sample) + sample.length)
         }
-        let next = Self.samples.first { Double(wakeMinute + $0.offset) >= nowMinute }
+        let next = byStart.first { Double(start(of: $0)) >= nowMinute }
 
-        DayDial(pills: pills, bands: bands, wakeMinute: wakeMinute, sleepMinute: sleepMinute) {
+        DayDial(
+            pills: pills,
+            bands: bands,
+            wakeMinute: wakeMinute,
+            sleepMinute: sleepMinute,
+            onMove: { id, startMinute in movedStarts[id] = startMinute }
+        ) { move in
+            let moving = move.flatMap { move in Self.samples.first { $0.id == move.id } }
+
             VStack(spacing: 2) {
-                Text(running == nil ? "Free" : "Now")
+                Text(moving != nil ? "Move to" : running == nil ? "Next" : "Now")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(PlannerTheme.inkSecondary)
 
-                Text((running ?? next)?.title ?? "")
+                Text((moving ?? running ?? next)?.title ?? "")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
@@ -90,21 +110,25 @@ struct OnboardingDayPreview: View, Animatable {
                     .multilineTextAlignment(.center)
 
                 HStack(spacing: 4) {
-                    if showsAlerts {
+                    if showsAlerts, moving == nil {
                         Image(systemName: "bell.fill")
                             .font(.caption2)
                             .transition(.scale.combined(with: .opacity))
                     }
-                    if let running {
-                        Text("until \(DayKeyFormatter.formatTime(minuteOfDay: (wakeMinute + running.offset + running.length) % 1440))")
+                    if let move, let moving {
+                        Text(DayKeyFormatter.formatTimeRange(startMinute: move.startMinute, durationMinutes: moving.length))
+                    } else if let running {
+                        Text("until \(DayKeyFormatter.formatTime(minuteOfDay: (start(of: running) + running.length) % 1440))")
                     } else if let next {
-                        Text("at \(DayKeyFormatter.formatTime(minuteOfDay: (wakeMinute + next.offset) % 1440))")
+                        Text("at \(DayKeyFormatter.formatTime(minuteOfDay: start(of: next) % 1440))")
                     }
                 }
                 .font(.subheadline)
                 .fontDesign(.rounded)
                 .monospacedDigit()
                 .foregroundStyle(PlannerTheme.inkSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             }
         }
         .frame(maxWidth: .infinity)
@@ -112,7 +136,7 @@ struct OnboardingDayPreview: View, Animatable {
         .animation(reduceMotion ? nil : .smooth, value: showsAlerts)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "A sample day on a 24-hour circle. Awake from \(DayKeyFormatter.formatTime(minuteOfDay: wakeMinute)) to \(DayKeyFormatter.formatTime(minuteOfDay: sleepMinute % 1440)). A morning walk is done, deep work is under way, and lunch and the gym are still ahead\(showsCalendarEvent ? ", with a calendar event in the afternoon" : "")."
+            "A sample day on a 24-hour circle. Awake from \(DayKeyFormatter.formatTime(minuteOfDay: wakeMinute)) to \(DayKeyFormatter.formatTime(minuteOfDay: sleepMinute % 1440)). A morning walk is done, deep work is under way, and lunch, a call and the gym are still ahead\(showsCalendarEvent ? ", with a calendar event in the afternoon" : "")."
         )
     }
 }

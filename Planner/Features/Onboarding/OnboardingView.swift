@@ -22,7 +22,7 @@ struct OnboardingView: View {
 
         var message: String {
             switch self {
-            case .welcome: "The line is 24 hours, with midnight at the top. Each task is a pill on it: gray while it is still ahead, in color once it is under way or done."
+            case .welcome: "The line is 24 hours, with midnight at the top. A task is a pill on it, gray until it happens and in color after. Hold one and glide it round the circle to move it."
             case .day: "The line is fainter between Bedtime and Wake Up."
             case .connect: "Both are optional, and both can be changed later in Settings."
             }

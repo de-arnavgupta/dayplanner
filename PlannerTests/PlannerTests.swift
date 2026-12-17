@@ -1415,3 +1415,40 @@ func dayMarkersAreOnEveryDay() throws {
     context.insert(errand)
     #expect(errand.dayKey(afterDropOn: key(nextMonday), calendar: calendar) == key(nextMonday))
 }
+
+@Suite("Day dial scale")
+struct DayDialScaleTests {
+    @Test func anEmptyDayIsAnHonestClock() {
+        let scale = DayDialScale(tasks: [], floorMinutes: 64)
+        #expect(abs(scale.angle(at: 0)) < 0.001)
+        #expect(abs(scale.angle(at: 360) - 90) < 0.001)
+        #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
+        #expect(abs(scale.minute(at: 180) - 720) < 0.001)
+    }
+
+    @Test func aBriefTaskIsGivenTheFloorAndFreeTimePaysForIt() {
+        // 15 minutes at 10:00, drawn with the room of 64.
+        let scale = DayDialScale(tasks: [(start: 600, end: 615)], floorMinutes: 64)
+        let span = scale.angle(at: 615) - scale.angle(at: 600)
+        #expect(abs(span - 64.0 / 1440 * 360) < 0.001)
+        // The day still closes the circle, and free time is a little smaller than true.
+        #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
+        #expect(scale.angle(at: 600) < 600.0 / 1440 * 360)
+    }
+
+    @Test func aLongTaskKeepsItsTrueSizeAndTheScaleReadsBothWays() {
+        let scale = DayDialScale(tasks: [(start: 540, end: 660), (start: 700, end: 710)], floorMinutes: 64)
+        #expect(abs(scale.angle(at: 660) - scale.angle(at: 540) - 30) < 0.001)
+        for minute in stride(from: 0.0, through: 1440, by: 35) {
+            #expect(abs(scale.minute(at: scale.angle(at: minute)) - minute) < 0.001)
+        }
+    }
+
+    @Test func aDayTooFullStillClosesTheCircle() {
+        // Forty-eight 10-minute tasks, one every half hour: the floors alone would overfill the day.
+        let tasks = (0..<48).map { (start: Double($0) * 30, end: Double($0) * 30 + 10) }
+        let scale = DayDialScale(tasks: tasks, floorMinutes: 64)
+        #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
+        #expect(scale.angle(at: 30) > scale.angle(at: 10))
+    }
+}
