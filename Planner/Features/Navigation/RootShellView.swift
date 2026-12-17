@@ -65,6 +65,8 @@ struct RootShellView: View {
     @State private var showSettings = false
     /// Where the Now bar's + is on screen.
     @State private var plusFrame = CGRect.zero
+    /// The present minute, so the Now bar comes and goes as tasks start and end.
+    @State private var nowTick = Date()
     /// Bottom safe-area inset inside a tab (includes the system tab bar) and at the root (home indicator only).
     /// The floating + row sits just above the tab bar using the difference.
     @State private var rootBottomInset: CGFloat = 0
@@ -318,14 +320,14 @@ struct RootShellView: View {
                     }
                 }
                 .animation(reduceMotion ? nil : PlannerMotion.snappy, value: showsInbox)
-                .nowBarBelow(on: !hasLiquidGlass) { nowBar }
+                .nowBarBelow(on: !hasLiquidGlass && showsNowBar) { nowBar }
             }
 
             Tab(RootTab.week.title, systemImage: RootTab.week.iconName, value: RootTab.week) {
                 NavigationStack {
                     weekWorkspace
                 }
-                .nowBarBelow(on: !hasLiquidGlass) { nowBar }
+                .nowBarBelow(on: !hasLiquidGlass && showsNowBar) { nowBar }
             }
 
             Tab(RootTab.inbox.title, systemImage: RootTab.inbox.iconName, value: RootTab.inbox) {
@@ -339,18 +341,37 @@ struct RootShellView: View {
                             .transition(.opacity)
                     }
                 }
-                .nowBarBelow(on: !hasLiquidGlass) { nowBar }
+                .nowBarBelow(on: !hasLiquidGlass && showsNowBar) { nowBar }
             }
         }
 
         return Group {
-            if #available(iOS 26.0, *) {
-                // The system's own slot above the tab bar, as Music's mini player uses.
+            if #available(iOS 26.1, *) {
+                // The system's own slot above the tab bar, as Music's mini player uses, there only
+                // while it has something to say.
+                tabs.tabViewBottomAccessory(isEnabled: showsNowBar) { nowBar }
+            } else if #available(iOS 26.0, *) {
+                // iOS 26.0 cannot take the slot away; it stays, empty when there is nothing on.
                 tabs.tabViewBottomAccessory { nowBar }
             } else {
                 tabs
             }
         }
+        .task {
+            // Tasks start and end on the minute; checking twice a minute keeps the bar in step.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                nowTick = Date()
+            }
+        }
+    }
+
+    /// The bar above the tabs is shown while a task is under way, after a change (with Undo), and
+    /// while something is carried (as the place to drop it on the other screen).
+    private var showsNowBar: Bool {
+        dragCoordinator.isDragging
+            || UndoCenter.shared.entry != nil
+            || !NowBar.underWay(in: allTasks, at: nowTick).isEmpty
     }
 
     /// The strip above the tab bar: what is on now, and the +.
@@ -359,7 +380,6 @@ struct RootShellView: View {
             allTasks: allTasks,
             selectedTab: displayedTab,
             dragCoordinator: dragCoordinator,
-            onAdd: createTaskFromPlus,
             onFocus: { task in
                 AudioHapticEngine.shared.playSelectionTick()
                 focusedTaskID = task.id
@@ -369,32 +389,53 @@ struct RootShellView: View {
                     UndoCenter.shared.undo(in: modelContext)
                 }
                 AudioHapticEngine.shared.playSelectionTick()
-            },
-            onPlusDrag: { location in
-                fabDragStarted = true
-                if !dragCoordinator.isDragging {
-                    // Carried back onto the +, the new task is put away.
-                    dragCoordinator.fabTrashFrame = plusFrame
-                    dragCoordinator.beginFABDrag(at: location, inboxOnly: displayedTab == .inbox)
-                } else {
-                    dragCoordinator.updateDrag(to: location, onSwitchDay: switchDayDuringDrag, onOpenInbox: {})
-                }
-            },
-            onPlusDragEnded: {
-                if dragCoordinator.isDragging, let result = dragCoordinator.endDrag() {
-                    handleDropResult(result)
-                } else {
-                    dragCoordinator.cancelDrag()
-                }
-                dragCoordinator.fabTrashFrame = .zero
-                // The button may report its tap just after this; let it see the flag first.
-                Task {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    fabDragStarted = false
-                }
-            },
-            onPlusFrame: { plusFrame = $0 }
+            }
         )
+    }
+
+    /// The + in the top bar, beside •••, as Calendar has it. A tap opens the add sheet; held and
+    /// dragged, it carries a new task onto the circle (to the time it is let go at) or onto the bar
+    /// above the tabs (to the Inbox). Carried back onto itself, the new task is put away.
+    private var addButton: some View {
+        // A plain symbol rather than a Button: a toolbar Button's glass keeps the finger for its own
+        // stretch and a drag on it never arrives. The look, size and VoiceOver role stay a button's.
+        Image(systemName: "plus")
+            .font(.body.weight(.medium))
+            .foregroundStyle(TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable())
+            .frame(width: 44, height: 44)
+            .contentShape(.rect)
+            .onTapGesture(perform: createTaskFromPlus)
+            .accessibilityElement()
+            .accessibilityLabel("Add Task")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { createTaskFromPlus() }
+            .highPriorityGesture(
+            DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                .onChanged { value in
+                    fabDragStarted = true
+                    if !dragCoordinator.isDragging {
+                        dragCoordinator.fabTrashFrame = plusFrame
+                        dragCoordinator.beginFABDrag(at: value.location, inboxOnly: displayedTab == .inbox)
+                    } else {
+                        dragCoordinator.updateDrag(to: value.location, onSwitchDay: switchDayDuringDrag, onOpenInbox: {})
+                    }
+                }
+                .onEnded { _ in
+                    if dragCoordinator.isDragging, let result = dragCoordinator.endDrag() {
+                        handleDropResult(result)
+                    } else {
+                        dragCoordinator.cancelDrag()
+                    }
+                    dragCoordinator.fabTrashFrame = .zero
+                    // The button may report its tap just after this; let it see the flag first.
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        fabDragStarted = false
+                    }
+                }
+        )
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { plusFrame = $0 }
+        .accessibilityHint("Or drag it onto the circle to start a task at that time.")
     }
 
     /// The Week tab: seven days side by side. Tapping a day opens it on Today.
@@ -434,6 +475,7 @@ struct RootShellView: View {
         } else {
             ToolbarItem(placement: .topBarLeading) { weekTitle }
         }
+        ToolbarItem(placement: .topBarTrailing) { addButton }
         ToolbarItem(placement: .topBarTrailing) { moreMenu }
     }
 
@@ -678,6 +720,7 @@ struct RootShellView: View {
             }
         }
 
+        ToolbarItem(placement: .topBarTrailing) { addButton }
         ToolbarItem(placement: .topBarTrailing) { moreMenu }
     }
 

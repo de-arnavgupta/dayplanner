@@ -33,6 +33,10 @@ struct DragGhostOverlay: View {
             return DropLabel(text: "Release to Cancel", color: PlannerTheme.energyNeutral)
         }
         // Holding over a tab opens that screen; that outranks the remaining targets.
+        // The + over the bar opens nothing: it adds to the Inbox when let go.
+        if dragCoordinator.isHoveringInboxTab, dragCoordinator.payload == .creatingFromFAB {
+            return DropLabel(text: "Add to Inbox", color: accent)
+        }
         if dragCoordinator.isHoveringTimelineTab || dragCoordinator.isHoveringInboxTab {
             return DropLabel(text: dragCoordinator.isHoveringInboxTab ? "Opening Inbox…" : "Opening Today…", color: accent)
         }

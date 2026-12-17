@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// The strip above the tab bar, on every tab: the mini player of the day. It says what is under
-/// way at this moment and how long is left, whatever day the page shows, with the + at its end.
-/// It shows nothing ahead: the next task is on the dial. After a change it says what
-/// changed, with Undo. While a task is carried, it becomes the place to drop it on the other
-/// screen: the Inbox from Today, Today from the Inbox.
+/// The strip above the tab bar: the mini player of the day. Like Music's, it is there only while
+/// something is playing: a task under way at this moment (whatever day the page shows), a change
+/// just made (with Undo), or a task being carried, when it becomes the place to drop it on the
+/// other screen. With nothing to say it is not shown; the + lives in the top bar.
 ///
 /// On iOS 26 and later it is the tab view's bottom accessory, so the system draws its glass,
 /// shrinks it beside the tab bar when the bar is minimised, and moves it with the keyboard.
@@ -12,17 +11,17 @@ struct NowBar: View {
     let allTasks: [PlannerTask]
     let selectedTab: RootTab
     let dragCoordinator: SpatialDragCoordinator
-    /// The + was tapped.
-    let onAdd: () -> Void
     /// A running task was tapped: open Focus for it.
     let onFocus: (PlannerTask) -> Void
     let onUndo: () -> Void
-    /// The + is being dragged, to the given place on screen.
-    let onPlusDrag: (CGPoint) -> Void
-    /// The + was let go after a drag.
-    let onPlusDragEnded: () -> Void
-    /// Where the + is on screen.
-    let onPlusFrame: (CGRect) -> Void
+
+    /// The tasks under way at this moment, the one ending soonest first.
+    static func underWay(in tasks: [PlannerTask], at now: Date) -> [TimelineRenderBlock] {
+        let minute = DayKeyFormatter.minuteOfDay(from: now)
+        return TimelineLayoutEngine.dayBlocks(from: tasks, on: now)
+            .filter { !$0.isBookendAnchor && !$0.isCompleted && $0.startMinute <= minute && minute < $0.endMinute }
+            .sorted { ($0.endMinute, $0.startMinute) < ($1.endMinute, $1.startMinute) }
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var preferences: AppPreferences { .shared }
@@ -30,8 +29,7 @@ struct NowBar: View {
     var body: some View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
-        HStack(spacing: 10) {
-            Group {
+        Group {
                 if dragCoordinator.isDragging {
                     dropTarget(accent: accent)
                 } else if let entry = UndoCenter.shared.entry {
@@ -43,32 +41,8 @@ struct NowBar: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button(action: onAdd) {
-                Image(systemName: "plus")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(accent, in: .circle)
-                    // The touch area is the 44 pt Apple asks for; the disc inside is smaller so
-                    // the bar stays slim.
-                    .frame(width: 44, height: 44)
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.pressScale(0.9))
-            // Held and dragged, the + carries a new task onto the dial, to the time it is let go at.
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 10, coordinateSpace: .global)
-                    .onChanged { onPlusDrag($0.location) }
-                    .onEnded { _ in onPlusDragEnded() }
-            )
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onPlusFrame($0) }
-            .accessibilityLabel("Add Task")
-            .accessibilityHint("Or drag it onto the circle to start a task at that time, or onto this bar to add it to the Inbox.")
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 4)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.horizontal, 16)
         .animation(reduceMotion ? nil : PlannerMotion.snappy, value: dragCoordinator.isDragging)
         .animation(reduceMotion ? nil : PlannerMotion.snappy, value: UndoCenter.shared.entry?.id)
     }
@@ -78,10 +52,7 @@ struct NowBar: View {
     @ViewBuilder
     private func nowLine(at now: Date) -> some View {
         let minute = DayKeyFormatter.minuteOfDay(from: now)
-        // Every task under way, the one ending soonest first.
-        let running = TimelineLayoutEngine.dayBlocks(from: allTasks, on: now)
-            .filter { !$0.isBookendAnchor && !$0.isCompleted && $0.startMinute <= minute && minute < $0.endMinute }
-            .sorted { ($0.endMinute, $0.startMinute) < ($1.endMinute, $1.startMinute) }
+        let running = Self.underWay(in: allTasks, at: now)
         let tasksByID = Dictionary(allTasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         if let first = running.first, let task = tasksByID[first.taskID] {
@@ -131,11 +102,6 @@ struct NowBar: View {
                         }
                     }
             }
-        } else {
-            Text("Nothing under way")
-                .font(.subheadline)
-                .foregroundStyle(PlannerTheme.inkSecondary)
-                .lineLimit(1)
         }
     }
 

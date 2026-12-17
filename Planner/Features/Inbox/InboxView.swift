@@ -138,14 +138,12 @@ struct InboxView: View {
             }
 
             .toolbar {
-                // On iPhone the floating + button already creates Inbox tasks here; one "+" per screen.
-                if horizontalSizeClass == .regular {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            onCreateInboxTask()
-                        } label: {
-                            Label("New Inbox Task", systemImage: "plus")
-                        }
+                // The + in the top bar, as on Today and Week: here it adds to the Inbox.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        onCreateInboxTask()
+                    } label: {
+                        Label("New Inbox Task", systemImage: "plus")
                     }
                 }
             }
