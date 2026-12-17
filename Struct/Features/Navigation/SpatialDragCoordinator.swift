@@ -35,24 +35,8 @@ enum DragDropTarget: Equatable {
     case inbox
     case trash
     case dayChip(dayKey: String)
-    case nestAsSubtask(parentTaskID: UUID, parentTitle: String)
     /// The Inbox's Completed box: marks an Inbox task done.
     case completeInboxTask
-}
-
-/// A card a held drag can drop into, as a subtask.
-struct NestCandidate: Equatable {
-    let frame: CGRect
-    let title: String
-}
-
-/// A task that was just dropped into another, flying from where it was let go into its new card.
-struct NestLanding: Equatable, Identifiable {
-    let id = UUID()
-    let from: CGPoint
-    let to: CGPoint
-    let iconName: String
-    let colorToken: String
 }
 
 /// Which side of the waking day a task falls outside: before wake-up or after bedtime.
@@ -75,18 +59,13 @@ final class SpatialDragCoordinator {
         set {
             guard newValue != _currentTarget else { return }
             withMutation(keyPath: \.currentTarget) { _currentTarget = newValue }
-            var nestID: UUID?
-            if case .nestAsSubtask(let parentID, _) = newValue { nestID = parentID }
-            if nestID != nestTargetTaskID { nestTargetTaskID = nestID }
         }
     }
-    /// The task a drop would nest under as a subtask. Separate from `currentTarget` so the timeline's
-    /// rows only update when this changes, not on every 5-minute step of a drag.
-    private(set) var nestTargetTaskID: UUID?
     var isHoveringTrash = false
     /// A new task dragged off the + and brought back onto it: letting go there adds nothing.
     var isHoveringPlusHome = false
     @ObservationIgnored private var hasLeftPlusHome = false
+    @ObservationIgnored private var isFABDragInboxOnly = false
     /// True when the last drag was let go over nothing (or cancelled on the +). The timeline then
     /// goes back to where it was scrolled before the drag instead of staying where the drag left it.
     @ObservationIgnored private(set) var lastDragEndedWithoutDrop = false
@@ -119,18 +98,6 @@ final class SpatialDragCoordinator {
     /// An Inbox drag is resting on the Timeline tab, about to open it.
     var isHoveringTimelineTab = false
     var dayChipFrames: [String: CGRect] = [:]
-    /// Cards a dragged task could drop into, reported by the cards themselves. Read only here, so
-    /// updating them while the timeline scrolls doesn't re-render anything.
-    @ObservationIgnored var nestCandidateFrames: [UUID: NestCandidate] = [:]
-    /// Where the target card shows its "this is where it goes" row, for the drop to fly into.
-    @ObservationIgnored var nestPreviewFrame: CGRect = .zero
-    /// The ghost of a task that was just dropped into another, while it flies into place.
-    var landing: NestLanding?
-    /// Where the floating ghost was when the last drag ended.
-    @ObservationIgnored private(set) var lastGhostLocation: CGPoint = .zero
-    /// The target card's preview row when the last drag ended, for the drop to fly into.
-    @ObservationIgnored private(set) var lastNestPreviewFrame: CGRect = .zero
-
     // Scroll geometry & current day slots updated by TimelineDayView
     var timelineScrollOffsetY: CGFloat = 0
     var timelineContentTopPadding: CGFloat = 12
@@ -171,15 +138,6 @@ final class SpatialDragCoordinator {
     private var dayHoverTask: Task<Void, Never>?
     private var inboxTabHoverTask: Task<Void, Never>?
     private var timelineTabHoverTask: Task<Void, Never>?
-    /// Holding still over a card for this long switches the drop from "move to this time" to "put it
-    /// inside this task", like hovering an app over another to make a folder.
-    static let nestHoldDelay: Duration = .milliseconds(400)
-    /// How far the finger can drift while holding before the hold starts over.
-    static let nestHoldTolerance: CGFloat = 14
-    @ObservationIgnored private var nestHoldTask: Task<Void, Never>?
-    @ObservationIgnored private var nestHoldCandidateID: UUID?
-    @ObservationIgnored private var nestHoldAnchor: CGPoint?
-
     var isDragging: Bool { payload != nil }
 
     /// The drag ghost is drawn this far above the finger so the finger never hides it.
@@ -218,26 +176,11 @@ final class SpatialDragCoordinator {
         if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
     }
 
-    func canNestIntoTask(id: UUID, durationMinutes: Int, isBookendAnchor: Bool) -> Bool {
-        guard isDraggingExistingTask,
-              let draggedID = draggedTaskID,
-              let draggedDuration = draggedTaskDurationMinutes else {
-            return false
-        }
-        return TaskNesting.canNest(
-            childID: draggedID,
-            childDuration: draggedDuration,
-            parentID: id,
-            parentDuration: durationMinutes,
-            parentIsBookend: isBookendAnchor
-        )
-    }
 
-    /// True once a hold over a card has switched the drop to "put it inside".
-    var isNestArmed: Bool { nestTargetTaskID != nil }
-
-    func beginFABDrag(at location: CGPoint) {
+    /// `inboxOnly`: the drag started on the Inbox screen, where a new task can only go to the Inbox.
+    func beginFABDrag(at location: CGPoint, inboxOnly: Bool = false) {
         payload = .creatingFromFAB
+        isFABDragInboxOnly = inboxOnly
         hasLeftPlusHome = false
         dragLocation = location
         lastSnappedMinute = nil
@@ -274,9 +217,11 @@ final class SpatialDragCoordinator {
     /// The minute under the finger in the given layout, to keep it under the finger when the layout
     /// changes size around a drag (free time opening up or closing again).
     func minuteUnderFinger(in slots: [TimelineSlot]) -> Double? {
-        guard timelineViewportFrame.contains(dragLocation), !slots.isEmpty else { return nil }
+        // A finger below the timeline (over the tab bar) counts as on its last visible line.
+        let y = min(dragLocation.y, timelineViewportFrame.maxY - 1)
+        guard timelineViewportFrame.contains(CGPoint(x: dragLocation.x, y: y)), !slots.isEmpty else { return nil }
         return Double(TimelineLayoutEngine.snappedMinuteOfDay(
-            forLocalY: timelineLocalY(forGlobalY: dragLocation.y), in: slots, stepMinutes: 1
+            forLocalY: timelineLocalY(forGlobalY: y), in: slots, stepMinutes: 1
         ))
     }
 
@@ -330,8 +275,6 @@ final class SpatialDragCoordinator {
     }
 
     func endDrag() -> (ActiveDragPayload, DragDropTarget)? {
-        lastGhostLocation = CGPoint(x: dragLocation.x, y: dragLocation.y - Self.ghostLift)
-        lastNestPreviewFrame = isNestArmed ? nestPreviewFrame : .zero
         defer { cancelHoverTimersAndReset() }
         lastDragEndedWithoutDrop = payload == nil || currentTarget == .none
         guard let payload else { return nil }
@@ -342,6 +285,9 @@ final class SpatialDragCoordinator {
         lastDragEndedWithoutDrop = true
         cancelHoverTimersAndReset()
     }
+
+    /// How far below the timeline's frame a finger still counts as on it (the home-indicator strip).
+    static let reachBelowTimeline: CGFloat = 80
 
     private func evaluateTarget(
         onSwitchDay: @escaping (String) -> Void,
@@ -388,6 +334,17 @@ final class SpatialDragCoordinator {
             }
             hasLeftPlusHome = true
             setIfChanged(\.isHoveringPlusHome, false)
+            // Started on the Inbox screen: there is no day under the finger to aim at (the
+            // timeline's last frame is still remembered, which used to give the drop a time).
+            if isFABDragInboxOnly {
+                currentTarget = .inbox
+                continuousTimelineY = nil
+                autoScrollVelocity = 0
+                clearDayHover()
+                clearInboxHover()
+                clearTimelineTabHover()
+                return
+            }
         }
 
         // Dragging inside the Inbox: the task doesn't drop onto the timeline from here. It can go to
@@ -496,36 +453,24 @@ final class SpatialDragCoordinator {
             return
         }
 
-        if isDraggingExistingTask {
-            // Once armed, the drop stays "inside" while the finger is on that card, with a little
-            // slack so its edge doesn't flicker.
-            if case .nestAsSubtask(let armedID, _) = currentTarget,
-               let armed = nestCandidateFrames[armedID],
-               armed.frame.insetBy(dx: -12, dy: -12).contains(dragLocation) {
-                continuousTimelineY = nil
-                autoScrollVelocity = 0
-                return
-            }
-            // Passing over a card still moves the task to that time; holding still on it arms nesting.
-            if let (id, candidate) = nestCandidateFrames.first(where: { $0.key != draggedTaskID && $0.value.frame.contains(dragLocation) }) {
-                holdForNesting(parentID: id, parentTitle: candidate.title)
-            } else {
-                clearNestHold()
-            }
-        }
-
-        if timelineViewportFrame.contains(dragLocation) {
+        // The timeline stops a little short of the bottom of the screen, and the tab bar covers the
+        // last of it. A finger held down there is still asking to scroll down, so the day's reach
+        // runs to the screen's edge and the aim is taken at the timeline's last visible line.
+        var timelineReach = timelineViewportFrame
+        timelineReach.size.height += Self.reachBelowTimeline
+        if timelineViewportFrame.height > 0, timelineReach.contains(dragLocation) {
+            let aimFingerY = min(dragLocation.y, timelineViewportFrame.maxY - 1)
             // A task picked up off the timeline aims with its own start (where it was grabbed);
             // anything else (+, Inbox, All-Day) aims at the ghost floating above the finger.
             let localY: CGFloat
             let rawMinute: Int
             if let grabOffsetMinutes {
-                let fingerY = timelineLocalY(forGlobalY: dragLocation.y)
+                let fingerY = timelineLocalY(forGlobalY: aimFingerY)
                 let minuteUnderFinger = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: fingerY, in: currentSlots, stepMinutes: 1)
                 rawMinute = minuteUnderFinger - grabOffsetMinutes
                 localY = TimelineLayoutEngine.yOffset(forStartMinute: rawMinute, in: currentSlots) ?? fingerY
             } else {
-                let aimY = max(timelineViewportFrame.minY, dragLocation.y - Self.ghostLift)
+                let aimY = max(timelineViewportFrame.minY, aimFingerY - Self.ghostLift)
                 localY = timelineLocalY(forGlobalY: aimY)
                 rawMinute = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 1)
             }
@@ -660,36 +605,6 @@ final class SpatialDragCoordinator {
         return nil
     }
 
-    /// Starts (or keeps) the hold timer for a card under the finger. Drifting more than
-    /// `nestHoldTolerance` restarts it, so sliding across a card never arms it by accident.
-    private func holdForNesting(parentID: UUID, parentTitle: String) {
-        if nestHoldCandidateID == parentID, let anchor = nestHoldAnchor,
-           hypot(dragLocation.x - anchor.x, dragLocation.y - anchor.y) <= Self.nestHoldTolerance {
-            return
-        }
-        nestHoldCandidateID = parentID
-        nestHoldAnchor = dragLocation
-        nestHoldTask?.cancel()
-        nestHoldTask = Task { @MainActor in
-            try? await Task.sleep(for: Self.nestHoldDelay)
-            guard !Task.isCancelled, self.isDragging, self.nestHoldCandidateID == parentID,
-                  self.nestCandidateFrames[parentID]?.frame.contains(self.dragLocation) == true else { return }
-            self.currentTarget = .nestAsSubtask(parentTaskID: parentID, parentTitle: parentTitle)
-            self.continuousTimelineY = nil
-            self.autoScrollVelocity = 0
-            self.setIfChanged(\.hoveredOccupiedTaskID, nil)
-            self.setIfChanged(\.dayWindowEdge, nil)
-            AudioHapticEngine.shared.playNudgeFeedback()
-        }
-    }
-
-    private func clearNestHold() {
-        nestHoldTask?.cancel()
-        nestHoldTask = nil
-        nestHoldCandidateID = nil
-        nestHoldAnchor = nil
-    }
-
     private func clearDayHover() {
         setIfChanged(\.hoveredDayKey, nil)
         dayHoverTask?.cancel()
@@ -720,6 +635,7 @@ final class SpatialDragCoordinator {
         setIfChanged(\.isHoveringTrash, false)
         setIfChanged(\.isHoveringPlusHome, false)
         hasLeftPlusHome = false
+        isFABDragInboxOnly = false
         autoScrollSpeed = 0
         lastOnSwitchDay = { _ in }
         lastOnOpenInbox = {}
@@ -731,8 +647,5 @@ final class SpatialDragCoordinator {
         autoScrollVelocity = 0
         setIfChanged(\.dayWindowEdge, nil)
         setIfChanged(\.hoveredOccupiedTaskID, nil)
-        clearNestHold()
-        nestCandidateFrames.removeAll()
-        nestPreviewFrame = .zero
     }
 }

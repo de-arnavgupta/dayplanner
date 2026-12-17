@@ -14,7 +14,12 @@ enum StructTheme {
     /// A task pill that hasn't started, and the part of a running one still to come: a plain gray
     /// that stands off the canvas in both appearances, where a pale tint of the task colour sank in.
     static let pillWaiting = dynamicColor(lightHex: "D6D0C8", darkHex: "4A4743")
-    static let liveIndicator = dynamicColor(lightHex: "E66F5C", darkHex: "E9806F")
+    /// "Now": the current-time marker, a running task's times, the drop time. It is the app colour,
+    /// so it changes with the theme. It used to be a fixed coral, which looked like a leftover of
+    /// the default theme once another colour was chosen.
+    @MainActor static var liveIndicator: Color {
+        TaskColorStyle(token: AppPreferences.shared.defaultColorToken).badgeColor
+    }
     static let energyRecharge = dynamicColor(lightHex: "5BA37A", darkHex: "6AB389")
     static let energyNeutral = dynamicColor(lightHex: "8B8379", darkHex: "8F8A83")
     static let destructiveRed = dynamicColor(lightHex: "D9534F", darkHex: "FF5F57")

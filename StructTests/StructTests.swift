@@ -465,67 +465,6 @@ struct StructDomainTests {
         #expect(WidgetSnapshotStore.consumePendingToggles().isEmpty)
     }
 
-    @Test("Holding a drag over a longer task arms nesting; passing over it still moves to that time")
-    @MainActor
-    func subtaskNestingEligibilityAndTargeting() async throws {
-        let coordinator = SpatialDragCoordinator()
-        let academy = PlannerTask(
-            title: "Academy",
-            dayKey: "2026-12-14",
-            startMinuteOfDay: 540,
-            durationMinutes: 240
-        )
-        let workshop = PlannerTask(
-            title: "Workshop",
-            dayKey: "2026-12-14",
-            startMinuteOfDay: 660,
-            durationMinutes: 45
-        )
-        let bookend = PlannerTask(
-            title: "Rise & Shine",
-            dayKey: "2026-12-14",
-            startMinuteOfDay: 420,
-            durationMinutes: 300,
-            isBookendAnchor: true
-        )
-
-        coordinator.timelineViewportFrame = CGRect(x: 0, y: 100, width: 393, height: 600)
-        coordinator.beginTaskDrag(task: workshop, at: CGPoint(x: 100, y: 200))
-
-        #expect(coordinator.canNestIntoTask(id: academy.id, durationMinutes: academy.durationMinutes, isBookendAnchor: false) == true)
-        #expect(coordinator.canNestIntoTask(id: workshop.id, durationMinutes: workshop.durationMinutes, isBookendAnchor: false) == false)
-        #expect(coordinator.canNestIntoTask(id: bookend.id, durationMinutes: bookend.durationMinutes, isBookendAnchor: true) == false)
-
-        // The whole Academy card is the target.
-        coordinator.nestCandidateFrames[academy.id] = NestCandidate(
-            frame: CGRect(x: 60, y: 240, width: 320, height: 120),
-            title: "Academy"
-        )
-
-        // Passing over the card is still a move to that time.
-        coordinator.updateDrag(to: CGPoint(x: 150, y: 270), onSwitchDay: { _ in }, onOpenInbox: {})
-        if case .timeline = coordinator.currentTarget {
-            #expect(true)
-        } else {
-            Issue.record("Expected a timeline target while passing over a card")
-        }
-
-        // Holding still on it switches the drop to "put it inside".
-        // The hold timer runs on the main actor, which a busy test run can delay: wait for it
-        // rather than for a fixed time.
-        for _ in 0..<60 where !coordinator.isNestArmed {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        #expect(coordinator.currentTarget == .nestAsSubtask(parentTaskID: academy.id, parentTitle: "Academy"))
-        #expect(coordinator.isNestArmed)
-
-        // Small drift on the card keeps it armed; leaving the card drops back to the timeline.
-        coordinator.updateDrag(to: CGPoint(x: 170, y: 290), onSwitchDay: { _ in }, onOpenInbox: {})
-        #expect(coordinator.isNestArmed)
-        coordinator.updateDrag(to: CGPoint(x: 150, y: 520), onSwitchDay: { _ in }, onOpenInbox: {})
-        #expect(!coordinator.isNestArmed)
-    }
-
     @Test("Subtasks sort chronologically by startMinuteOfDay ahead of untimed subtasks")
     @MainActor
     func chronologicalSubtaskSorting() throws {
@@ -1200,6 +1139,7 @@ func edgeScrollSpeedGrowsTowardTheEdge() {
     #expect(speed(150) == -speed(850))
 }
 
+@MainActor
 @Test("The edge scroll moves by speed and time, eases in, and stops at the ends")
 func edgeScrollStepsEvenly() {
     let state = EdgeScrollState()
@@ -1261,4 +1201,41 @@ func dragWithoutDropIsRemembered() {
     drag.updateDrag(to: CGPoint(x: 350, y: 830), onSwitchDay: { _ in }, onOpenInbox: {})
     _ = drag.endDrag()
     #expect(drag.lastDragEndedWithoutDrop)
+}
+
+@MainActor
+@Test("A new task dragged off the + on the Inbox screen can only go to the Inbox")
+func plusDragInInboxStaysInInbox() {
+    let drag = SpatialDragCoordinator()
+    // The timeline's frame is still remembered from when it was last on screen.
+    drag.timelineViewportFrame = CGRect(x: 0, y: 100, width: 400, height: 800)
+    drag.fabTrashFrame = CGRect(x: 320, y: 800, width: 62, height: 62)
+    drag.beginFABDrag(at: CGPoint(x: 350, y: 815), inboxOnly: true)
+    drag.updateDrag(to: CGPoint(x: 200, y: 500), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.currentTarget == .inbox)
+    drag.updateDrag(to: CGPoint(x: 200, y: 880), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.currentTarget == .inbox)
+    #expect(drag.autoScrollVelocity == 0)
+    // Back on the + still cancels.
+    drag.updateDrag(to: CGPoint(x: 350, y: 830), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.currentTarget == .none)
+}
+
+@MainActor
+@Test("A finger held just below the timeline, over the tab bar, still scrolls the day down")
+func dragBelowTimelineStillScrolls() {
+    let drag = SpatialDragCoordinator()
+    drag.timelineViewportFrame = CGRect(x: 0, y: 100, width: 400, height: 800)
+    drag.fabTrashFrame = CGRect(x: 320, y: 880, width: 62, height: 62)
+    drag.beginFABDrag(at: CGPoint(x: 350, y: 900))
+    drag.updateDrag(to: CGPoint(x: 150, y: 600), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.autoScrollVelocity == 0)
+    // 40 points under the timeline's bottom edge.
+    drag.updateDrag(to: CGPoint(x: 150, y: 940), onSwitchDay: { _ in }, onOpenInbox: {})
+    if case .timeline = drag.currentTarget {} else { Issue.record("Expected a timeline drop target") }
+    #expect(drag.autoScrollVelocity == 1)
+    #expect(drag.autoScrollSpeed > 500)
+    // Far below it is no longer the timeline.
+    drag.updateDrag(to: CGPoint(x: 150, y: 1100), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.currentTarget == .none)
 }

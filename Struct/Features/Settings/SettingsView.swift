@@ -51,6 +51,9 @@ struct SettingsView: View {
                             Text(palette.displayName).tag(palette.rawValue)
                         }
                     }
+                    // A menu picker's value is drawn by a button that keeps the tint it was made with,
+                    // so each one is rebuilt when the app colour changes.
+                    .id("appColor-\(preferences.defaultColorToken)")
                     Toggle("Color Tasks by Type", isOn: $preferences.taskColorsByType)
                     if preferences.taskColorsByType {
                         Button("Recolor Existing Tasks") { isConfirmingRecolor = true }
@@ -70,12 +73,14 @@ struct SettingsView: View {
                             Text(mode.displayName).tag(mode)
                         }
                     }
+                    .id("layout-\(preferences.defaultColorToken)")
 
                     Picker("Typography", selection: $preferences.fontStyle) {
                         ForEach(AppFontStyle.allCases) { style in
                             Text(style.displayName).tag(style)
                         }
                     }
+                    .id("typography-\(preferences.defaultColorToken)")
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("App Icon")

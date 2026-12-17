@@ -968,7 +968,7 @@ struct RootShellView: View {
                     fabDragStarted = true
                     if !dragCoordinator.isDragging {
                         plusFABTip.invalidate(reason: .actionPerformed)
-                        dragCoordinator.beginFABDrag(at: drag.location)
+                        dragCoordinator.beginFABDrag(at: drag.location, inboxOnly: selectedTab == .inbox)
                     } else {
                         dragCoordinator.updateDrag(
                             to: drag.location,
@@ -1101,25 +1101,6 @@ struct RootShellView: View {
                 }
                 try? modelContext.save()
                 AudioHapticEngine.shared.playSelectionTick()
-
-            case .nestAsSubtask(let parentTaskID, _):
-                guard let parentTask = allTasks.first(where: { $0.id == parentTaskID }),
-                      parentTask.id != task.id else { return }
-                // The ghost flies into the row the card was showing, while the task's own row closes up.
-                let previewFrame = dragCoordinator.lastNestPreviewFrame
-                if !reduceMotion, previewFrame != .zero {
-                    dragCoordinator.landing = NestLanding(
-                        from: dragCoordinator.lastGhostLocation,
-                        to: CGPoint(x: previewFrame.minX + 18, y: previewFrame.midY),
-                        iconName: task.iconName,
-                        colorToken: task.colorToken
-                    )
-                }
-                StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
-                    TaskNesting.nest(task, into: parentTask, on: targetDayKey, in: modelContext)
-                }
-                // A soft tap: it moved somewhere, it wasn't completed.
-                AudioHapticEngine.shared.playNudgeFeedback()
 
             case .completeInboxTask:
                 StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {

@@ -1,11 +1,5 @@
 import SwiftUI
 
-/// The row a held drag shows inside the card it would drop into: what the dragged task becomes.
-struct NestPreview: Equatable {
-    let title: String
-    let timeText: String?
-}
-
 /// Another task on the same day that this one can go inside.
 struct NestTarget: Equatable, Identifiable {
     let id: UUID
@@ -25,13 +19,8 @@ struct TimelineTaskCardView: View {
     /// Set when this task directly follows another one: the spine is drawn across the gap above it.
     var joinFromAbove: SpineJoin? = nil
     var accentColor: Color = StructTheme.liveIndicator
-    var isSubtaskDropEligible: Bool = false
-    /// Set while a held drag would drop into this card; the card shows the row it would become.
-    var nestPreview: NestPreview? = nil
     /// Tasks this one can go inside, offered to VoiceOver.
     var nestTargets: [NestTarget] = []
-    var onSubtaskDropFrameChanged: (CGRect?) -> Void = { _ in }
-    var onNestPreviewFrameChanged: (CGRect) -> Void = { _ in }
     /// Set when the task sits before wake-up or after bedtime: allowed, and pointed out.
     var outsideDay: DayWindowEdge? = nil
     var onNestInto: (UUID) -> Void = { _ in }
@@ -172,9 +161,6 @@ struct TimelineTaskCardView: View {
                     progress: clampedProgress
                 )
                 .frame(width: 44, height: pillHeight)
-                // The card being dropped into lifts its icon to say "here".
-                .scaleEffect(nestPreview != nil && !reduceMotion ? 1.06 : 1, anchor: .top)
-                .animation(reduceMotion ? nil : StructMotion.bouncy, value: nestPreview != nil)
                 .overlay(alignment: .top) {
                     if let joinFromAbove {
                         SpineJoinLine(join: joinFromAbove, accentColor: accentColor, length: TimelineLayoutEngine.slotSpacing + 4)
@@ -314,19 +300,7 @@ struct TimelineTaskCardView: View {
                         }
                         .padding(.bottom, 6)
                     }
-
-                    if let nestPreview {
-                        NestPreviewRow(preview: nestPreview, color: style.badgeColor)
-                            .onGeometryChange(for: CGRect.self) { proxy in
-                                proxy.frame(in: .global)
-                            } action: { frame in
-                                onNestPreviewFrameChanged(frame)
-                            }
-                            .padding(.bottom, 8)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.92, anchor: .topLeading)))
-                    }
                 }
-                .animation(reduceMotion ? .easeInOut(duration: 0.16) : StructMotion.snappy, value: nestPreview)
                 .padding(.leading, 6)
                 .frame(maxWidth: .infinity, minHeight: block.height, alignment: .center)
                 .onGeometryChange(for: CGFloat.self) { proxy in
@@ -391,26 +365,6 @@ struct TimelineTaskCardView: View {
                 }
                 .padding(.top, 4)
                 .padding(.trailing, -4)
-            }
-            .background {
-                // A soft wash says this card is taking the task; the row inside says how.
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(style.badgeColor.opacity(nestPreview != nil ? 0.10 : 0))
-                    .padding(.horizontal, -6)
-                    .animation(reduceMotion ? nil : StructMotion.snappy, value: nestPreview != nil)
-            }
-            // While a task is being dragged, a card it could go inside reports where it is, so holding
-            // over any part of it (not a small target) can drop the task in.
-            .background {
-                if isSubtaskDropEligible {
-                    Color.clear
-                        .onGeometryChange(for: CGRect.self) { proxy in
-                            proxy.frame(in: .global)
-                        } action: { frame in
-                            onSubtaskDropFrameChanged(frame)
-                        }
-                        .onDisappear { onSubtaskDropFrameChanged(nil) }
-                }
             }
             .contentShape(Rectangle())
             .tapAndLongPressDrag(
@@ -506,7 +460,7 @@ struct TimelineTaskCardView: View {
         progress: Double
     ) -> some View {
         let isPartiallyActive = progress > 0.01 && progress < 0.99 && !block.isCompleted
-        // Not started yet (later today, or a future day): a gray pill ringed in the task's colour.
+        // Not started yet (later today, or a future day): a plain gray pill.
         // The colour pours in from the top as the task runs, so "waiting", "running" and "done"
         // read apart at a glance and the pill never sinks into the canvas.
         let isUpcoming = progress <= 0.01 && !block.isCompleted
@@ -545,8 +499,6 @@ struct TimelineTaskCardView: View {
                         // from the top when the task is ticked off.
                         Capsule()
                             .fill(remainingColor)
-                        Capsule()
-                            .strokeBorder(style.badgeColor.opacity(0.8), lineWidth: 1.5)
                         Capsule()
                             .fill(filledColor)
                             .mask(alignment: .top) {
@@ -648,35 +600,5 @@ private struct CardAccessibility: ViewModifier {
             .accessibilityAction(named: "Delete") {
                 card.onDeleteTask()
             }
-    }
-}
-
-/// The dashed slot a held drag opens in its target card: the dragged task as the subtask it would become.
-private struct NestPreviewRow: View {
-    let preview: NestPreview
-    let color: Color
-
-    var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "circle")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(color)
-            Text(preview.title)
-                .structText(.caption, weight: .semibold)
-                .foregroundStyle(StructTheme.inkPrimary)
-                .lineLimit(1)
-            if let timeText = preview.timeText {
-                Text(timeText)
-                    .structText(.caption2, weight: .medium, monospacedDigits: true)
-                    .foregroundStyle(StructTheme.inkTertiary)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(color.opacity(0.12), in: .capsule)
-        .overlay(
-            Capsule().strokeBorder(color.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-        )
-        .accessibilityHidden(true)
     }
 }

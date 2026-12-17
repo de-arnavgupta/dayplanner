@@ -11,7 +11,9 @@ struct MyApp: App {
 
     init() {
         #if DEBUG
-        let demo = ProcessInfo.processInfo.arguments.contains("-demoTimeline")
+        // -demoBusyDay: the same in-memory demo with a full day of tasks, for testing drags and scrolling.
+        let arguments = ProcessInfo.processInfo.arguments
+        let demo = arguments.contains("-demoTimeline") || arguments.contains("-demoBusyDay")
         #else
         let demo = false
         #endif
@@ -156,6 +158,25 @@ struct MyApp: App {
 
         for t in [allDay, rise, deepWork, review, walk, dinner, reading, windDown, inboxIdea, inboxGroceries] {
             context.insert(t)
+        }
+        if ProcessInfo.processInfo.arguments.contains("-demoBusyDay") {
+            let extras: [(String, String, TaskPaletteColor, Int, Int)] = [
+                ("Emails", "envelope.fill", .sky, 495, 20),
+                ("Standup", "person.2.fill", .sky, 665, 15),
+                ("Code review", "laptopcomputer", .coral, 780, 45),
+                ("Workshop", "person.3.fill", .lavender, 840, 180),
+                ("Gym", "dumbbell.fill", .sage, 1035, 60),
+                ("Groceries", "cart.fill", .peach, 1110, 30),
+                ("Call mom", "phone.fill", .sky, 1215, 20),
+                ("Plan tomorrow", "list.bullet", .butter, 1245, 15),
+                ("Read", "book.fill", .lavender, 1275, 30)
+            ]
+            for (title, icon, color, start, duration) in extras {
+                context.insert(PlannerTask(
+                    title: title, iconName: icon, colorToken: color.rawValue,
+                    dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration
+                ))
+            }
         }
         try? context.save()
     }

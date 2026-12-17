@@ -104,7 +104,10 @@ struct TimelineDayView: View {
                                 .padding(.top, 24)
                                 .padding(.horizontal, 20)
                         } else {
-                            LazyVStack(spacing: TimelineLayoutEngine.slotSpacing) {
+                            // Not lazy: a day has a few dozen rows at most, and a lazy stack unloads the
+                            // dragged task's row once an edge scroll carries it far off screen, which
+                            // ended the drag mid-scroll and dropped the task wherever it was.
+                            VStack(spacing: TimelineLayoutEngine.slotSpacing) {
                                 ForEach(Array(layoutSlots.enumerated()), id: \.element.id) { index, slot in
                                     Group {
                                     switch slot {
@@ -134,12 +137,6 @@ struct TimelineDayView: View {
                                                 secondOfDay: nowSecond
                                             )
                                             let isDragged = isTaskCurrentlyDragged(block.taskID)
-                                            let subtaskEligible = dragCoordinator.canNestIntoTask(
-                                                id: block.taskID,
-                                                durationMinutes: block.durationMinutes,
-                                                isBookendAnchor: block.isBookendAnchor
-                                            )
-                                            let subtaskTargeted = dragCoordinator.nestTargetTaskID == block.taskID
                                             let outsideDay: DayWindowEdge? = edgeOutsideDay(block, wake: dayWindow.wake, sleep: dayWindow.sleep)
 
                                             TimelineTaskCardView(
@@ -153,22 +150,7 @@ struct TimelineDayView: View {
                                                 isNudgedByDrop: dragCoordinator.hoveredOccupiedTaskID == block.taskID,
                                                 joinFromAbove: followsTask ? (joinIsPast ? .past : .ahead) : nil,
                                                 accentColor: accent,
-                                                isSubtaskDropEligible: subtaskEligible,
-                                                nestPreview: subtaskTargeted ? nestPreview(tasksByID: tasksByID) : nil,
                                                 nestTargets: nestTargets(for: block, among: layoutSlots),
-                                                onSubtaskDropFrameChanged: { frame in
-                                                    if let frame {
-                                                        dragCoordinator.nestCandidateFrames[block.taskID] = NestCandidate(
-                                                            frame: frame,
-                                                            title: block.title
-                                                        )
-                                                    } else {
-                                                        dragCoordinator.nestCandidateFrames.removeValue(forKey: block.taskID)
-                                                    }
-                                                },
-                                                onNestPreviewFrameChanged: { frame in
-                                                    dragCoordinator.nestPreviewFrame = frame
-                                                },
                                                 outsideDay: outsideDay,
                                                 onNestInto: { parentID in
                                                     guard let modelTask, let parent = tasksByID[parentID] else { return }
@@ -395,18 +377,20 @@ struct TimelineDayView: View {
                         }
                     }
                 }
-                // Edge scroll while dragging. It steps once per screen frame and moves by speed x
-                // elapsed time, so it is even at any frame rate; the speed eases toward its target
-                // rather than jumping, and the position is kept here instead of read back late.
-                .background {
-                    if dragCoordinator.autoScrollVelocity != 0 {
-                        TimelineView(.animation) { context in
-                            Color.clear
-                                .onChange(of: context.date) { _, now in stepEdgeScroll(now: now) }
+                // Edge scroll while dragging. A display link steps it once per screen frame and it
+                // moves by speed x elapsed time, so it is even at any frame rate; the speed eases
+                // toward its target rather than jumping, and the position is kept here instead of
+                // read back late.
+                .onChange(of: dragCoordinator.autoScrollVelocity) { _, direction in
+                    if direction != 0 {
+                        edgeScroll.start(at: dragCoordinator.timelineScrollOffsetY) { now in
+                            stepEdgeScroll(now: now)
                         }
-                        .onAppear { edgeScroll.start(at: dragCoordinator.timelineScrollOffsetY) }
+                    } else {
+                        edgeScroll.stop()
                     }
                 }
+                .onDisappear { edgeScroll.stop() }
             }
         }
     }
@@ -446,14 +430,6 @@ struct TimelineDayView: View {
         .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 24, style: .continuous))
     }
 
-    /// What the card being held over shows as the row the dragged task would become.
-    private func nestPreview(tasksByID: [UUID: PlannerTask]) -> NestPreview? {
-        guard case .movingTask(let id, let title, _, _, _, _, _)? = dragCoordinator.payload else { return nil }
-        let start = tasksByID[id]?.startMinuteOfDay
-        return NestPreview(title: title, timeText: start.map { DayKeyFormatter.formatTime(minuteOfDay: $0) })
-    }
-
-    /// The other tasks on this day that `block` could go inside, for its VoiceOver actions.
     private func edgeOutsideDay(_ block: TimelineRenderBlock, wake: Int, sleep: Int) -> DayWindowEdge? {
         guard !block.isBookendAnchor else { return nil }
         return SpatialDragCoordinator.outsideDay(
@@ -464,6 +440,7 @@ struct TimelineDayView: View {
         )
     }
 
+    /// The other tasks on this day that `block` could go inside, for its VoiceOver actions.
     private func nestTargets(for block: TimelineRenderBlock, among slots: [TimelineSlot]) -> [NestTarget] {
         guard !block.isBookendAnchor else { return [] }
         return slots.compactMap { slot in
@@ -530,15 +507,36 @@ private struct JumpToNowButton: View {
 }
 
 /// The edge scroll's own position and speed between frames.
+@MainActor
 final class EdgeScrollState {
     private(set) var y: CGFloat = 0
     private(set) var speed: CGFloat = 0
     private var last: Date?
+    private var link: CADisplayLink?
+    private var onFrame: ((Date) -> Void)?
 
-    func start(at offset: CGFloat) {
+    /// Starts stepping once per screen frame from `offset`. Already running: keeps its position
+    /// and speed (the direction changed), and only takes the new callback.
+    func start(at offset: CGFloat, onFrame: ((Date) -> Void)? = nil) {
+        self.onFrame = onFrame
+        guard link == nil else { return }
         y = max(0, offset)
         speed = 0
         last = nil
+        guard onFrame != nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        onFrame = nil
+    }
+
+    @objc private func tick() {
+        onFrame?(Date())
     }
 
     /// Advances one frame. Returns the new offset, or nil when it didn't move (first frame, or

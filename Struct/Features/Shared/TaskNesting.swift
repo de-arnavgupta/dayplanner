@@ -1,8 +1,9 @@
 import Foundation
 import SwiftData
 
-/// Putting one task inside another as a subtask. Drag and drop, the editor's Move Into menu and
-/// VoiceOver all go through here, so they behave the same.
+/// Putting one task inside another as a subtask. The editor's Move Into menu and VoiceOver both
+/// go through here, so they behave the same. (Dragging a task onto another no longer does this:
+/// it kept catching tasks that were only being carried past.)
 @MainActor
 enum TaskNesting {
     /// Whether a task can go inside another: a different task, not the wake-up or bedtime anchor,
