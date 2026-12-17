@@ -3,9 +3,9 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-// Run from the repository root:  swift Support/Tools/make_icons.swift Slotwise/Assets.xcassets
+// Run from the repository root:  swift Support/Tools/make_icons.swift Planner/Assets.xcassets
 //
-// Draws the Slotwise app icon: the day as a ring of time blocks, with one block in the
+// Draws the app icon: the day as a ring of time blocks, with one block in the
 // accent colour, the slot the app picked. Output is 1024x1024 sRGB with no alpha channel.
 
 struct RGB { let r, g, b: CGFloat }

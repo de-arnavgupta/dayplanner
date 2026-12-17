@@ -1,0 +1,125 @@
+import SwiftData
+import SwiftUI
+
+struct AllDayStripView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let date: Date
+    let allDayTasks: [PlannerTask]
+    let dragCoordinator: SpatialDragCoordinator
+    let onTapTask: (PlannerTask) -> Void
+    let onToggleComplete: (PlannerTask) -> Void
+    let onDropComplete: ((ActiveDragPayload, DragDropTarget)) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    private var preferences: AppPreferences { .shared }
+
+    var body: some View {
+        let isDropTargeted = dragCoordinator.currentTarget == .allDay
+        let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
+        let dayKey = DayKeyFormatter.string(from: date)
+
+        VStack(alignment: .leading, spacing: 6) {
+            if !allDayTasks.isEmpty || isDropTargeted || dragCoordinator.isDragging {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Text("All-day")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(PlannerTheme.inkSecondary)
+                            .padding(.trailing, 2)
+
+                        ForEach(allDayTasks) { task in
+                            let style = TaskColorStyle(token: task.colorToken)
+                            let completed = task.isCompleted(on: dayKey)
+
+                            HStack(spacing: 7) {
+                                Image(systemName: task.iconName)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(style.badgeColor)
+
+                                Text(task.title)
+                                    .plannerText(.caption, weight: .semibold)
+                                    .foregroundStyle(completed ? PlannerTheme.inkSecondary : PlannerTheme.inkPrimary)
+                                    .strikethrough(completed, color: PlannerTheme.inkSecondary)
+                                    .lineLimit(1)
+
+                                Button {
+                                    onToggleComplete(task)
+                                } label: {
+                                    Image(systemName: completed ? "checkmark.circle.fill" : "circle")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(completed ? style.badgeColor : PlannerTheme.inkTertiary)
+                                        // A 44pt touch area without making the chip any taller.
+                                        .contentShape(.circle.inset(by: -12))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(completed ? "Mark \(task.title) incomplete" : "Mark \(task.title) complete")
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(
+                                style.cardBackground(colorScheme: colorScheme, isCompleted: completed),
+                                in: .capsule
+                            )
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(style.cardBorder(colorScheme: colorScheme, isCompleted: completed), lineWidth: 1)
+                            )
+                            .onTapGesture {
+                                onTapTask(task)
+                            }
+                            .gesture(
+                                LongPressGesture(minimumDuration: 0.22)
+                                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                                    .onChanged { value in
+                                        if case .second(true, let drag) = value, let drag {
+                                            if !dragCoordinator.isDragging {
+                                                dragCoordinator.beginTaskDrag(task: task, at: drag.location)
+                                            } else {
+                                                dragCoordinator.updateDrag(to: drag.location, onSwitchDay: { _ in }, onOpenInbox: {})
+                                            }
+                                        }
+                                    }
+                                    .onEnded { value in
+                                        if case .second(true, _) = value, let res = dragCoordinator.endDrag() {
+                                            onDropComplete(res)
+                                        } else {
+                                            dragCoordinator.cancelDrag()
+                                        }
+                                    }
+                            )
+                        }
+
+                        if isDropTargeted {
+                            HStack(spacing: 5) {
+                                Image(systemName: "plus.circle.dashed")
+                                Text("Drop for All-Day")
+                                    .plannerText(.caption, weight: .semibold)
+                            }
+                            .foregroundStyle(accent.readable())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(accent.opacity(0.14), in: .capsule)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 6)
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(isDropTargeted ? accent : Color.clear, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                        .padding(.horizontal, 12)
+                )
+            }
+        }
+        .frame(minHeight: (!allDayTasks.isEmpty || dragCoordinator.isDragging) ? 42 : 4)
+        .animation(reduceMotion ? nil : PlannerMotion.snappy, value: isDropTargeted)
+        .animation(reduceMotion ? nil : PlannerMotion.snappy, value: allDayTasks.count)
+        .background {
+            Color.clear.onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { newFrame in
+                dragCoordinator.allDayZoneFrame = newFrame
+            }
+        }
+    }
+}
