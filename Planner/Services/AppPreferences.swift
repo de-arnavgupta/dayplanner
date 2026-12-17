@@ -6,7 +6,19 @@ import Observation
 final class AppPreferences {
     static let shared = AppPreferences()
 
-    private let defaults = SharedContainer.sharedDefaults
+    /// Debug launch flag: run as a first launch with settings that are thrown away.
+    static let onboardingRehearsalFlag = "-demoOnboarding"
+
+    private let defaults: UserDefaults = {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains(AppPreferences.onboardingRehearsalFlag) {
+            let name = "onboarding-rehearsal"
+            UserDefaults.standard.removePersistentDomain(forName: name)
+            if let scratch = UserDefaults(suiteName: name) { return scratch }
+        }
+        #endif
+        return SharedContainer.sharedDefaults
+    }()
 
     var hasCompletedOnboarding: Bool {
         didSet { defaults.set(hasCompletedOnboarding, forKey: "hasCompletedOnboarding") }

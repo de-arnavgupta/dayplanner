@@ -1,442 +1,325 @@
 import SwiftData
 import SwiftUI
 
+/// The first launch. One sample day stays on screen from start to finish and answers each choice:
+/// its ends move with the wake-up and bedtime, it takes the app color, and a calendar event joins it.
+/// The choices themselves are the same system rows Settings uses, so they are familiar when the
+/// person meets them again there.
 struct OnboardingView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var stepIndex = 0
+    private enum Step: Int, CaseIterable {
+        case welcome, day, look, connect
+
+        var title: String {
+            switch self {
+            case .welcome: "Your day on one line"
+            case .day: "When does your day run?"
+            case .look: "Make it yours"
+            case .connect: "Calendars and alerts"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .welcome: "Tasks, events and free time, in order from Wake Up to Bedtime. Gray is still ahead, color is under way, and a tick means done."
+            case .day: "Every day's timeline starts at Wake Up and ends at Bedtime."
+            case .look: "Pick the app's color and how its text is set."
+            case .connect: "Both are optional, and both can be changed later in Settings."
+            }
+        }
+
+        var actionTitle: String {
+            switch self {
+            case .welcome: "Set Up My Day"
+            case .day, .look: "Continue"
+            case .connect: "Start Planning"
+            }
+        }
+    }
+
+    @State private var step: Step = .welcome
     @State private var wakeDate: Date = Self.dateForMinute(AppPreferences.shared.wakeMinuteOfDay)
     @State private var sleepDate: Date = Self.dateForMinute(AppPreferences.shared.sleepMinuteOfDay)
     @State private var selectedAccent: TaskPaletteColor = TaskPaletteColor(rawValue: AppPreferences.shared.defaultColorToken) ?? .appDefault
     @State private var selectedFontStyle: AppFontStyle = AppPreferences.shared.fontStyle
-    @State private var calendarConnected = false
-    @State private var notificationsConnected = false
+    @State private var importsCalendar = false
+    @State private var alertsEnabled = false
+    /// The system said no: the switch goes back off and the footer says where to change that.
+    @State private var calendarWasDenied = false
+    @State private var alertsWereDenied = false
+    /// How far the sample day has run: 0 in the morning, 1 at rest. It runs once, on arrival.
+    @State private var dayElapsed: Double = 0
+    /// How far down the page the welcome sits.
+    @State private var welcomeInset: CGFloat = 96
 
     private var preferences: AppPreferences { .shared }
-    private var totalSteps: Int { 5 }
+    /// A rehearsal (the debug first launch) never asks the system for access: the answer would
+    /// stick to the real app. It behaves as if the answer were yes.
+    private var isRehearsal: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains(AppPreferences.onboardingRehearsalFlag)
+        #else
+        false
+        #endif
+    }
+    private var wakeMinute: Int { DayKeyFormatter.minuteOfDay(from: wakeDate) }
+    private var sleepMinute: Int {
+        DayWindow.normalizedSleepMinute(wake: wakeMinute, sleep: DayKeyFormatter.minuteOfDay(from: sleepDate))
+    }
 
     var body: some View {
-        ZStack {
-            PlannerTheme.paperCanvas.ignoresSafeArea()
+        let accent = TaskColorStyle(token: selectedAccent.rawValue).badgeColor
 
-            VStack(spacing: 0) {
-                topProgressBar
-                    .padding(.horizontal, 24)
-                    .padding(.top, 14)
-
-                TabView(selection: $stepIndex) {
-                    welcomeStep.tag(0)
-                    bookendsStep.tag(1)
-                    calendarStep.tag(2)
-                    notificationsStep.tag(3)
-                    personalizeStep.tag(4)
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .animation(reduceMotion ? .easeInOut(duration: 0.2) : PlannerMotion.gentle, value: stepIndex)
-            }
-        }
-        .environment(\.appFontStyle, selectedFontStyle)
-    }
-
-    private var topProgressBar: some View {
-        HStack(spacing: 8) {
-            if stepIndex > 0 {
-                Button {
-                    AudioHapticEngine.shared.playSelectionTick()
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                        stepIndex -= 1
-                    }
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(PlannerTheme.inkPrimary)
-                        .frame(width: 34, height: 34)
-                        .background(PlannerTheme.secondarySurface, in: .circle)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
-                }
-                .accessibilityLabel("Back")
-            } else {
-                Spacer().frame(width: 44, height: 44)
-            }
-
-            HStack(spacing: 6) {
-                ForEach(0..<totalSteps, id: \.self) { index in
-                    Capsule()
-                        .fill(index <= stepIndex ? selectedAccent.baseColor : PlannerTheme.spineLine)
-                        .frame(height: 5)
-                        .animation(reduceMotion ? nil : PlannerMotion.snappy, value: stepIndex)
-                }
-            }
-
-            Spacer().frame(width: 44, height: 44)
-        }
-    }
-
-    private var welcomeStep: some View {
-        VStack(spacing: 24) {
-            Spacer()
-
-            ZStack {
-                Circle()
-                    .fill(selectedAccent.baseColor.opacity(0.14))
-                    .frame(width: 196, height: 196)
-                VStack(spacing: 10) {
-                    heroPreviewPill(icon: "sun.max.fill", title: "Morning Walk", color: .butter, time: "08:00")
-                        .offset(x: -10)
-                    heroPreviewPill(icon: "laptopcomputer", title: "Focused Work", color: .sky, time: "09:30")
-                        .offset(x: 12)
-                    heroPreviewPill(icon: "moon.stars.fill", title: "Bedtime", color: .lavender, time: "22:30")
-                        .offset(x: -6)
-                }
-            }
-            .padding(.bottom, 8)
-
-            VStack(spacing: 12) {
-                Text("The right time for every task")
-                    .plannerText(.largeTitle, weight: .bold)
-                    .foregroundStyle(PlannerTheme.inkPrimary)
-                    .multilineTextAlignment(.center)
-
-                Text("Your calendar, tasks and energy on one calm timeline, so you always know what's next.")
-                    .plannerText(.body)
-                    .foregroundStyle(PlannerTheme.inkSecondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12)
-            }
-
-            Spacer()
-
-            primaryActionButton(title: "Let's shape your day") {
-                advanceStep()
-            }
-        }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 28)
-    }
-
-    private var bookendsStep: some View {
-        let wakeMinute = DayKeyFormatter.minuteOfDay(from: wakeDate)
-        let sleepMinute = DayWindow.normalizedSleepMinute(wake: wakeMinute, sleep: DayKeyFormatter.minuteOfDay(from: sleepDate))
-
-        return VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 20) {
-                    VStack(spacing: 8) {
-                        Text("Frame your day")
-                            .plannerText(.title, weight: .bold)
-                            .foregroundStyle(PlannerTheme.inkPrimary)
-                        Text("Your wake-up and bedtime mark where each day starts and ends, so the timeline is never a blank grid.")
-                            .plannerText(.subheadline)
-                            .foregroundStyle(PlannerTheme.inkSecondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.top, 14)
-
-                    OnboardingMiniTimelinePreview(
+        NavigationStack {
+            List {
+                Section {
+                    // The welcome is a poster, set a little down the page. The day moves up to the
+                    // top when the first controls arrive, and stays there.
+                    OnboardingDayPreview(
+                        elapsed: dayElapsed,
                         wakeMinute: wakeMinute,
                         sleepMinute: sleepMinute,
-                        accentToken: selectedAccent.rawValue
+                        accent: accent,
+                        showsCalendarEvent: importsCalendar,
+                        showsAlerts: alertsEnabled
                     )
+                    .listRowInsets(EdgeInsets(top: step == .welcome ? welcomeInset : 4, leading: 0, bottom: 12, trailing: 0))
 
-                    VStack(spacing: 12) {
-                        HStack {
-                            Label("Wake up", systemImage: "sun.max.fill")
-                                .plannerText(.body, weight: .semibold)
-                                .foregroundStyle(PlannerTheme.inkPrimary)
-                            Spacer()
-                            DatePicker("", selection: $wakeDate, displayedComponents: .hourAndMinute)
-                                .labelsHidden()
-                        }
-                        .padding(14)
-                        .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
-
-                        HStack {
-                            Label("Bedtime", systemImage: "moon.stars.fill")
-                                .plannerText(.body, weight: .semibold)
-                                .foregroundStyle(PlannerTheme.inkPrimary)
-                            Spacer()
-                            DatePicker("", selection: $sleepDate, displayedComponents: .hourAndMinute)
-                                .labelsHidden()
-                        }
-                        .padding(14)
-                        .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
-                    }
+                    // The bottom inset keeps the last line clear of the section's rounded corner.
+                    heading
+                        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 18, trailing: 4))
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+
+                switch step {
+                case .welcome: EmptyView()
+                case .day: daySection
+                case .look: lookSection
+                case .connect: connectSections
+                }
+            }
+            .listSectionSpacing(18)
+            .scrollContentBackground(.hidden)
+            .background(PlannerTheme.paperCanvas)
+            .scrollBounceBehavior(.basedOnSize)
+            .contentMargins(.top, 0, for: .scrollContent)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                welcomeInset = max(0, height * 0.11)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    if step == .connect { completeOnboarding() } else { go(to: step.rawValue + 1) }
+                } label: {
+                    Text(step.actionTitle)
+                        .font(.headline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .contentTransition(.opacity)
+                }
+                .nativeProminentButton(tint: accent)
+                .controlSize(.large)
                 .padding(.horizontal, 24)
-                .padding(.bottom, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 12)
             }
-            .scrollIndicators(.hidden)
-
-            primaryActionButton(title: "Set Day Anchors") {
-                advanceStep()
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 8)
-            .padding(.bottom, 28)
-        }
-    }
-
-    private var calendarStep: some View {
-        VStack(spacing: 24) {
-            Spacer()
-
-            ZStack {
-                Circle()
-                    .fill(TaskPaletteColor.sky.baseColor.opacity(0.16))
-                    .frame(width: 124, height: 124)
-                Image(systemName: calendarConnected ? "checkmark.circle.fill" : "calendar.badge.clock")
-                    .font(.system(size: 52, weight: .medium))
-                    .foregroundStyle(TaskPaletteColor.sky.baseColor)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-
-            VStack(spacing: 10) {
-                Text("Bring your calendars along")
-                    .plannerText(.title, weight: .bold)
-                    .foregroundStyle(PlannerTheme.inkPrimary)
-                    .multilineTextAlignment(.center)
-
-                Text("Your Calendar events and Reminders appear beside your tasks. They are only read; your calendars are never changed.")
-                    .plannerText(.body)
-                    .foregroundStyle(PlannerTheme.inkSecondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            Spacer()
-
-            VStack(spacing: 12) {
-                primaryActionButton(title: calendarConnected ? "Connected — Continue" : "Sync Calendar & Reminders") {
-                    if calendarConnected {
-                        advanceStep()
-                    } else {
-                        Task {
-                            let calOK = await EventKitImporter.shared.requestCalendarAccess()
-                            let remOK = await EventKitImporter.shared.requestRemindersAccess()
-                            preferences.importCalendarsEnabled = calOK
-                            preferences.importRemindersEnabled = remOK
-                            calendarConnected = calOK || remOK
-                            if calendarConnected {
-                                AudioHapticEngine.shared.playCompletionFeedback()
-                            }
-                            advanceStep()
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if step != .welcome {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            AudioHapticEngine.shared.playSelectionTick()
+                            go(to: step.rawValue - 1)
+                        } label: {
+                            Label("Back", systemImage: "chevron.backward")
                         }
                     }
-                }
 
-                Button("Skip for now") {
-                    advanceStep()
-                }
-                .plannerText(.subheadline, weight: .medium)
-                .foregroundStyle(PlannerTheme.inkSecondary)
-                .padding(.vertical, 6)
-            }
-        }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 28)
-    }
-
-    private var notificationsStep: some View {
-        VStack(spacing: 24) {
-            Spacer()
-
-            ZStack {
-                Circle()
-                    .fill(TaskPaletteColor.peach.baseColor.opacity(0.18))
-                    .frame(width: 124, height: 124)
-                Image(systemName: notificationsConnected ? "bell.badge.fill" : "bell.and.waves.left.and.right.fill")
-                    .font(.system(size: 50, weight: .medium))
-                    .foregroundStyle(TaskPaletteColor.peach.baseColor)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-
-            VStack(spacing: 10) {
-                Text("Gentle start & end nudges")
-                    .plannerText(.title, weight: .bold)
-                    .foregroundStyle(PlannerTheme.inkPrimary)
-                    .multilineTextAlignment(.center)
-
-                Text("Get calm reminders when a block begins and finishes, plus a gentle catch-up check-in only if more than three tasks slip past.")
-                    .plannerText(.body)
-                    .foregroundStyle(PlannerTheme.inkSecondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            Spacer()
-
-            VStack(spacing: 12) {
-                primaryActionButton(title: notificationsConnected ? "Notifications Ready" : "Enable Gentle Nudges") {
-                    if notificationsConnected {
-                        advanceStep()
-                    } else {
-                        Task {
-                            let granted = await NotificationScheduler.shared.requestAuthorization()
-                            notificationsConnected = granted
-                            if granted {
-                                AudioHapticEngine.shared.playCompletionFeedback()
-                            }
-                            advanceStep()
-                        }
-                    }
-                }
-
-                Button("Maybe later") {
-                    advanceStep()
-                }
-                .plannerText(.subheadline, weight: .medium)
-                .foregroundStyle(PlannerTheme.inkSecondary)
-                .padding(.vertical, 6)
-            }
-        }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 28)
-    }
-
-    private var personalizeStep: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 20) {
-                    VStack(spacing: 8) {
-                        Text("Make it feel calm")
-                            .plannerText(.title, weight: .bold)
-                            .foregroundStyle(PlannerTheme.inkPrimary)
-                        Text("Pick your signature accent palette and reading style. You can change these anytime in Settings.")
-                            .plannerText(.subheadline)
+                    ToolbarItem(placement: .principal) {
+                        Text("Step \(step.rawValue) of \(Step.allCases.count - 1)")
+                            .plannerText(.footnote, weight: .medium, monospacedDigits: true)
                             .foregroundStyle(PlannerTheme.inkSecondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.top, 14)
-
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Accent Palette")
-                            .plannerText(.caption, weight: .semibold)
-                            .foregroundStyle(PlannerTheme.inkSecondary)
-
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
-                            ForEach(TaskPaletteColor.appColorChoices) { palette in
-                                Button {
-                                    AudioHapticEngine.shared.playSelectionTick()
-                                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                                        selectedAccent = palette
-                                    }
-                                } label: {
-                                    VStack(spacing: 6) {
-                                        Circle()
-                                            .fill(palette.baseColor)
-                                            .frame(width: 40, height: 40)
-                                            .overlay {
-                                                if selectedAccent == palette {
-                                                    Image(systemName: "checkmark")
-                                                        .font(.system(size: 14, weight: .bold))
-                                                        .foregroundStyle(.white)
-                                                }
-                                            }
-                                        Text(palette.displayName.components(separatedBy: " ").first ?? "")
-                                            .plannerText(.caption2, weight: .medium)
-                                            .foregroundStyle(PlannerTheme.inkSecondary)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(16)
-                        .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 20, style: .continuous))
-                    }
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Typography")
-                            .plannerText(.caption, weight: .semibold)
-                            .foregroundStyle(PlannerTheme.inkSecondary)
-
-                        ForEach(AppFontStyle.allCases) { style in
-                            Button {
-                                AudioHapticEngine.shared.playSelectionTick()
-                                selectedFontStyle = style
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(style.displayName)
-                                            .plannerText(.subheadline, weight: .semibold)
-                                            .foregroundStyle(PlannerTheme.inkPrimary)
-                                        Text(style.subtitle)
-                                            .plannerText(.caption)
-                                            .foregroundStyle(PlannerTheme.inkSecondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: selectedFontStyle == style ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(selectedFontStyle == style ? selectedAccent.baseColor : PlannerTheme.inkTertiary)
-                                        .font(.system(size: 20))
-                                }
-                                .padding(14)
-                                .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                        }
+                            .contentTransition(.numericText())
                     }
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 16)
-            }
-            .scrollIndicators(.hidden)
 
-            primaryActionButton(title: "Start Planning") {
-                completeOnboarding()
+                if step != .connect {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        // The defaults are a fair day; nobody has to answer anything to get in.
+                        Button("Skip") { completeOnboarding() }
+                    }
+                }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 8)
-            .padding(.bottom, 28)
+        }
+        // Switches, pickers and the toolbar take the color as it is picked.
+        .tint(accent)
+        .environment(\.appFontStyle, selectedFontStyle)
+        .onAppear(perform: runTheSampleDay)
+    }
+
+    /// The one piece of motion nobody asked for: on arrival the sample day runs from the morning
+    /// to mid-task, once, which is how the three states of a task are introduced.
+    private func runTheSampleDay() {
+        guard dayElapsed == 0 else { return }
+        if reduceMotion {
+            dayElapsed = 1
+        } else {
+            withAnimation(.easeInOut(duration: 2.4).delay(0.45)) { dayElapsed = 1 }
         }
     }
 
-    private func heroPreviewPill(icon: String, title: String, color: TaskPaletteColor, time: String) -> some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(color.baseColor)
-                .frame(width: 28, height: 28)
-                .overlay {
-                    Image(systemName: icon)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-            Text(title)
-                .plannerText(.subheadline, weight: .semibold)
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(step.title)
+                .plannerText(.title, weight: .bold)
                 .foregroundStyle(PlannerTheme.inkPrimary)
-            Spacer(minLength: 10)
-            Text(time)
-                .plannerText(.caption, weight: .medium, monospacedDigits: true)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(step.message)
+                .plannerText(.body)
                 .foregroundStyle(PlannerTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(width: 235)
-        .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
-        .shadow(color: Color.black.opacity(0.06), radius: 10, y: 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .id(step)
+        .transition(.opacity)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
-    private func primaryActionButton(title: String, action: @escaping () -> Void) -> some View {
-        Button {
-            AudioHapticEngine.shared.playSelectionTick()
-            action()
-        } label: {
-            Text(title)
-                .font(.headline.weight(.semibold))
-                .frame(maxWidth: .infinity)
+    // MARK: Steps
+
+    private var daySection: some View {
+        Section {
+            DatePicker("Wake-up", selection: $wakeDate, displayedComponents: .hourAndMinute)
+            DatePicker("Bedtime", selection: $sleepDate, displayedComponents: .hourAndMinute)
+            LabeledContent("Your Day") {
+                Text(DayKeyFormatter.formatDuration(minutes: DayWindow.sleepMinuteAfterWake(wake: wakeMinute, sleep: sleepMinute) - wakeMinute))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : PlannerMotion.snappy, value: wakeMinute)
+                    .animation(reduceMotion ? nil : PlannerMotion.snappy, value: sleepMinute)
+            }
+        } footer: {
+            Text("You can still plan a task outside these times; the app points it out.")
         }
-        .nativeProminentButton(tint: selectedAccent.baseColor)
-        .controlSize(.large)
     }
 
-    private func advanceStep() {
+    private var lookSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                LabeledContent("App Color") {
+                    Text(selectedAccent.displayName)
+                        .contentTransition(.opacity)
+                }
+
+                HStack(spacing: 0) {
+                    ForEach(TaskPaletteColor.appColorChoices) { palette in
+                        let isSelected = selectedAccent == palette
+                        Button {
+                            AudioHapticEngine.shared.playSelectionTick()
+                            PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                                selectedAccent = palette
+                            }
+                        } label: {
+                            Circle()
+                                .fill(palette.baseColor)
+                                .frame(width: 28, height: 28)
+                                // The system's own swatch selection: a ring standing off the color.
+                                .padding(4)
+                                .overlay {
+                                    if isSelected {
+                                        Circle().strokeBorder(PlannerTheme.inkPrimary, lineWidth: 2)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(palette.displayName)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Text")
+                Picker("Text", selection: $selectedFontStyle) {
+                    Text("Rounded").tag(AppFontStyle.rounded)
+                    Text("High Legibility").tag(AppFontStyle.highLegibility)
+                }
+                .pickerStyle(.segmented)
+            }
+        } footer: {
+            Text(selectedFontStyle == .rounded
+                ? "The color is for buttons, today and the + button; tasks keep their own colors. Rounded text has soft letters."
+                : "The color is for buttons, today and the + button; tasks keep their own colors. High Legibility has wider spacing and clearer digits, easier to read with dyslexia.")
+        }
+    }
+
+    @ViewBuilder
+    private var connectSections: some View {
+        Section {
+            Toggle("Show Calendar and Reminders", isOn: $importsCalendar)
+                .onChange(of: importsCalendar) { _, isOn in
+                    guard isOn else {
+                        preferences.importCalendarsEnabled = false
+                        preferences.importRemindersEnabled = false
+                        return
+                    }
+                    calendarWasDenied = false
+                    Task {
+                        let calendars = isRehearsal ? true : await EventKitImporter.shared.requestCalendarAccess()
+                        let reminders = isRehearsal ? true : await EventKitImporter.shared.requestRemindersAccess()
+                        preferences.importCalendarsEnabled = calendars
+                        preferences.importRemindersEnabled = reminders
+                        if calendars || reminders {
+                            AudioHapticEngine.shared.playCompletionFeedback()
+                        } else {
+                            calendarWasDenied = true
+                            importsCalendar = false
+                        }
+                    }
+                }
+        } footer: {
+            Text(calendarWasDenied
+                ? "Access is off. You can turn it on for this app in the Settings app."
+                : "Your events and reminders appear beside your tasks. They are only read; your calendars are never changed.")
+        }
+
+        Section {
+            Toggle("Alerts When Tasks Start and End", isOn: $alertsEnabled)
+                .onChange(of: alertsEnabled) { _, isOn in
+                    guard isOn else { return }
+                    alertsWereDenied = false
+                    Task {
+                        if isRehearsal ? true : await NotificationScheduler.shared.requestAuthorization() {
+                            AudioHapticEngine.shared.playCompletionFeedback()
+                        } else {
+                            alertsWereDenied = true
+                            alertsEnabled = false
+                        }
+                    }
+                }
+        } footer: {
+            Text(alertsWereDenied
+                ? "Notifications are off. You can turn them on for this app in the Settings app."
+                : "A notification when a task begins and when it ends, and a reminder to catch up when four or more are overdue.")
+        }
+    }
+
+    // MARK: Moving on
+
+    private func go(to index: Int) {
+        guard let next = Step(rawValue: index) else { return }
         PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-            stepIndex = min(totalSteps - 1, stepIndex + 1)
+            step = next
         }
     }
 
     private func completeOnboarding() {
-        let wakeMinute = DayKeyFormatter.minuteOfDay(from: wakeDate)
-        let sleepMinute = DayWindow.normalizedSleepMinute(wake: wakeMinute, sleep: DayKeyFormatter.minuteOfDay(from: sleepDate))
-
         preferences.wakeMinuteOfDay = wakeMinute
         preferences.sleepMinuteOfDay = sleepMinute
         preferences.defaultColorToken = selectedAccent.rawValue
