@@ -190,7 +190,10 @@ struct PlannerApp: App {
                     ("One to one", "person.fill", .butter, 870, 45),
                     ("Design review", "paintbrush.fill", .coral, 990, 60),
                     ("Coffee", "cup.and.saucer.fill", .peach, 515, 5),
-                    ("Stretch", "figure.walk", .sage, 520, 5)
+                    ("Stretch", "figure.walk", .sage, 520, 5),
+                    // Four at once, with Standup and Quick sync.
+                    ("Team chat", "bubble.left.and.bubble.right.fill", .sage, 665, 15),
+                    ("Sign off", "checkmark.seal.fill", .lavender, 665, 15)
                 ]
             }
             for (title, icon, color, start, duration) in extras {

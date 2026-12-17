@@ -1523,4 +1523,39 @@ struct DayDialScaleTests {
         #expect(abs(inside.angle(at: 1440) - 360) < 0.001)
         #expect(inside.angle(at: 660) > inside.angle(at: 540))
     }
+
+    @Test func aTaskWithOthersAtTheSameTimeIsGivenRoomForAllOfThem() {
+        // Fifteen minutes with three more tasks at the same time: each of the three needs the
+        // room of a circle on the outer lane, so the task beneath them is stretched to hold them.
+        let tasks = [(start: 540.0, end: 600.0), (start: 665.0, end: 680.0), (start: 1080.0, end: 1140.0)]
+        let alone = DayDialScale.resting(tasks: tasks)
+        let shared = DayDialScale.resting(tasks: tasks, riders: [0, 3, 0])
+        let room = { (scale: DayDialScale) in scale.angle(at: 680) - scale.angle(startingAt: 665) }
+        #expect(abs(room(alone) - 16) < 0.001)
+        #expect(room(shared) >= 3 * 10.5 - 0.001)
+        #expect(abs(shared.angle(at: 1440) - 360) < 0.001)
+
+        // While another task is held it shrinks, but not below the room its three still need.
+        let moving = DayDialScale.moving(from: shared, tasks: tasks, riders: [0, 3, 0])
+        #expect(room(moving) >= 3 * 8.5 - 0.001)
+        #expect(room(moving) < room(shared))
+    }
+
+    @Test func aDayOfManyTasksAtOnceStillClosesTheCircle() {
+        // Twelve tasks, each with four more at the same time: far more than the circle can give.
+        var tasks: [(start: Double, end: Double)] = []
+        for hour in 0..<12 {
+            let start = Double(480 + hour * 60)
+            tasks.append((start: start, end: start + 15))
+        }
+        let scale = DayDialScale.resting(tasks: tasks, riders: Array(repeating: 4, count: 12))
+        #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
+        var last = -1.0
+        for minute in stride(from: 0.0, through: 1440, by: 15) {
+            #expect(scale.angle(at: minute) >= last)
+            last = scale.angle(at: minute)
+        }
+        // There is still line between the tasks.
+        #expect(scale.angle(startingAt: 540) - scale.angle(at: 495) > 1)
+    }
 }
