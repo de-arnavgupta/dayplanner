@@ -610,39 +610,78 @@ struct PlannerDomainTests {
         #expect(!coordinator.isHoveringInboxTab)
     }
 
-    @Test("The week axis is linear, on whole hours, from wake-up to bedtime")
-    func weekTimeScaleIsLinear() {
-        // Wake 7:30 with its bookend, a 9:00–10:30 task, Bedtime at 22:30; bedtime 22:30.
+    @Test("The week axis is elastic: planned time gets room, free time folds up, and a short task is tall enough to tap")
+    func weekTimeScaleIsElastic() {
+        typealias Span = WeekTimeScale.Span
+        // Wake 7:30, a 9:00–10:30 task, a 5-minute task at 15:00, bedtime 22:30.
         let scale = WeekTimeScale(
-            blocks: [(450, 5), (540, 90), (1350, 5)],
+            spans: [
+                Span(start: 450, end: 455, minHeight: 28),
+                Span(start: 540, end: 630, minHeight: 36),
+                Span(start: 900, end: 905, minHeight: 36),
+                Span(start: 1350, end: 1355, minHeight: 28)
+            ],
             wakeMinute: 450,
             sleepMinute: 1350
         )
+        func y(_ minute: Int) -> CGFloat { scale.y(forMinute: minute) }
         #expect(scale.startMinute == 420)
         #expect(scale.endMinute == 1380)
         #expect(scale.hourMarks.first == 7 && scale.hourMarks.last == 23)
         // Nothing is drawn before the axis starts.
-        #expect(scale.y(forMinute: 300) == WeekTimeScale.topInset)
-        // Equal time, equal height: a 90-minute task is three times a 30-minute one, anywhere.
-        let ninety = scale.y(forMinute: 630) - scale.y(forMinute: 540)
-        let thirty = scale.y(forMinute: 1230) - scale.y(forMinute: 1200)
-        #expect(abs(ninety - thirty * 3) < 0.001)
+        #expect(y(300) == WeekTimeScale.topInset)
+        // Time never runs backwards down the axis.
+        let positions = stride(from: 420, through: 1380, by: 5).map(y)
+        #expect(zip(positions, positions.dropFirst()).allSatisfy { $0 < $1 })
+        // An hour with a task takes more than twice the room of an empty one, and empty hours match.
+        let busyHour = y(600) - y(540)
+        let quietHour = y(780) - y(720)
+        #expect(busyHour > quietHour * 2)
+        #expect(abs((y(840) - y(780)) - quietHour) < 0.001)
+        // Inside one task, equal time is equal height.
+        #expect(abs((y(570) - y(540)) - (y(630) - y(600))) < 0.001)
+        // A 5-minute task and a marker each get the height they asked for.
+        #expect(y(905) - y(900) >= 36 - 0.001)
+        #expect(y(455) - y(450) >= 28 - 0.001)
 
         // An early task pulls the start earlier than wake-up; a late one pushes the end.
-        let early = WeekTimeScale(blocks: [(360, 30), (1380, 45)], wakeMinute: 450, sleepMinute: 1350)
+        let early = WeekTimeScale(
+            spans: [Span(start: 360, end: 390, minHeight: 36), Span(start: 1380, end: 1425, minHeight: 36)],
+            wakeMinute: 450,
+            sleepMinute: 1350
+        )
         #expect(early.startMinute == 360)
         #expect(early.endMinute == 1440)
 
-        // A short day stretches to fill the screen; a long one keeps its minimum and scrolls.
-        let fitted = scale.fitted(to: 900)
-        #expect(abs(fitted.totalHeight - 900) < 0.001)
-        #expect(scale.fitted(to: 200).hourHeight == WeekTimeScale.minimumHourHeight)
+        // The axis loosens to fill the screen when it can; too little room leaves it at its
+        // tightest, to scroll; too much stops at its loosest.
+        #expect(abs(scale.fitted(to: 600).totalHeight - 600) < 1)
+        #expect(scale.fitted(to: 200).totalHeight == scale.totalHeight)
+        #expect(scale.totalHeight > 200)
+        let loosest = scale.fitted(to: 5000)
+        #expect(loosest.totalHeight < 800)
+        #expect(loosest.fitted(to: 5000).totalHeight == loosest.totalHeight)
+
+        // Hours that crowd together are not all named; the first always is.
+        #expect(scale.labelledHours(minSpacing: 13).first == 7)
+        let sparse = scale.labelledHours(minSpacing: 40)
+        #expect(sparse.first == 7 && sparse.count < scale.hourMarks.count)
+        #expect(zip(sparse, sparse.dropFirst()).allSatisfy { y($1 * 60) - y($0 * 60) >= 40 })
+
+        // Two short tasks back to back each keep their height: neither is pushed onto the other.
+        let pair = WeekTimeScale(
+            spans: [Span(start: 540, end: 545, minHeight: 36), Span(start: 545, end: 550, minHeight: 36)],
+            wakeMinute: 450,
+            sleepMinute: 1350
+        )
+        #expect(pair.y(forMinute: 545) - pair.y(forMinute: 540) >= 36 - 0.001)
+        #expect(pair.y(forMinute: 550) - pair.y(forMinute: 545) >= 36 - 0.001)
     }
 
     @Test("The week draws each day in one column: a later task over an earlier one, a task inside another narrower")
     func weekStack() {
         // 9:00–10:00 and 9:30–10:30 overlap; 11:00–12:00 stands alone.
-        let pair = WeekTimeScale.stack(for: [(540, 600), (570, 630), (660, 720)], minMinutes: 20)
+        let pair = WeekTimeScale.stack(for: [(540, 600), (570, 630), (660, 720)])
         #expect(pair.map(\.depth) == [0, 0, 0])
         #expect(pair.map(\.coversEarlier) == [false, true, false])
         // The first task's icon goes in the half the second leaves uncovered.
@@ -651,31 +690,20 @@ struct PlannerDomainTests {
 
         // A short task inside a long one is drawn narrower on top; the long one's icon takes the
         // longer free stretch, here the part after it.
-        let inside = WeekTimeScale.stack(for: [(540, 720), (570, 600)], minMinutes: 20)
+        let inside = WeekTimeScale.stack(for: [(540, 720), (570, 600)])
         #expect(inside.map(\.depth) == [0, 1])
         #expect(inside[0].clearStart == 600 && inside[0].clearEnd == 720)
 
         // Two tasks at the same time: the second sits inside the first, so both can be seen.
-        let same = WeekTimeScale.stack(for: [(540, 600), (540, 600), (540, 600), (540, 600)], minMinutes: 20)
+        let same = WeekTimeScale.stack(for: [(540, 600), (540, 600), (540, 600), (540, 600)])
         #expect(same.map(\.depth) == [0, 1, 2, 2])
         #expect(same[0].clearEnd == same[0].clearStart)
 
-        // A 5-minute task is drawn 20 minutes tall. Alone, it grows down from its start.
-        let alone = WeekTimeScale.stack(for: [(540, 545), (660, 720)], minMinutes: 20)
-        #expect(alone[0].drawStart == 540 && alone[0].drawEnd == 560)
-        // When the next task starts as it ends, it grows up into the free time before it, so the
-        // next task keeps its start and length and is not treated as an overlap.
-        let short = WeekTimeScale.stack(for: [(540, 545), (545, 660)], minMinutes: 20)
-        #expect(short[0].drawStart == 525 && short[0].drawEnd == 545)
-        #expect(short[1].drawStart == 545 && short[1].drawEnd == 660)
-        #expect(short[1].coversEarlier == false)
-        // No free time on either side: it keeps its height and the next task starts below it.
-        let packed = WeekTimeScale.stack(for: [(540, 600), (600, 605), (605, 660)], minMinutes: 20)
-        #expect(packed[1].drawStart == 600 && packed[1].drawEnd == 620)
-        #expect(packed[2].drawStart == 620 && packed[2].drawEnd == 660)
-        #expect(packed[2].coversEarlier == false)
+        // Tasks that only meet are not an overlap.
+        let meeting = WeekTimeScale.stack(for: [(540, 545), (545, 660)])
+        #expect(meeting.map(\.coversEarlier) == [false, false])
 
-        #expect(WeekTimeScale.stack(for: [], minMinutes: 20).isEmpty)
+        #expect(WeekTimeScale.stack(for: []).isEmpty)
     }
 
     @Test("The week card: sideways swipes change the day, vertical swipes the task, and short drags do nothing")
@@ -778,7 +806,7 @@ struct PlannerDomainTests {
         #expect(DayWindow.normalizedSleepMinute(wake: 420, sleep: 480) == 540)
         #expect(DayWindow.windDownStartMinute(wake: 420, sleep: 30) == 1410)
         #expect(DayWindow.windDownStartMinute(wake: 420, sleep: 1380) == 1380)
-        #expect(WeekTimeScale(blocks: [], wakeMinute: 420, sleepMinute: 30).endMinute == 1440)
+        #expect(WeekTimeScale(spans: [], wakeMinute: 420, sleepMinute: 30).endMinute == 1440)
     }
 
     @Test("A drop flags the task whose time it would overlap, ignoring the dragged task")

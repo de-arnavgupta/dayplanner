@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The week on one linear hour scale: each task is a block as tall as it is long, so a glance shows
-/// how full each day is. Wake Up and Bedtime are small markers on each day's line.
+/// The week as seven threads, one per day, with each task a wide pill on its thread. The hours keep
+/// their order but not an equal height: hours with tasks get room and empty hours fold up, so a
+/// glance shows what each day holds and roughly when, without the detail of the day's own timeline.
 struct WeeklyPerspectiveView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let anchorDate: Date
@@ -25,6 +26,9 @@ struct WeeklyPerspectiveView: View {
     @State private var cardOffset: CGSize = .zero
     @State private var cardOpacity: Double = 1
     @State private var gridWidth: CGFloat = 0
+    /// The height the card and the tab bar take from the bottom of the grid. The grid scrolls under
+    /// both, and is fitted to what is left above them.
+    @State private var cardInset: CGFloat = 170
     @State private var gridScroll = ScrollPosition()
     /// Where the grid is scrolled to. Read when the selection moves, never drawn, so not observed.
     @State private var gridOffset = GridOffset()
@@ -35,13 +39,28 @@ struct WeeklyPerspectiveView: View {
     private var calendar: Calendar { .current }
     private var preferences: AppPreferences { .shared }
 
-    private let leadingRailWidth: CGFloat = 40
-    /// A 5-minute task still has to be seen and tapped.
-    /// Tall enough for the task's icon, so every block shows one.
-    private let minBlockHeight: CGFloat = 18
-    /// What a short task shrinks to when the next one starts right after it, so the two stay in
-    /// one column on the day's line instead of stepping aside for each other.
-    private let tightBlockHeight: CGFloat = 12
+    private let leadingRailWidth: CGFloat = 36
+    private let sidePadding: CGFloat = 10
+    /// Wake Up and Bedtime: smaller than a task, so they cap the thread without competing with it.
+    private let markerSize: CGFloat = 22
+    private let threadWidth: CGFloat = 2.5
+
+    /// Where a day stands against the clock: all behind us, under way, or all ahead.
+    private enum DayPhase {
+        case past
+        case today(nowMinute: Int)
+        case ahead
+
+        /// 0 before a stretch of the day starts, 1 once it is over, the share gone by in between.
+        func elapsed(startMinute: Int, durationMinutes: Int) -> Double {
+            switch self {
+            case .past: 1
+            case .ahead: 0
+            case .today(let now):
+                max(0, min(1, Double(now - startMinute) / Double(max(1, durationMinutes))))
+            }
+        }
+    }
 
     var body: some View {
         let weekStart = calendar.dateInterval(of: .weekOfYear, for: anchorDate)?.start ?? calendar.startOfDay(for: anchorDate)
@@ -55,53 +74,73 @@ struct WeeklyPerspectiveView: View {
             : []
         let currentIndex = currentIndex(in: dayItems)
         let current = currentIndex.map { dayItems[$0] }
-        let baseScale = WeekTimeScale(
-            blocks: blocksByDay.flatMap { $0 }.map { ($0.startMinute, $0.durationMinutes) },
-            wakeMinute: preferences.wakeMinuteOfDay,
-            sleepMinute: preferences.sleepMinuteOfDay
-        )
 
         VStack(spacing: 0) {
             dayHeaderStrip(days: days, accent: accent)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, sidePadding)
                 .padding(.top, 4)
                 .padding(.bottom, 8)
 
             GeometryReader { proxy in
-                // The whole day fits the screen when it can; a long day scrolls instead of squashing.
-                let scale = baseScale.fitted(to: proxy.size.height - 12)
-                let columnWidth = max(24, (proxy.size.width - 24 - leadingRailWidth) / 7)
+                let columnWidth = max(24, (proxy.size.width - sidePadding * 2 - leadingRailWidth) / 7)
+                let pillWidth = min(36, (columnWidth - 12).rounded(.down))
+                let visibleHeight = max(160, proxy.size.height - cardInset)
+                // The week fits above the card when it can; a full week scrolls under it instead.
+                let scale = WeekTimeScale(
+                    spans: blocksByDay.flatMap { $0 }.map {
+                        WeekTimeScale.Span(
+                            start: $0.startMinute,
+                            end: $0.startMinute + $0.durationMinutes,
+                            // Every task is at least a circle; a marker needs only its own size.
+                            minHeight: $0.isBookendAnchor ? markerSize + 6 : pillWidth
+                        )
+                    },
+                    wakeMinute: preferences.wakeMinuteOfDay,
+                    sleepMinute: preferences.sleepMinuteOfDay
+                )
+                .fitted(to: visibleHeight - 8)
 
                 ScrollView(.vertical, showsIndicators: false) {
-                    ZStack(alignment: .topLeading) {
-                        hourGrid(scale, showsNow: days.contains(where: calendar.isDateInToday))
+                    // Redrawn once a minute: today's thread, pills and time label follow the clock.
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        let today = calendar.startOfDay(for: context.date)
+                        let nowMinute = minuteOfDay(context.date)
+                        let showsNow = days.contains { calendar.isDate($0, inSameDayAs: today) }
+                            && nowMinute >= scale.startMinute && nowMinute <= scale.endMinute
 
-                        HStack(alignment: .top, spacing: 0) {
-                            Spacer().frame(width: leadingRailWidth)
+                        ZStack(alignment: .topLeading) {
+                            hourLabels(scale, nowMinute: showsNow ? nowMinute : nil)
 
-                            ForEach(Array(days.enumerated()), id: \.element) { index, day in
-                                dayColumn(
-                                    day: day,
-                                    blocks: blocksByDay[index],
-                                    scale: scale,
-                                    width: columnWidth,
-                                    selectedID: current?.id
-                                )
+                            HStack(alignment: .top, spacing: 0) {
+                                Spacer().frame(width: leadingRailWidth)
+
+                                ForEach(Array(days.enumerated()), id: \.element) { index, day in
+                                    let start = calendar.startOfDay(for: day)
+                                    dayColumn(
+                                        day: day,
+                                        blocks: blocksByDay[index],
+                                        scale: scale,
+                                        width: columnWidth,
+                                        pillWidth: pillWidth,
+                                        selectedID: current?.id,
+                                        phase: start < today ? .past : (start == today ? .today(nowMinute: nowMinute) : .ahead)
+                                    )
+                                }
+                            }
+                            .padding(.horizontal, sidePadding)
+
+                            if showsNow {
+                                nowLabel(scale, minute: nowMinute)
                             }
                         }
-                        .padding(.horizontal, 12)
-
-                        if days.contains(where: calendar.isDateInToday) {
-                            nowLabel(scale)
-                        }
                     }
-                    .padding(.bottom, 12)
+                    .offset(x: dragX)
+                    .padding(.bottom, 8)
                 }
                 .scrollPosition($gridScroll)
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
                     gridOffset.y = y
                 }
-                .offset(x: dragX)
                 .contentShape(.rect)
                 .simultaneousGesture(weekSwipe(width: proxy.size.width))
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
@@ -110,19 +149,29 @@ struct WeeklyPerspectiveView: View {
                     guard let block = current?.block else { return }
                     let top = scale.y(forMinute: block.startMinute)
                     let bottom = scale.y(forMinute: block.startMinute + block.durationMinutes)
-                    let visible = gridOffset.y...(gridOffset.y + proxy.size.height)
+                    let visible = gridOffset.y...(gridOffset.y + visibleHeight)
                     guard top < visible.lowerBound + 8 || bottom > visible.upperBound - 8 else { return }
-                    let target = max(0, min(scale.totalHeight + 12 - proxy.size.height, top - proxy.size.height / 3))
+                    let target = max(0, min(scale.totalHeight + 8 - visibleHeight, top - visibleHeight / 3))
                     withAnimation(reduceMotion ? nil : PlannerMotion.gentle) {
                         gridScroll.scrollTo(y: target)
                     }
                 }
+                // A full week opens on the present, not on the morning that is already over.
+                .onAppear {
+                    guard days.contains(where: calendar.isDateInToday) else { return }
+                    let nowY = scale.y(forMinute: minuteOfDay(Date()))
+                    guard nowY > visibleHeight * 0.7 else { return }
+                    gridScroll.scrollTo(y: max(0, min(scale.totalHeight + 8 - visibleHeight, nowY - visibleHeight / 3)))
+                }
+                // The card floats over the grid as glass: a full week scrolls on beneath it.
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    dayCard(day: focusDay, items: dayItems, index: currentIndex)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 8 + floatingChromeClearance)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardInset = $0 }
+                }
             }
-
-            dayCard(day: focusDay, items: dayItems, index: currentIndex)
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 8 + floatingChromeClearance)
         }
         .clipped()
     }
@@ -232,57 +281,42 @@ struct WeeklyPerspectiveView: View {
 
     // MARK: Grid
 
-    private func hourGrid(_ scale: WeekTimeScale, showsNow: Bool) -> some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            hourGrid(scale, nowMinute: showsNow ? minuteOfDay(context.date) : nil)
-        }
-    }
-
-    private func hourGrid(_ scale: WeekTimeScale, nowMinute: Int?) -> some View {
+    /// The hours down the leading edge. There are no rules across the week: the threads carry the
+    /// structure, and where hours crowd together only those with room are named.
+    private func hourLabels(_ scale: WeekTimeScale, nowMinute: Int?) -> some View {
         ZStack(alignment: .topLeading) {
-            ForEach(scale.hourMarks, id: \.self) { hour in
+            ForEach(scale.labelledHours(minSpacing: 13), id: \.self) { hour in
+                let y = scale.y(forMinute: hour * 60)
                 // The current time takes the place of an hour label it would sit on.
-                let isUnderNow = nowMinute.map { abs(scale.y(forMinute: $0) - scale.y(forMinute: hour * 60)) < 13 } ?? false
-                HStack(spacing: 4) {
-                    Text(DayKeyFormatter.formatTime(minuteOfDay: hour % 24 * 60))
-                        .font(.caption2.weight(.medium).monospacedDigit())
-                        .foregroundStyle(PlannerTheme.inkTertiary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .frame(width: leadingRailWidth - 4, alignment: .trailing)
-                        .opacity(isUnderNow ? 0 : 1)
-
-                    Rectangle()
-                        .fill(PlannerTheme.spineLine.opacity(0.45))
-                        .frame(height: 0.5)
-                }
-                .frame(height: 14)
-                .offset(y: scale.y(forMinute: hour * 60) - 7)
+                let isUnderNow = nowMinute.map { abs(scale.y(forMinute: $0) - y) < 13 } ?? false
+                Text(DayKeyFormatter.formatTime(minuteOfDay: hour % 24 * 60))
+                    .font(.caption2.weight(.medium).monospacedDigit())
+                    .foregroundStyle(PlannerTheme.inkTertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: leadingRailWidth - 6, height: 14, alignment: .trailing)
+                    .opacity(isUnderNow ? 0 : 1)
+                    .offset(y: y - 7)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, sidePadding)
         .frame(height: scale.totalHeight, alignment: .top)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
     /// The current time, in the hour rail.
-    private func nowLabel(_ scale: WeekTimeScale) -> some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            let minute = minuteOfDay(context.date)
-            if minute >= scale.startMinute && minute <= scale.endMinute {
-                Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
-                    .font(.caption2.weight(.bold).monospacedDigit())
-                    .foregroundStyle(PlannerTheme.liveIndicator)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(width: leadingRailWidth - 4, height: 16, alignment: .trailing)
-                    .offset(y: scale.y(forMinute: minute) - 8)
-            }
-        }
-        .padding(.horizontal, 12)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    private func nowLabel(_ scale: WeekTimeScale, minute: Int) -> some View {
+        Text(DayKeyFormatter.formatTime(minuteOfDay: minute))
+            .font(.caption2.weight(.bold).monospacedDigit())
+            .foregroundStyle(PlannerTheme.liveIndicator)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(width: leadingRailWidth - 6, height: 16, alignment: .trailing)
+            .offset(y: scale.y(forMinute: minute) - 8)
+            .padding(.horizontal, sidePadding)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private func minuteOfDay(_ date: Date) -> Int {
@@ -294,7 +328,9 @@ struct WeeklyPerspectiveView: View {
         blocks: [TimelineRenderBlock],
         scale: WeekTimeScale,
         width: CGFloat,
-        selectedID: String?
+        pillWidth: CGFloat,
+        selectedID: String?,
+        phase: DayPhase
     ) -> some View {
         // Drawing order: by start, the longer first, so a task inside another is drawn on top of it.
         let timed = blocks.filter { !$0.isBookendAnchor }.sorted {
@@ -303,76 +339,68 @@ struct WeeklyPerspectiveView: View {
         let anchors = blocks.filter(\.isBookendAnchor)
         // One column per day: a task that overlaps an earlier one is drawn over it, as on the day's
         // timeline, so every pill keeps a width that can be read and tapped.
-        let minVisibleMinutes = Int(((tightBlockHeight + 2) / scale.hourHeight * 60).rounded(.up))
-        let placements = WeekTimeScale.stack(
-            for: timed.map { ($0.startMinute, $0.startMinute + $0.durationMinutes) },
-            minMinutes: minVisibleMinutes
-        )
-        let pillWidth = min(26, width - 6)
+        let placements = WeekTimeScale.stack(for: timed.map { ($0.startMinute, $0.startMinute + $0.durationMinutes) })
+        // The thread runs from the day's first thing to its last: Wake Up to Bedtime, as a rule.
+        let threadTop = blocks.map(\.startMinute).min().map { scale.y(forMinute: $0) } ?? WeekTimeScale.topInset
+        let threadBottom = blocks.map { $0.startMinute + $0.durationMinutes }.max().map { scale.y(forMinute: $0) }
+            ?? scale.totalHeight - WeekTimeScale.topInset
+        // The part of the day already behind us is drawn in the app's color, as on the day's spine.
+        let elapsedBottom: CGFloat = switch phase {
+        case .past: threadBottom
+        case .today(let nowMinute): max(threadTop, min(threadBottom, scale.y(forMinute: nowMinute)))
+        case .ahead: threadTop
+        }
 
         return ZStack(alignment: .top) {
-            // Every day has its line for the whole day, whether or not anything is planned.
-            Rectangle()
+            Capsule()
                 .fill(PlannerTheme.spineLine)
-                .frame(width: 1.5, height: max(0, scale.totalHeight - WeekTimeScale.topInset))
-                .offset(y: WeekTimeScale.topInset)
+                .frame(width: threadWidth, height: max(0, threadBottom - threadTop))
+                .offset(y: threadTop)
+
+            if elapsedBottom > threadTop {
+                Capsule()
+                    .fill(PlannerTheme.liveIndicator)
+                    .frame(width: threadWidth, height: elapsedBottom - threadTop)
+                    .offset(y: threadTop)
+            }
+
+            // Where today is now. A task running at this moment covers it and shows the time itself,
+            // by how far its color has filled.
+            if case .today(let nowMinute) = phase, nowMinute >= scale.startMinute, nowMinute <= scale.endMinute {
+                Circle()
+                    .fill(PlannerTheme.liveIndicator)
+                    .frame(width: 8, height: 8)
+                    .offset(y: scale.y(forMinute: nowMinute) - 4)
+                    .accessibilityHidden(true)
+            }
 
             ForEach(anchors) { anchor in
-                Image(systemName: anchor.iconName)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(TaskColorStyle(token: anchor.colorToken).badgeColor.readable())
-                    .frame(width: 16, height: 16)
-                    .background(PlannerTheme.paperCanvas, in: .circle)
-                    .offset(y: scale.y(forMinute: anchor.startMinute) - 8)
-                    .accessibilityHidden(true)
+                let top = scale.y(forMinute: anchor.startMinute)
+                let bottom = scale.y(forMinute: anchor.startMinute + anchor.durationMinutes)
+                dayMarker(anchor, hasPassed: phase.elapsed(startMinute: anchor.startMinute, durationMinutes: 1) >= 1)
+                    .offset(y: (top + bottom - markerSize) / 2)
             }
 
             ForEach(Array(timed.enumerated()), id: \.element.id) { index, block in
                 let placement = placements[index]
-                let top = scale.y(forMinute: placement.drawStart)
-                let drawnHeight = scale.y(forMinute: placement.drawEnd) - top - 2
-                // A short task grows to the icon's height when nothing starts right under it.
-                let nextStart = placements.dropFirst(index + 1).first { $0.drawStart >= placement.drawEnd }?.drawStart
-                let room = nextStart.map { scale.y(forMinute: $0) - top - 2 } ?? .infinity
-                let height = max(drawnHeight, min(minBlockHeight, room))
+                let top = scale.y(forMinute: block.startMinute)
+                // A hair of the thread shows between two tasks that meet.
+                let height = max(8, scale.y(forMinute: block.startMinute + block.durationMinutes) - top - 2)
                 // The icon sits in the part no later task covers.
-                let clearTop = scale.y(forMinute: placement.clearStart) - top
-                let clearBottom = placement.clearEnd == placement.drawEnd
-                    ? height
-                    : scale.y(forMinute: placement.clearEnd) - top - 2
+                let clearTop = max(0, scale.y(forMinute: placement.clearStart) - top)
+                let clearBottom = min(height, scale.y(forMinute: placement.clearEnd) - top - 2)
                 weekBlock(
                     block,
                     day: day,
-                    width: max(10, pillWidth - CGFloat(placement.depth) * 8),
+                    width: max(12, pillWidth - CGFloat(placement.depth) * 9),
                     height: height,
                     iconTop: clearTop,
                     iconRoom: clearBottom - clearTop,
                     coversEarlier: placement.coversEarlier,
-                    isSelected: selectedID == Self.itemID(day: day, block: block)
+                    isSelected: selectedID == Self.itemID(day: day, block: block),
+                    elapsed: phase.elapsed(startMinute: block.startMinute, durationMinutes: block.durationMinutes)
                 )
                 .offset(y: top + 1)
-            }
-
-            if calendar.isDateInToday(day) {
-                // Where today is now, over the blocks; redrawn once a minute.
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    let minute = minuteOfDay(context.date)
-                    if minute >= scale.startMinute && minute <= scale.endMinute {
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(PlannerTheme.liveIndicator)
-                                .frame(height: 2)
-                            Circle()
-                                .fill(PlannerTheme.liveIndicator)
-                                .frame(width: 8, height: 8)
-                        }
-                        .frame(height: 8)
-                        .offset(y: scale.y(forMinute: minute) - 4)
-                    }
-                }
-                .frame(height: scale.totalHeight, alignment: .top)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
             }
         }
         .frame(width: width, height: scale.totalHeight, alignment: .top)
@@ -380,6 +408,21 @@ struct WeeklyPerspectiveView: View {
         .onTapGesture {
             onSelectDay(day)
         }
+    }
+
+    /// Wake Up or Bedtime on a day's thread: in its own color once that moment has passed, gray
+    /// while it is still ahead.
+    private func dayMarker(_ anchor: TimelineRenderBlock, hasPassed: Bool) -> some View {
+        let style = TaskColorStyle(token: anchor.colorToken)
+        return Image(systemName: anchor.iconName)
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(hasPassed ? style.onBadgeColor(colorScheme: colorScheme) : PlannerTheme.inkSecondary)
+            .frame(width: markerSize, height: markerSize)
+            .background {
+                Circle().fill(hasPassed ? style.badgeColor.opacity(0.92) : PlannerTheme.pillWaiting)
+            }
+            .background(PlannerTheme.paperCanvas, in: .circle)
+            .accessibilityHidden(true)
     }
 
     private func weekBlock(
@@ -390,12 +433,38 @@ struct WeeklyPerspectiveView: View {
         iconTop: CGFloat,
         iconRoom: CGFloat,
         coversEarlier: Bool,
-        isSelected: Bool
+        isSelected: Bool,
+        elapsed: Double
     ) -> some View {
         let style = TaskColorStyle(token: block.colorToken)
         // The timeline's pill: fully rounded ends, the icon in the middle.
         let shape = Capsule(style: .continuous)
-        let iconSize: CGFloat = width >= 20 && iconRoom >= 16 ? 10 : 8
+        // The day timeline's three states: gray while waiting, the color pouring in from the top
+        // while it runs, the full color once it is over or ticked off.
+        let filled = style.badgeColor.opacity(block.isCompleted ? 0.55 : 0.92)
+        let waiting = PlannerTheme.pillWaiting
+        let isRunning = elapsed > 0.01 && elapsed < 0.99 && !block.isCompleted
+        let isWaiting = elapsed <= 0.01 && !block.isCompleted
+        let feather = min(0.18, 12 / max(1, height))
+        let fill: AnyShapeStyle = isRunning
+            ? AnyShapeStyle(
+                LinearGradient(
+                    stops: [
+                        .init(color: filled, location: 0),
+                        .init(color: filled, location: max(0, elapsed - feather)),
+                        .init(color: waiting, location: min(1, elapsed + feather)),
+                        .init(color: waiting, location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            : AnyShapeStyle(isWaiting ? waiting : filled)
+        let showsIcon = width >= 14 && iconRoom >= 14
+        let iconSize: CGFloat = width >= 28 && iconRoom >= 26 ? 15 : 11
+        // On gray the icon is ink; a white glyph nearly disappears there.
+        let iconCenter = (iconTop + iconRoom / 2) / max(1, height)
+        let iconIsOnGray = isWaiting || (isRunning && elapsed < iconCenter)
 
         return Button {
             AudioHapticEngine.shared.playSelectionTick()
@@ -406,26 +475,26 @@ struct WeeklyPerspectiveView: View {
             }
         } label: {
             shape
-                .fill(style.badgeColor.opacity(block.isCompleted ? 0.45 : 1))
+                .fill(fill)
+                // The colors are a little see-through; the page under them keeps the thread out.
+                .background(PlannerTheme.paperCanvas, in: shape)
                 .overlay(alignment: .top) {
-                    if width >= 11 && iconRoom >= 10 {
+                    if showsIcon {
                         Image(systemName: block.iconName)
-                            .font(.system(size: iconSize, weight: .bold))
-                            .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
-                            .frame(width: width - 2, height: iconRoom - 2)
+                            .font(.system(size: iconSize, weight: .semibold))
+                            .foregroundStyle(iconIsOnGray ? PlannerTheme.inkPrimary : style.onBadgeColor(colorScheme: colorScheme))
+                            .frame(width: width - 2, height: iconRoom)
                             .clipped()
-                            .offset(y: iconTop + 1)
+                            .offset(y: iconTop)
                     }
                 }
-                // Separates neighbours from each other and from the day's line.
-                .overlay(shape.strokeBorder(PlannerTheme.paperCanvas, lineWidth: 1))
                 .overlay {
                     if isSelected {
                         shape.strokeBorder(PlannerTheme.inkPrimary, lineWidth: 2)
                     }
                 }
                 .frame(width: width, height: height)
-                // Over an earlier task: a ring of the page colour parts the two pills.
+                // Over an earlier task: a ring of the page color parts the two pills.
                 .background {
                     if coversEarlier {
                         shape.fill(PlannerTheme.paperCanvas).padding(-2)
@@ -532,6 +601,8 @@ struct WeeklyPerspectiveView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .clipShape(shape)
+        // Pills pass behind the glass; a veil of the page color keeps the card's words readable.
+        .background(PlannerTheme.paperCanvas.opacity(0.5), in: shape)
         .adaptiveGlass(in: shape, interactive: true)
         .contentShape(shape)
         // One gesture, so a touch is a swipe or a tap and never both: as two separate gestures, a
@@ -655,52 +726,156 @@ enum WeekCardNavigation {
     }
 }
 
-/// The week view's time axis: one linear scale from wake-up (or the week's earliest task) to bedtime
-/// (or the latest task's end), on whole hours. Equal heights are equal amounts of time.
+/// The week view's time axis, from wake-up (or the week's earliest task) to bedtime (or the latest
+/// task's end), on whole hours. The hours keep their order but not an equal height: a stretch with
+/// a task on any day gets room, a stretch with none folds up, and a short task is given the height
+/// it needs to be seen and tapped. Within one stretch, equal time is still equal height.
 struct WeekTimeScale: Equatable {
-    static let minimumHourHeight: CGFloat = 26
     /// Room above the first hour so its label isn't clipped.
     static let topInset: CGFloat = 10
+    /// Points per minute, loosest fit to tightest: free time takes far less room than planned time.
+    static let quietRates: ClosedRange<CGFloat> = 0.25...0.55
+    static let busyRates: ClosedRange<CGFloat> = 0.7...1.2
+    /// Two tasks with a few free minutes between them still show a piece of thread.
+    static let minimumGapHeight: CGFloat = 8
+
+    /// Something drawn on the axis, on any day of the week, and the least height it can be drawn at.
+    struct Span: Equatable {
+        var start: Int
+        var end: Int
+        var minHeight: CGFloat
+    }
 
     let startMinute: Int
     let endMinute: Int
-    var hourHeight: CGFloat = WeekTimeScale.minimumHourHeight
+    private let spans: [Span]
+    /// The minutes where the pace changes, and how far down the axis each one is.
+    private var stops: [Int]
+    private var offsets: [CGFloat]
 
-    init(blocks: [(startMinute: Int, durationMinutes: Int)], wakeMinute: Int, sleepMinute: Int) {
-        let earliest = blocks.map(\.startMinute).min() ?? wakeMinute
+    init(spans: [Span], wakeMinute: Int, sleepMinute: Int) {
+        let earliest = spans.map(\.start).min() ?? wakeMinute
         let bedtime = DayWindow.sleepMinuteAfterWake(wake: wakeMinute, sleep: sleepMinute)
-        let latest = blocks.map { $0.startMinute + $0.durationMinutes }.max() ?? bedtime
-        startMinute = max(0, min(wakeMinute, earliest)) / 60 * 60
-        endMinute = min(24 * 60, (max(bedtime, latest) + 59) / 60 * 60)
+        let latest = spans.map(\.end).max() ?? bedtime
+        let start = max(0, min(wakeMinute, earliest)) / 60 * 60
+        let end = min(24 * 60, (max(bedtime, latest) + 59) / 60 * 60)
+        startMinute = start
+        endMinute = end
+        self.spans = spans
+            .map { Span(start: max(start, $0.start), end: min(end, $0.end), minHeight: $0.minHeight) }
+            .filter { $0.end > $0.start }
+            .sorted { ($0.start, $0.end) < ($1.start, $1.end) }
+        (stops, offsets) = Self.layout(start: start, end: end, spans: self.spans, looseness: 0)
     }
 
-    /// The same axis, stretched so it fills `availableHeight` when it would otherwise fall short.
+    /// The same axis, loosened until it fills `availableHeight`, as far as the rates allow. A week
+    /// too full to fit keeps its tightest form and scrolls; a light one stops short of the screen
+    /// rather than stretch its empty hours.
     func fitted(to availableHeight: CGFloat) -> WeekTimeScale {
-        let hours = CGFloat(max(1, endMinute - startMinute)) / 60
+        let target = availableHeight - Self.topInset * 2
+        func height(_ looseness: CGFloat) -> CGFloat {
+            Self.layout(start: startMinute, end: endMinute, spans: spans, looseness: looseness).offsets.last ?? 0
+        }
+        var low: CGFloat = 0
+        var high: CGFloat = 1
+        if height(0) >= target {
+            high = 0
+        } else if height(1) <= target {
+            low = 1
+        } else {
+            for _ in 0..<14 {
+                let middle = (low + high) / 2
+                if height(middle) <= target { low = middle } else { high = middle }
+            }
+        }
         var copy = self
-        copy.hourHeight = max(Self.minimumHourHeight, (availableHeight - Self.topInset * 2) / hours)
+        (copy.stops, copy.offsets) = Self.layout(start: startMinute, end: endMinute, spans: spans, looseness: min(low, high))
         return copy
+    }
+
+    /// Lays the axis out: each stretch between two neighbouring starts or ends gets a height from
+    /// its length, at the planned or the free rate, and then any span still under its least height
+    /// has its stretches scaled up to reach it. Scaling only ever adds height, so one pass is enough.
+    private static func layout(
+        start: Int,
+        end: Int,
+        spans: [Span],
+        looseness: CGFloat
+    ) -> (stops: [Int], offsets: [CGFloat]) {
+        let quiet = quietRates.lowerBound + (quietRates.upperBound - quietRates.lowerBound) * looseness
+        let busy = busyRates.lowerBound + (busyRates.upperBound - busyRates.lowerBound) * looseness
+        var points: Set<Int> = [start, end]
+        for span in spans {
+            points.insert(span.start)
+            points.insert(span.end)
+        }
+        let stops = points.sorted()
+        let indexOfStop = Dictionary(uniqueKeysWithValues: stops.enumerated().map { ($1, $0) })
+        // How many spans cover each stretch, counted with one sweep.
+        var change = [Int](repeating: 0, count: stops.count)
+        for span in spans {
+            change[indexOfStop[span.start]!] += 1
+            change[indexOfStop[span.end]!] -= 1
+        }
+        var heights: [CGFloat] = []
+        var covering = 0
+        for index in 0..<(stops.count - 1) {
+            covering += change[index]
+            let minutes = CGFloat(stops[index + 1] - stops[index])
+            heights.append(covering > 0 ? minutes * busy : max(minimumGapHeight, minutes * quiet))
+        }
+        for span in spans {
+            let range = indexOfStop[span.start]!..<indexOfStop[span.end]!
+            let current = heights[range].reduce(0, +)
+            guard current > 0, current < span.minHeight else { continue }
+            let factor = span.minHeight / current
+            for index in range { heights[index] *= factor }
+        }
+        var offsets: [CGFloat] = [0]
+        for height in heights { offsets.append(offsets[offsets.count - 1] + height) }
+        return (stops, offsets)
     }
 
     /// Vertical position of a minute, measured from the top of the axis.
     func y(forMinute minute: Int) -> CGFloat {
         let clamped = max(startMinute, min(endMinute, minute))
-        return Self.topInset + CGFloat(clamped - startMinute) / 60 * hourHeight
+        // The last stop at or before the minute.
+        var low = 0
+        var high = stops.count - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if stops[middle] <= clamped { low = middle } else { high = middle - 1 }
+        }
+        guard low < stops.count - 1 else { return Self.topInset + offsets[low] }
+        let share = CGFloat(clamped - stops[low]) / CGFloat(stops[low + 1] - stops[low])
+        return Self.topInset + offsets[low] + (offsets[low + 1] - offsets[low]) * share
     }
 
     var totalHeight: CGFloat { y(forMinute: endMinute) + Self.topInset }
 
-    /// Whole hours inside the axis, for the hour labels.
+    /// Whole hours inside the axis.
     var hourMarks: [Int] { Array((startMinute / 60)...(endMinute / 60)) }
 
-    /// Where one task is drawn in its day's single column, in minutes on the axis.
+    /// The hours to name down the rail: each at least `minSpacing` below the one named before it,
+    /// so folded-up hours don't print over each other.
+    func labelledHours(minSpacing: CGFloat) -> [Int] {
+        var result: [Int] = []
+        var lastY = -CGFloat.infinity
+        for hour in hourMarks {
+            let position = y(forMinute: hour * 60)
+            guard position - lastY >= minSpacing else { continue }
+            result.append(hour)
+            lastY = position
+        }
+        return result
+    }
+
+    /// How one task sits in its day's single column.
     struct Placement: Equatable {
-        var drawStart: Int
-        var drawEnd: Int
         /// 0 is the full width. A task that sits wholly inside an earlier one is drawn narrower on
         /// top of it (1, then 2), so the one underneath stays visible on both sides.
         var depth = 0
-        /// Drawn over part of an earlier task: it gets a ring of the page colour to part the two.
+        /// Drawn over part of an earlier task: it gets a ring of the page color to part the two.
         var coversEarlier = false
         /// The longest stretch that no later task covers, where the icon goes. Empty when a later
         /// task covers all of it.
@@ -709,48 +884,31 @@ struct WeekTimeScale: Equatable {
     }
 
     /// One column per day. `spans` are in drawing order: by start, the longer first. A task that
-    /// overlaps an earlier one is drawn over it. A task shorter than `minMinutes` is still drawn
-    /// that tall: it grows down into the free time after it, or, when the next task starts too
-    /// soon, up into the free time before it, so the next task keeps its own start and length.
-    /// Only a run of short tasks with no free time on either side pushes what follows down.
-    static func stack(for spans: [(start: Int, end: Int)], minMinutes: Int) -> [Placement] {
+    /// overlaps an earlier one is drawn over it.
+    static func stack(for spans: [(start: Int, end: Int)]) -> [Placement] {
         var result: [Placement] = []
         for (index, span) in spans.enumerated() {
-            // Where the tasks that ended before this one starts have been drawn to.
-            var floor = Int.min
-            for earlier in 0..<index where spans[earlier].end <= span.start {
-                floor = max(floor, result[earlier].drawEnd)
-            }
-            var drawStart = max(span.start, floor)
-            var drawEnd = max(span.end, drawStart + minMinutes)
-            if let next = spans[(index + 1)...].first(where: { $0.start >= span.end })?.start, drawEnd > next {
-                let grownUp = max(floor, next - minMinutes)
-                if next - grownUp >= minMinutes {
-                    drawStart = grownUp
-                    drawEnd = next
-                }
-            }
-            var placement = Placement(drawStart: drawStart, drawEnd: drawEnd, clearStart: drawStart, clearEnd: drawEnd)
-            for earlier in result where earlier.drawStart < drawEnd && drawStart < earlier.drawEnd {
+            var placement = Placement(clearStart: span.start, clearEnd: span.end)
+            for earlier in 0..<index where spans[earlier].start < span.end && span.start < spans[earlier].end {
                 placement.coversEarlier = true
-                if earlier.drawStart <= drawStart && earlier.drawEnd >= drawEnd {
-                    placement.depth = min(2, max(placement.depth, earlier.depth + 1))
+                if spans[earlier].start <= span.start && spans[earlier].end >= span.end {
+                    placement.depth = min(2, max(placement.depth, result[earlier].depth + 1))
                 }
             }
             result.append(placement)
         }
         for index in result.indices {
-            var clear = [(start: result[index].drawStart, end: result[index].drawEnd)]
-            for later in result[(index + 1)...] {
+            var clear = [spans[index]]
+            for later in spans[(index + 1)...] {
                 clear = clear.flatMap { piece -> [(start: Int, end: Int)] in
-                    guard later.drawStart < piece.end && piece.start < later.drawEnd else { return [piece] }
+                    guard later.start < piece.end && piece.start < later.end else { return [piece] }
                     var parts: [(start: Int, end: Int)] = []
-                    if piece.start < later.drawStart { parts.append((piece.start, later.drawStart)) }
-                    if later.drawEnd < piece.end { parts.append((later.drawEnd, piece.end)) }
+                    if piece.start < later.start { parts.append((piece.start, later.start)) }
+                    if later.end < piece.end { parts.append((later.end, piece.end)) }
                     return parts
                 }
             }
-            var best = (start: result[index].drawStart, end: result[index].drawStart)
+            var best = (start: spans[index].start, end: spans[index].start)
             for piece in clear where piece.end - piece.start > best.end - best.start { best = piece }
             result[index].clearStart = best.start
             result[index].clearEnd = best.end
