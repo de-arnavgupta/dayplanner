@@ -254,6 +254,8 @@ struct DayDial<Center: View>: View {
     /// Called when a pill has been held, glided to a new time and let go. Without it, pills
     /// cannot be moved.
     var onMove: ((_ id: String, _ startMinute: Int) -> Void)?
+    /// Called when a pill is tapped.
+    var onTap: ((_ id: String) -> Void)?
     private let center: (DayDialMove?) -> Center
 
     /// - Parameter center: What stands in the middle. It is given the pill being glided, if any,
@@ -266,6 +268,7 @@ struct DayDial<Center: View>: View {
         diameter: CGFloat = 260,
         showsHours: Bool = true,
         onMove: ((_ id: String, _ startMinute: Int) -> Void)? = nil,
+        onTap: ((_ id: String) -> Void)? = nil,
         @ViewBuilder center: @escaping (DayDialMove?) -> Center
     ) {
         self.pills = pills
@@ -275,6 +278,7 @@ struct DayDial<Center: View>: View {
         self.diameter = diameter
         self.showsHours = showsHours
         self.onMove = onMove
+        self.onTap = onTap
         self.center = center
     }
 
@@ -366,6 +370,10 @@ struct DayDial<Center: View>: View {
         .frame(width: diameter, height: diameter)
         .contentShape(Circle())
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+        .onTapGesture(coordinateSpace: .global) { point in
+            let finger = polar(point)
+            if let item = pillUnder(degrees: finger.degrees, radius: finger.radius) { onTap?(item.id) }
+        }
         .modifier(GlideGesture(isOn: onMove != nil, changed: glideChanged, ended: glideEnded))
     }
 
@@ -523,7 +531,7 @@ struct DayDial<Center: View>: View {
     private func laneSlices(_ lane: [Placed], on dayScale: DayDialScale) -> [Slice] {
         spaced(lane.map { item in
             let span = span(of: item, on: dayScale)
-            return (item.id, span.from, span.to, 9, pillStyle(item.pill))
+            return (item.id, span.from, span.to, item.pill.state == .missed ? 4.5 : 9, pillStyle(item.pill))
         }, radius: Self.outerLaneRadius)
     }
 
@@ -665,6 +673,18 @@ struct DayDial<Center: View>: View {
         return (degrees, hypot(dx, dy) / max(scale, 0.01))
     }
 
+    /// The pill at a place on the dial in the resting layout, with a little room round it.
+    private func pillUnder(degrees: Double, radius: CGFloat) -> Placed? {
+        let all = placed()
+        let resting = restingScale(for: all)
+        return all
+            .filter { item in
+                let span = span(of: item, on: resting)
+                return degrees >= span.from - 4 && degrees <= span.to + 4 && abs(radius - laneRadius(of: item)) <= 22
+            }
+            .min { abs(radius - laneRadius(of: $0)) < abs(radius - laneRadius(of: $1)) }
+    }
+
     private func laneRadius(of item: Placed) -> CGFloat {
         item.lane == 0 ? Self.lineRadius : Self.outerLaneRadius
     }
@@ -677,14 +697,7 @@ struct DayDial<Center: View>: View {
             // Picking up: find the pill under the finger in the resting layout.
             let all = placed()
             let resting = restingScale(for: all)
-            let under = all
-                .filter { item in
-                    let span = span(of: item, on: resting)
-                    return finger.degrees >= span.from - 4 && finger.degrees <= span.to + 4
-                        && abs(finger.radius - laneRadius(of: item)) <= 22
-                }
-                .min { abs(finger.radius - laneRadius(of: $0)) < abs(finger.radius - laneRadius(of: $1)) }
-            guard let item = under else {
+            guard let item = pillUnder(degrees: finger.degrees, radius: finger.radius) else {
                 pressMissed = true
                 return
             }

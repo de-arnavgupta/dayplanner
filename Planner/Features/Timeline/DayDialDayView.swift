@@ -1,0 +1,368 @@
+import SwiftData
+import SwiftUI
+
+/// A day: the day dial, and beneath it the day's tasks as a plain system list.
+///
+/// The dial shows the shape of the day and is where a task is moved: hold its pill and glide it
+/// round the circle. The list is where a task is read, ticked off and opened. Calendar events are
+/// thin bands inside the dial's line and rows in the list; they cannot be moved or ticked.
+struct DayDialDayView: View {
+    let date: Date
+    let allTasks: [PlannerTask]
+    let dragCoordinator: SpatialDragCoordinator
+    let onTapTask: (PlannerTask) -> Void
+    let onFocusTask: (PlannerTask) -> Void
+    let onDropComplete: ((ActiveDragPayload, DragDropTarget)) -> Void
+
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var preferences: AppPreferences { .shared }
+    private var calendar: Calendar { .current }
+
+    /// The list's sections, as Reminders names the parts of a day.
+    private enum DayPart: String, CaseIterable, Identifiable {
+        case morning = "Morning"
+        case afternoon = "Afternoon"
+        case evening = "Evening"
+
+        var id: String { rawValue }
+
+        func contains(_ minute: Int) -> Bool {
+            switch self {
+            case .morning: minute < 12 * 60
+            case .afternoon: minute >= 12 * 60 && minute < 17 * 60
+            case .evening: minute >= 17 * 60
+            }
+        }
+    }
+
+    var body: some View {
+        let dayKey = DayKeyFormatter.string(from: date, calendar: calendar)
+        let allDayTasks = allTasks
+            .filter { $0.isAllDay && $0.occurs(on: date, calendar: calendar) }
+            .sorted { $0.allDayOrder < $1.allDayOrder }
+        let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: date, calendar: calendar)
+            .sorted { ($0.startMinute, $0.durationMinutes) < ($1.startMinute, $1.durationMinutes) }
+        let tasksByID = Dictionary(allTasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let window = SpatialDragCoordinator.dayWindow(
+            in: TimelineLayoutEngine.buildSlots(blocks: blocks, includeGaps: false),
+            draggedTaskID: nil,
+            fallbackWake: preferences.wakeMinuteOfDay,
+            fallbackSleep: preferences.sleepMinuteOfDay
+        )
+
+        VStack(spacing: 0) {
+            AllDayStripView(
+                date: date,
+                allDayTasks: allDayTasks,
+                dragCoordinator: dragCoordinator,
+                onTapTask: onTapTask,
+                onToggleComplete: { toggleCompleted($0, on: dayKey) },
+                onDropComplete: onDropComplete
+            )
+
+            // One clock for the day: twice a minute is often enough for color to keep pace.
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                let relation = TimelineLayoutEngine.dayRelation(for: date, relativeTo: context.date, calendar: calendar)
+                let nowSecond = DayKeyFormatter.secondOfDay(from: context.date, calendar: calendar)
+
+                List {
+                    Section {
+                        dial(blocks, tasksByID: tasksByID, window: window, relation: relation, nowSecond: nowSecond)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
+                    }
+
+                    if blocks.isEmpty {
+                        Section {
+                            ContentUnavailableView(
+                                "Nothing Planned",
+                                systemImage: "sun.max",
+                                description: Text("Tap + to add a task.")
+                            )
+                        }
+                    } else {
+                        ForEach(DayPart.allCases) { part in
+                            let rows = blocks.filter { part.contains($0.startMinute) }
+                            if !rows.isEmpty {
+                                Section(part.rawValue) {
+                                    ForEach(rows) { block in
+                                        row(block, task: tasksByID[block.taskID], dayKey: dayKey, relation: relation, nowSecond: nowSecond)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .listSectionSpacing(.compact)
+                .scrollContentBackground(.hidden)
+                .contentMargins(.top, 0, for: .scrollContent)
+                .contentMargins(.bottom, 96, for: .scrollContent)
+            }
+        }
+    }
+
+    // MARK: The dial
+
+    private func state(of block: TimelineRenderBlock, relation: DayRelation, nowSecond: Int) -> DayDialPill.State {
+        if block.isCompleted { return .done }
+        switch relation {
+        case .past: return .missed
+        case .future: return .upcoming
+        case .today:
+            let now = Double(nowSecond) / 60
+            let start = Double(block.startMinute)
+            let length = Double(max(1, block.durationMinutes))
+            if now >= start + length { return .missed }
+            if now > start { return .running(fraction: (now - start) / length) }
+            return .upcoming
+        }
+    }
+
+    @ViewBuilder
+    private func dial(
+        _ blocks: [TimelineRenderBlock],
+        tasksByID: [UUID: PlannerTask],
+        window: (wake: Int, sleep: Int),
+        relation: DayRelation,
+        nowSecond: Int
+    ) -> some View {
+        // Wake Up and Bedtime are the two ends of the bright part of the line, not pills.
+        let tasks = blocks.filter { !$0.isBookendAnchor && !$0.isExternal }
+        let pills = tasks.map { block in
+            let style = TaskColorStyle(token: block.colorToken)
+            return DayDialPill(
+                id: block.taskID.uuidString,
+                startMinute: block.startMinute,
+                endMinute: min(1440, block.startMinute + max(1, block.durationMinutes)),
+                color: style.badgeColor,
+                onColor: style.onBadgeColor(colorScheme: colorScheme),
+                symbol: block.iconName,
+                state: state(of: block, relation: relation, nowSecond: nowSecond)
+            )
+        }
+        .laidInLanes()
+        let bands = blocks.filter(\.isExternal).map { block in
+            DayDialBand(
+                id: block.taskID.uuidString,
+                startMinute: block.startMinute,
+                endMinute: min(1440, block.startMinute + max(1, block.durationMinutes)),
+                color: TaskColorStyle(token: block.colorToken).badgeColor
+            )
+        }
+        let nowMinute = nowSecond / 60
+        let running = relation == .today
+            ? tasks.first { !$0.isCompleted && $0.startMinute <= nowMinute && nowMinute < $0.startMinute + $0.durationMinutes }
+            : nil
+        let next = relation == .today ? tasks.first { !$0.isCompleted && $0.startMinute > nowMinute } : nil
+
+        DayDial(
+            pills: pills,
+            bands: bands,
+            wakeMinute: window.wake,
+            sleepMinute: window.sleep,
+            onMove: { id, startMinute in
+                guard let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }), !task.isExternal else { return }
+                UndoCenter.shared.record("Moved to \(DayKeyFormatter.formatTime(minuteOfDay: startMinute))", before: [task])
+                task.startMinuteOfDay = startMinute
+                try? modelContext.save()
+            },
+            onTap: { id in
+                if let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }) { onTapTask(task) }
+            }
+        ) { move in
+            let moving = move.flatMap { move in tasks.first { $0.taskID.uuidString == move.id } }
+            let done = tasks.filter(\.isCompleted).count
+
+            VStack(spacing: 2) {
+                Group {
+                    if moving != nil {
+                        Text("Move to")
+                    } else if running != nil {
+                        Text("Now")
+                    } else if next != nil {
+                        Text("Next")
+                    } else {
+                        Text(tasks.isEmpty ? "Free" : "\(done) of \(tasks.count) done")
+                    }
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(PlannerTheme.inkSecondary)
+
+                if let shown = moving ?? running ?? next {
+                    Text(shown.title)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .multilineTextAlignment(.center)
+                }
+
+                Group {
+                    if let move, let moving {
+                        Text(DayKeyFormatter.formatTimeRange(startMinute: move.startMinute, durationMinutes: moving.durationMinutes))
+                    } else if let running {
+                        Text("until \(DayKeyFormatter.formatTime(minuteOfDay: (running.startMinute + running.durationMinutes) % 1440))")
+                    } else if let next {
+                        Text("at \(DayKeyFormatter.formatTime(minuteOfDay: next.startMinute))")
+                    }
+                }
+                .font(.subheadline)
+                .fontDesign(.rounded)
+                .monospacedDigit()
+                .foregroundStyle(PlannerTheme.inkSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("The day on a 24-hour circle")
+        .accessibilityValue(
+            tasks.isEmpty
+                ? "Nothing planned"
+                : "\(tasks.count) tasks, \(tasks.filter(\.isCompleted).count) done. The tasks are listed below."
+        )
+    }
+
+    // MARK: The list
+
+    private func row(
+        _ block: TimelineRenderBlock,
+        task: PlannerTask?,
+        dayKey: String,
+        relation: DayRelation,
+        nowSecond: Int
+    ) -> some View {
+        let style = TaskColorStyle(token: block.colorToken)
+        let nowMinute = nowSecond / 60
+        let isRunning = relation == .today && !block.isCompleted
+            && block.startMinute <= nowMinute && nowMinute < block.startMinute + block.durationMinutes
+        let canTick = !block.isBookendAnchor && !block.isExternal
+        // Wake Up and Bedtime mark the day's ends: they are never struck through.
+        let isDone = block.isCompleted && canTick
+
+        // The row is a button, so the list highlights it on touch like any other row.
+        return Button {
+            if let task { onTapTask(task) }
+        } label: {
+            HStack(spacing: 12) {
+                // The same symbol the task's pill carries on the dial, always in its own color.
+                Image(systemName: block.iconName)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
+                    .frame(width: 30, height: 40)
+                    .background(style.badgeColor.opacity(isDone ? 0.5 : 1), in: .capsule)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(block.title)
+                        .font(.body.weight(.medium))
+                        // Explicit ink: inside a button, .primary would take the tint.
+                        .foregroundStyle(isDone ? PlannerTheme.inkSecondary : PlannerTheme.inkPrimary)
+                        .strikethrough(isDone)
+
+                    HStack(spacing: 4) {
+                        if isRunning {
+                            Text("Now")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(style.badgeColor.readable(against: PlannerTheme.elevatedSurface))
+                        }
+                        if block.isExternal {
+                            Image(systemName: "calendar")
+                                .accessibilityLabel("Calendar event")
+                        }
+                        Text(
+                            block.isBookendAnchor
+                                ? DayKeyFormatter.formatTime(minuteOfDay: block.startMinute % 1440)
+                                : DayKeyFormatter.formatTimeRange(startMinute: block.startMinute, durationMinutes: block.durationMinutes)
+                        )
+                        .monospacedDigit()
+                        if block.subtaskCount > 0 {
+                            Text("· \(block.completedSubtaskCount)/\(block.subtaskCount)")
+                                .monospacedDigit()
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(PlannerTheme.inkSecondary)
+                }
+
+                Spacer(minLength: 0)
+
+                if canTick, let task {
+                    Button {
+                        toggleCompleted(task, on: dayKey)
+                    } label: {
+                        Image(systemName: block.isCompleted ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .foregroundStyle(block.isCompleted ? style.badgeColor : Color(uiColor: .tertiaryLabel))
+                            .contentTransition(.symbolEffect(.replace))
+                            // 44pt to touch, without making the row taller.
+                            .contentShape(.circle.inset(by: -10))
+                    }
+                    // Borderless keeps it a separate target inside the row's button.
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(block.isCompleted ? "Mark incomplete" : "Mark complete")
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if canTick, let task {
+                Button {
+                    toggleCompleted(task, on: dayKey)
+                } label: {
+                    Label(block.isCompleted ? "Undo" : "Done", systemImage: "checkmark")
+                }
+                .tint(style.badgeColor)
+
+                Button {
+                    onFocusTask(task)
+                } label: {
+                    Label("Focus", systemImage: "timer")
+                }
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if canTick, let task {
+                Button(role: .destructive) {
+                    delete(task, on: dayKey)
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+            }
+        }
+    }
+
+    // MARK: Actions
+
+    private func toggleCompleted(_ task: PlannerTask, on dayKey: String) {
+        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+            task.toggleCompleted(on: dayKey)
+            try? modelContext.save()
+        }
+        if task.isCompleted(on: dayKey) {
+            AudioHapticEngine.shared.playCompletionFeedback()
+        } else {
+            AudioHapticEngine.shared.playSelectionTick()
+        }
+    }
+
+    /// A repeating task loses only this day; any other task is deleted. Either can be undone.
+    private func delete(_ task: PlannerTask, on dayKey: String) {
+        guard !task.isExternal else { return }
+        UndoCenter.shared.record("Deleted \(task.title)", before: [task])
+        if task.recurrence != .none {
+            if !task.excludedDayKeys.contains(dayKey) {
+                task.excludedDayKeys.append(dayKey)
+            }
+        } else {
+            modelContext.delete(task)
+        }
+        try? modelContext.save()
+        AudioHapticEngine.shared.playDeleteFeedback()
+    }
+}

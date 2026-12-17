@@ -491,7 +491,7 @@ struct RootShellView: View {
                     // Two transitions: the day slides sideways inside this container when the date
                     // changes, and the container itself zooms out when you switch to week or month.
                     ZStack {
-                    TimelineDayView(
+                    DayDialDayView(
                         date: selectedDate,
                         allTasks: allTasks,
                         dragCoordinator: dragCoordinator,
@@ -505,22 +505,9 @@ struct RootShellView: View {
                         onFocusTask: { task in
                             focusedTaskID = task.id
                         },
-                        onTapGap: { gap in
-                            editorPresentation = TaskEditorPresentation(
-                                prefilledDayKey: DayKeyFormatter.string(from: selectedDate),
-                                prefilledStartMinute: gap.startMinute,
-                                prefilledDuration: min(120, gap.durationMinutes)
-                            )
-                        },
-                        onDropComplete: handleDropResult,
-                        onPullToWeek: {
-                            PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
-                                perspective = .weekly
-                            }
-                        }
+                        onDropComplete: handleDropResult
                     )
                     .id(DayKeyFormatter.string(from: selectedDate))
-                    .simultaneousGesture(daySwipe)
                     .transition(
                         reduceMotion
                             ? .opacity
