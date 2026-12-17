@@ -18,7 +18,12 @@ struct AllDayStripView: View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
         let dayKey = DayKeyFormatter.string(from: date)
 
-        VStack(alignment: .leading, spacing: 6) {
+        // The band keeps the height of a row of chips on every day, with or without all-day
+        // tasks, so the circle beneath stays at one height as you go from day to day. An unseen
+        // chip sets it, so it matches at every text size.
+        ZStack(alignment: .leading) {
+            heightOfAChip.hidden()
+
             if !allDayTasks.isEmpty || isDropTargeted || dragCoordinator.isDragging {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -111,7 +116,6 @@ struct AllDayStripView: View {
                 )
             }
         }
-        .frame(minHeight: (!allDayTasks.isEmpty || dragCoordinator.isDragging) ? 42 : 4)
         .animation(reduceMotion ? nil : PlannerMotion.snappy, value: isDropTargeted)
         .animation(reduceMotion ? nil : PlannerMotion.snappy, value: allDayTasks.count)
         .background {
@@ -121,5 +125,18 @@ struct AllDayStripView: View {
                 dragCoordinator.allDayZoneFrame = newFrame
             }
         }
+    }
+
+    /// A chip like the ones above, laid out but never shown.
+    private var heightOfAChip: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "circle").font(.caption.weight(.semibold))
+            Text("All-day").plannerText(.caption, weight: .semibold)
+            Image(systemName: "circle").font(.subheadline.weight(.semibold))
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .padding(.vertical, 6)
+        .accessibilityHidden(true)
     }
 }
