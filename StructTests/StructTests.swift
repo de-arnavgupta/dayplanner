@@ -678,6 +678,38 @@ struct StructDomainTests {
         #expect(WeekTimeScale.stack(for: [], minMinutes: 20).isEmpty)
     }
 
+    @Test("The week card: sideways swipes change the day, vertical swipes the task, and short drags do nothing")
+    func weekCardSwipes() {
+        typealias Nav = WeekCardNavigation
+        // Left and up move forward, as content moves under a finger.
+        #expect(Nav.swipe(translation: CGSize(width: -80, height: 10), predicted: CGSize(width: -200, height: 20)) == .day(1))
+        #expect(Nav.swipe(translation: CGSize(width: 80, height: -10), predicted: CGSize(width: 200, height: 0)) == .day(-1))
+        #expect(Nav.swipe(translation: CGSize(width: 5, height: -60), predicted: CGSize(width: 0, height: -150)) == .task(1))
+        #expect(Nav.swipe(translation: CGSize(width: -5, height: 60), predicted: CGSize(width: 0, height: 150)) == .task(-1))
+        // A short drag counts only when it was thrown.
+        #expect(Nav.swipe(translation: CGSize(width: 0, height: -20), predicted: CGSize(width: 0, height: -40)) == nil)
+        #expect(Nav.swipe(translation: CGSize(width: 0, height: -20), predicted: CGSize(width: 0, height: -180)) == .task(1))
+        #expect(Nav.swipe(translation: CGSize(width: 4, height: 6), predicted: CGSize(width: 300, height: 300)) == nil)
+
+        // A day's tasks do not wrap around.
+        #expect(Nav.step(0, count: 3, by: 1) == 1)
+        #expect(Nav.step(2, count: 3, by: 1) == nil)
+        #expect(Nav.step(0, count: 3, by: -1) == nil)
+
+        // Moving to another day lands on the task nearest the time that was picked.
+        #expect(Nav.closestIndex(toMinute: 600, starts: [480, 590, 900]) == 1)
+        #expect(Nav.closestIndex(toMinute: 540, starts: [480, 600]) == 0)
+        #expect(Nav.closestIndex(toMinute: 600, starts: []) == nil)
+
+        // Today starts on the task running now, else the next one, else the last.
+        let spans = [(start: 480, end: 540), (start: 600, end: 660), (start: 900, end: 960)]
+        #expect(Nav.indexForNow(620, spans: spans) == 1)
+        #expect(Nav.indexForNow(700, spans: spans) == 2)
+        #expect(Nav.indexForNow(1200, spans: spans) == 2)
+        #expect(Nav.indexForNow(300, spans: spans) == 0)
+        #expect(Nav.indexForNow(300, spans: []) == nil)
+    }
+
     @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")
     @MainActor
     func duplicateCleanupRemovesRepeatedAnchorsAndImports() throws {
