@@ -443,6 +443,53 @@ struct StructDomainTests {
         #expect(marked[0].isOverlapping == true)
         #expect(marked[1].isOverlapping == true)
         #expect(marked[2].isOverlapping == false)
+
+        // Only the later task of a pair carries the join: which task it runs into, for how long,
+        // and when that one ends.
+        #expect(marked[0].overlap == nil)
+        #expect(marked[1].overlap == TimelineOverlap(taskID: blockA.taskID, title: "Standup", minutes: 30, endMinute: 600))
+        #expect(marked[2].overlap == nil)
+        #expect(TimelineLayoutEngine.startAfterOverlap(marked[1].overlap!, durationMinutes: 45) == 600)
+        // No room left in the day after the earlier task: no move is offered.
+        let late = TimelineOverlap(taskID: UUID(), title: "Late", minutes: 10, endMinute: 1430)
+        #expect(TimelineLayoutEngine.startAfterOverlap(late, durationMinutes: 30) == nil)
+    }
+
+    @Test("An overlap names the task above: the longer one at the same start, never a finished task or a day marker")
+    func overlapPartner() {
+        func block(_ title: String, _ start: Int, _ duration: Int, done: Bool = false, marker: Bool = false) -> TimelineRenderBlock {
+            TimelineRenderBlock(
+                id: UUID(), taskID: UUID(), title: title, notes: "",
+                iconName: "circle", colorToken: "coral",
+                startMinute: start, durationMinutes: duration,
+                isCompleted: done, isBookendAnchor: marker, isExternal: false,
+                energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+                height: 80
+            )
+        }
+        // A short task inside a long one overlaps it for its whole length.
+        let inside = TimelineLayoutEngine.markOverlaps(in: [block("Long", 540, 180), block("Short", 600, 30)])
+        #expect(inside[1].overlap?.title == "Long")
+        #expect(inside[1].overlap?.minutes == 30)
+        #expect(inside[1].overlap?.endMinute == 720)
+
+        // Same start: the day lists the shorter first, so the longer one carries the join.
+        let sameStart = TimelineLayoutEngine.markOverlaps(in: [block("Hour", 540, 60), block("Quarter", 540, 15)])
+        #expect(sameStart[0].overlap?.title == "Quarter")
+        #expect(sameStart[0].overlap?.minutes == 15)
+        #expect(sameStart[1].overlap == nil)
+
+        // Of two earlier tasks, the one sharing more time is named.
+        let two = TimelineLayoutEngine.markOverlaps(in: [block("A", 540, 70), block("B", 570, 120), block("C", 600, 60)])
+        #expect(two[2].overlap?.title == "B")
+        #expect(two[2].overlap?.minutes == 60)
+
+        // A finished task or a marker of the day's edge leaves nothing to resolve.
+        let done = TimelineLayoutEngine.markOverlaps(in: [block("Done", 540, 60, done: true), block("Next", 570, 60)])
+        #expect(done[1].isOverlapping)
+        #expect(done[1].overlap == nil)
+        let marker = TimelineLayoutEngine.markOverlaps(in: [block("Rise", 420, 30, marker: true), block("Run", 430, 30)])
+        #expect(marker[1].overlap == nil)
     }
 
     @Test("Default icon suggestion uses checklist when title is empty or unmatched")
@@ -592,17 +639,43 @@ struct StructDomainTests {
         #expect(scale.fitted(to: 200).hourHeight == WeekTimeScale.minimumHourHeight)
     }
 
-    @Test("Overlapping tasks in the week sit side by side; the rest keep the full width")
-    func weekLanes() {
+    @Test("The week draws each day in one column: a later task over an earlier one, a task inside another narrower")
+    func weekStack() {
         // 9:00–10:00 and 9:30–10:30 overlap; 11:00–12:00 stands alone.
-        let lanes = WeekTimeScale.lanes(for: [(540, 600), (570, 630), (660, 720)])
-        #expect(lanes[0].lane == 0 && lanes[0].of == 2)
-        #expect(lanes[1].lane == 1 && lanes[1].of == 2)
-        #expect(lanes[2].lane == 0 && lanes[2].of == 1)
-        // A third task that starts after the first ends reuses its lane.
-        let chain = WeekTimeScale.lanes(for: [(540, 600), (570, 660), (600, 630)])
-        #expect(chain[2].lane == 0 && chain[2].of == 2)
-        #expect(WeekTimeScale.lanes(for: []).isEmpty)
+        let pair = WeekTimeScale.stack(for: [(540, 600), (570, 630), (660, 720)], minMinutes: 20)
+        #expect(pair.map(\.depth) == [0, 0, 0])
+        #expect(pair.map(\.coversEarlier) == [false, true, false])
+        // The first task's icon goes in the half the second leaves uncovered.
+        #expect(pair[0].clearStart == 540 && pair[0].clearEnd == 570)
+        #expect(pair[1].clearStart == 570 && pair[1].clearEnd == 630)
+
+        // A short task inside a long one is drawn narrower on top; the long one's icon takes the
+        // longer free stretch, here the part after it.
+        let inside = WeekTimeScale.stack(for: [(540, 720), (570, 600)], minMinutes: 20)
+        #expect(inside.map(\.depth) == [0, 1])
+        #expect(inside[0].clearStart == 600 && inside[0].clearEnd == 720)
+
+        // Two tasks at the same time: the second sits inside the first, so both can be seen.
+        let same = WeekTimeScale.stack(for: [(540, 600), (540, 600), (540, 600), (540, 600)], minMinutes: 20)
+        #expect(same.map(\.depth) == [0, 1, 2, 2])
+        #expect(same[0].clearEnd == same[0].clearStart)
+
+        // A 5-minute task is drawn 20 minutes tall. Alone, it grows down from its start.
+        let alone = WeekTimeScale.stack(for: [(540, 545), (660, 720)], minMinutes: 20)
+        #expect(alone[0].drawStart == 540 && alone[0].drawEnd == 560)
+        // When the next task starts as it ends, it grows up into the free time before it, so the
+        // next task keeps its start and length and is not treated as an overlap.
+        let short = WeekTimeScale.stack(for: [(540, 545), (545, 660)], minMinutes: 20)
+        #expect(short[0].drawStart == 525 && short[0].drawEnd == 545)
+        #expect(short[1].drawStart == 545 && short[1].drawEnd == 660)
+        #expect(short[1].coversEarlier == false)
+        // No free time on either side: it keeps its height and the next task starts below it.
+        let packed = WeekTimeScale.stack(for: [(540, 600), (600, 605), (605, 660)], minMinutes: 20)
+        #expect(packed[1].drawStart == 600 && packed[1].drawEnd == 620)
+        #expect(packed[2].drawStart == 620 && packed[2].drawEnd == 660)
+        #expect(packed[2].coversEarlier == false)
+
+        #expect(WeekTimeScale.stack(for: [], minMinutes: 20).isEmpty)
     }
 
     @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")

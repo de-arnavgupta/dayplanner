@@ -31,6 +31,10 @@ struct TimelineTaskCardView: View {
     let onDragChanged: (CGPoint) -> Void
     let onDragEnded: () -> Void
     var onShiftMinutes: (Int) -> Void = { _ in }
+    /// The pill reaches up over the task above, which this one overlaps.
+    var tucksOntoAbove = false
+    /// Moves the task to the given start, clear of the one it overlaps.
+    var onStartAfterOverlap: ((Int) -> Void)? = nil
     var onMoveToInbox: () -> Void = {}
     var onDeleteTask: () -> Void = {}
 
@@ -155,14 +159,26 @@ struct TimelineTaskCardView: View {
 
             // Unified Spine Pill + Boxless Task Content (single draggable card, zero ScrollView conflict)
             HStack(alignment: .top, spacing: 0) {
+                // An overlapping task's pill starts on the pill above. It is drawn taller and hangs
+                // out of the top of its frame, so the row keeps its height and a drop still reads
+                // the right time from the layout.
+                let tuck: CGFloat = tucksOntoAbove ? TimelineLayoutEngine.slotSpacing + 14 : 0
+                let isRunning = clampedProgress > 0.01 && clampedProgress < 0.99
                 elongatedSpinePill(
                     style: style,
-                    height: pillHeight,
-                    progress: clampedProgress
+                    height: pillHeight + tuck,
+                    // The fill line stays where the time is, measured on the row's own height.
+                    progress: isRunning ? (tuck + clampedProgress * pillHeight) / (pillHeight + tuck) : clampedProgress
                 )
-                .frame(width: 44, height: pillHeight)
+                .background {
+                    if tucksOntoAbove {
+                        // A ring of the page colour parts the two pills.
+                        Capsule().fill(StructTheme.paperCanvas).padding(-3)
+                    }
+                }
+                .frame(width: 44, height: pillHeight, alignment: .bottom)
                 .overlay(alignment: .top) {
-                    if let joinFromAbove {
+                    if let joinFromAbove, !tucksOntoAbove {
                         SpineJoinLine(join: joinFromAbove, accentColor: accentColor, length: TimelineLayoutEngine.slotSpacing + 4)
                             .offset(y: -(TimelineLayoutEngine.slotSpacing + 2))
                     }
@@ -170,13 +186,8 @@ struct TimelineTaskCardView: View {
                 .padding(.trailing, 10)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    if block.isOverlapping && !block.isCompleted {
-                        Label("Tasks are overlapping", systemImage: "exclamationmark.circle.fill")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(StructTheme.liveIndicator.readable())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(StructTheme.liveIndicator.opacity(0.14), in: .capsule)
+                    if let overlap = block.overlap, !block.isCompleted {
+                        overlapJoin(overlap)
                     }
 
                     HStack(alignment: .center, spacing: 10) {
@@ -303,6 +314,9 @@ struct TimelineTaskCardView: View {
                 }
                 .padding(.leading, 6)
                 .frame(maxWidth: .infinity, minHeight: block.height, alignment: .center)
+                // Its own height, whatever it is offered: this is what the pill is sized from, and a
+                // height that followed the offer could chase the pill's for good.
+                .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.height
                 } action: { newHeight in
@@ -421,7 +435,10 @@ struct TimelineTaskCardView: View {
             let left = max(1, Int((Double(block.durationMinutes) * (1 - progress)).rounded()))
             parts.append("in progress, \(left == 1 ? "1 minute" : "\(left) minutes") left")
         }
-        if block.isOverlapping && !block.isCompleted {
+        if let overlap = block.overlap, !block.isCompleted {
+            let minutes = overlap.minutes == 1 ? "1 minute" : "\(overlap.minutes) minutes"
+            parts.append("overlaps \(overlap.title) by \(minutes)")
+        } else if block.isOverlapping && !block.isCompleted {
             parts.append("overlaps another task")
         }
         if let outsideDay {
@@ -451,6 +468,54 @@ struct TimelineTaskCardView: View {
             return DayKeyFormatter.formatTime(minuteOfDay: block.startMinute)
         }
         return "\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute))–\(DayKeyFormatter.formatTime(minuteOfDay: block.endMinute)) (\(DayKeyFormatter.formatDuration(minutes: block.durationMinutes)))"
+    }
+
+    /// Where this task could start to clear the one it overlaps, when it can be moved.
+    fileprivate var startAfterOverlap: Int? {
+        guard let overlap = block.overlap, !block.isCompleted, !block.isExternal, onStartAfterOverlap != nil else { return nil }
+        return TimelineLayoutEngine.startAfterOverlap(overlap, durationMinutes: block.durationMinutes)
+    }
+
+    /// One note for the pair, on the later task: how long the two share, and a way out.
+    @ViewBuilder
+    private func overlapJoin(_ overlap: TimelineOverlap) -> some View {
+        let note = HStack(spacing: 4) {
+            Image(systemName: "exclamationmark.circle.fill")
+            Text("\(DayKeyFormatter.formatDuration(minutes: overlap.minutes)) overlap with \(overlap.title)")
+                .lineLimit(1)
+            if startAfterOverlap != nil {
+                Image(systemName: "chevron.down")
+                    .imageScale(.small)
+            }
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(StructTheme.liveIndicator.readable())
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(StructTheme.liveIndicator.opacity(0.14), in: .capsule)
+
+        if let start = startAfterOverlap {
+            Menu {
+                Button {
+                    onStartAfterOverlap?(start)
+                } label: {
+                    Label(
+                        "Start at \(DayKeyFormatter.formatTime(minuteOfDay: start)), After \(overlap.title)",
+                        systemImage: "arrow.down.to.line"
+                    )
+                }
+                Button(action: onTapCard) {
+                    Label("Edit Task", systemImage: "pencil")
+                }
+            } label: {
+                note
+            }
+            // A menu takes whatever height it is offered. The card measures its own height to size
+            // the pill, so a height that follows the offer made the two chase each other for good.
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            note
+        }
     }
 
     @ViewBuilder
@@ -591,6 +656,13 @@ private struct CardAccessibility: ViewModifier {
             }
             .accessibilityAction(named: "Move to Inbox") {
                 card.onMoveToInbox()
+            }
+            .accessibilityActions {
+                if let start = card.startAfterOverlap, let overlap = card.block.overlap {
+                    Button("Start at \(DayKeyFormatter.formatTime(minuteOfDay: start)), After \(overlap.title)") {
+                        card.onStartAfterOverlap?(start)
+                    }
+                }
             }
             .accessibilityActions {
                 ForEach(card.nestTargets) { target in

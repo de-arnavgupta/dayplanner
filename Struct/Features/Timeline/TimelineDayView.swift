@@ -126,6 +126,13 @@ struct TimelineDayView: View {
                                                 guard index > 0, case .task = layoutSlots[index - 1] else { return false }
                                                 return true
                                             }()
+                                            // An overlapping task's pill starts on the pill above, when the
+                                            // row above is a task and not a marker of the day's edge.
+                                            let tucksOntoAbove: Bool = {
+                                                guard block.overlap != nil, !block.isCompleted, index > 0,
+                                                      case .task(let above) = layoutSlots[index - 1] else { return false }
+                                                return !above.isBookendAnchor
+                                            }()
                                             let joinIsPast = relation == .past || (isToday && nowMinute >= block.startMinute)
                                             let modelTask = tasksByID[block.taskID]
                                             let isActiveNow = isToday && nowMinute >= block.startMinute && nowMinute < block.endMinute
@@ -208,6 +215,19 @@ struct TimelineDayView: View {
                                                     let maxStart = max(0, 1440 - modelTask.durationMinutes)
                                                     modelTask.startMinuteOfDay = min(maxStart, max(0, current + delta))
                                                     try? modelContext.save()
+                                                    AudioHapticEngine.shared.playSelectionTick()
+                                                },
+                                                tucksOntoAbove: tucksOntoAbove,
+                                                onStartAfterOverlap: { minute in
+                                                    guard let modelTask, !modelTask.isExternal else { return }
+                                                    UndoCenter.shared.record(
+                                                        "Moved to \(DayKeyFormatter.formatTime(minuteOfDay: minute))",
+                                                        before: [modelTask]
+                                                    )
+                                                    StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                                                        modelTask.startMinuteOfDay = minute
+                                                        try? modelContext.save()
+                                                    }
                                                     AudioHapticEngine.shared.playSelectionTick()
                                                 },
                                                 onMoveToInbox: {
