@@ -68,6 +68,8 @@ struct DayDial<Center: View>: View {
     var onMove: ((_ id: String, _ startMinute: Int) -> Void)?
     /// Called when a pill is tapped.
     var onTap: ((_ id: String) -> Void)?
+    /// Called with true when a pill is picked up and false when it is let go.
+    var onHold: ((Bool) -> Void)?
     private let center: (DayDialMove?) -> Center
 
     /// - Parameter center: What stands in the middle. It is given the pill being glided, if any,
@@ -81,6 +83,7 @@ struct DayDial<Center: View>: View {
         showsHours: Bool = true,
         onMove: ((_ id: String, _ startMinute: Int) -> Void)? = nil,
         onTap: ((_ id: String) -> Void)? = nil,
+        onHold: ((Bool) -> Void)? = nil,
         @ViewBuilder center: @escaping (DayDialMove?) -> Center
     ) {
         self.pills = pills
@@ -91,6 +94,7 @@ struct DayDial<Center: View>: View {
         self.showsHours = showsHours
         self.onMove = onMove
         self.onTap = onTap
+        self.onHold = onHold
         self.center = center
     }
 
@@ -575,6 +579,7 @@ struct DayDial<Center: View>: View {
                 finger: finger.degrees
             )
             AudioHapticEngine.shared.playPickupFeedback()
+            onHold?(true)
             PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) { glide = picked }
             return
         }
@@ -600,6 +605,7 @@ struct DayDial<Center: View>: View {
     private func glideEnded() {
         pressMissed = false
         guard let current = glide else { return }
+        onHold?(false)
         let start = snapped(current)
         AudioHapticEngine.shared.playSelectionTick()
         let move = start != current.original ? DayDialMove(id: current.id, startMinute: start) : nil

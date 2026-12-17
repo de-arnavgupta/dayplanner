@@ -50,7 +50,6 @@ struct RootShellView: View {
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: Date())
     @State private var dateTransitionForward: Bool = true
     /// Set while a sideways drag on the day turned out to be a task being moved.
-    @State private var daySwipeBlocked = false
     @State private var perspective: TimelinePerspective = .daily
     @State private var dragCoordinator = SpatialDragCoordinator()
     @State private var editorPresentation: TaskEditorPresentation?
@@ -505,7 +504,8 @@ struct RootShellView: View {
                         onFocusTask: { task in
                             focusedTaskID = task.id
                         },
-                        onDropComplete: handleDropResult
+                        onDropComplete: handleDropResult,
+                        onSwipeDay: shiftDay
                     )
                     .id(DayKeyFormatter.string(from: selectedDate))
                     .transition(
@@ -632,35 +632,18 @@ struct RootShellView: View {
                 }
             }
 
-            // Density only changes the day timeline, so the menu leaves with it. That also leaves
-            // room for Today and energy beside the longer month title.
-            if perspective == .daily {
-                timelineOptionsMenu
-            }
         }
     }
 
-    /// A sideways swipe on the day moves to the next or previous day, the way the week and the
-    /// date strip already do. A task being dragged is not a swipe.
-    private var daySwipe: some Gesture {
-        DragGesture(minimumDistance: 30)
-            .onChanged { _ in
-                if dragCoordinator.isDragging { daySwipeBlocked = true }
-            }
-            .onEnded { value in
-                defer { daySwipeBlocked = false }
-                let dx = value.translation.width, dy = value.translation.height
-                guard !daySwipeBlocked, !dragCoordinator.isDragging,
-                      abs(dx) > abs(dy) * 2,
-                      abs(dx) > 70 || abs(value.predictedEndTranslation.width) > 220,
-                      let target = Calendar.current.date(byAdding: .day, value: dx < 0 ? 1 : -1, to: selectedDate)
-                else { return }
-                dateTransitionForward = dx < 0
-                AudioHapticEngine.shared.playSelectionTick()
-                PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                    selectedDate = target
-                }
-            }
+    /// Moves to the next day or the one before, as a sideways swipe on the dial asks for. The day
+    /// view slides the way the finger went.
+    private func shiftDay(by days: Int) {
+        guard let target = Calendar.current.date(byAdding: .day, value: days, to: selectedDate) else { return }
+        dateTransitionForward = days > 0
+        AudioHapticEngine.shared.playSelectionTick()
+        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+            selectedDate = target
+        }
     }
 
     /// Tasks made before colours followed a task's type are all still the app colour. This offers,
@@ -747,31 +730,62 @@ struct RootShellView: View {
         .accessibilityLabel("Timeline density")
     }
 
+    /// What the day on screen is called: Today, Tomorrow or Yesterday, and otherwise its weekday.
+    private var dayTitle: String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(selectedDate) { return "Today" }
+        if calendar.isDateInTomorrow(selectedDate) { return "Tomorrow" }
+        if calendar.isDateInYesterday(selectedDate) { return "Yesterday" }
+        return selectedDate.formatted(.dateTime.weekday(.wide))
+    }
+
+    /// The date beneath the title. The weekday is left out when the title already is it, and the
+    /// year is given only when it is not this year.
+    private var daySubtitle: String {
+        let calendar = Calendar.current
+        let named = calendar.isDateInToday(selectedDate) || calendar.isDateInTomorrow(selectedDate)
+            || calendar.isDateInYesterday(selectedDate)
+        let thisYear = calendar.isDate(selectedDate, equalTo: Date(), toGranularity: .year)
+        var style = Date.FormatStyle.dateTime.day().month(.wide)
+        if named { style = style.weekday(.wide) }
+        if !thisYear { style = style.year() }
+        return selectedDate.formatted(style)
+    }
+
     private func dateTitleButton(accent: Color) -> some View {
         Button {
             AudioHapticEngine.shared.playSelectionTick()
             showMonthCalendarSheet = true
         } label: {
-            HStack(spacing: 5) {
-                // One formatted run per part (no deprecated Text +): the date in ink, the year in the accent.
-                // Abbreviated month so Today, energy and ••• still fit beside it on narrow phones.
-                let datePart = perspective == .daily
-                    ? selectedDate.formatted(.dateTime.day().month(.abbreviated))
-                    : selectedDate.formatted(.dateTime.month(.wide))
-                Text("\(Text(datePart).foregroundStyle(PlannerTheme.inkPrimary)) \(Text(selectedDate.formatted(.dateTime.year())).foregroundStyle(accent.readable()))")
-                    .font(.title3.weight(.bold))
+            HStack(spacing: 6) {
+                // The day view says which day in words, with its date beneath. Week and month
+                // say the month, with the year beside it in the quieter ink.
+                if perspective == .daily {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(dayTitle)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(PlannerTheme.inkPrimary)
+                        Text(daySubtitle)
+                            .font(.caption)
+                            .foregroundStyle(PlannerTheme.inkSecondary)
+                    }
                     .lineLimit(1)
-                    // A toolbar title gets only the leftover width and would truncate to "…",
-                    // so it keeps its size; the short month is what leaves room for the actions.
+                    // A toolbar title gets only the leftover width and would truncate to "…".
                     .fixedSize()
+                } else {
+                    Text("\(Text(selectedDate.formatted(.dateTime.month(.wide))).foregroundStyle(PlannerTheme.inkPrimary)) \(Text(selectedDate.formatted(.dateTime.year())).foregroundStyle(PlannerTheme.inkSecondary))")
+                        .font(.title3.weight(.bold))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
 
                 Image(systemName: "chevron.down")
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(accent)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(PlannerTheme.inkSecondary)
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Choose date, currently \(selectedDate.formatted(.dateTime.day().month(.wide).year()))")
+        .accessibilityLabel("Choose date, currently \(selectedDate.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))")
     }
 
 

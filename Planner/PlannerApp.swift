@@ -243,6 +243,27 @@ struct PlannerApp: App {
                 ))
             }
         }
+        // A few tasks on the other days, so the week strip's small rings have different days to
+        // show: a quiet morning, a full working day, an evening out, a day with nothing.
+        let week: [(Int, [(String, String, TaskPaletteColor, Int, Int)])] = [
+            (-3, [("Run", "figure.run", .sage, 420, 45), ("Market", "cart.fill", .peach, 600, 60)]),
+            (-2, [("Emails", "envelope.fill", .sky, 540, 30), ("Workshop", "person.3.fill", .lavender, 600, 180),
+                  ("Gym", "dumbbell.fill", .sage, 1080, 60)]),
+            (-1, [("Write report", "pencil.and.outline", .lavender, 540, 240), ("Call home", "phone.fill", .sky, 1200, 15)]),
+            (1, [("Dentist", "cross.case.fill", .coral, 570, 45), ("Lunch", "fork.knife", .peach, 750, 60),
+                 ("Cinema", "film.fill", .butter, 1170, 150)]),
+            (3, [("Hike", "figure.hiking", .sage, 480, 300)])
+        ]
+        for (offset, tasks) in week {
+            guard let day = Calendar.current.date(byAdding: .day, value: offset, to: Date()) else { continue }
+            let key = DayKeyFormatter.string(from: day)
+            for (title, icon, color, start, duration) in tasks {
+                context.insert(PlannerTask(
+                    title: title, iconName: icon, colorToken: color.rawValue,
+                    dayKey: key, startMinuteOfDay: start, durationMinutes: duration
+                ))
+            }
+        }
         try? context.save()
     }
     #endif

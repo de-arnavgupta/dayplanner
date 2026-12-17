@@ -13,12 +13,17 @@ struct DayDialDayView: View {
     let onTapTask: (PlannerTask) -> Void
     let onFocusTask: (PlannerTask) -> Void
     let onDropComplete: ((ActiveDragPayload, DragDropTarget)) -> Void
+    /// Called with 1 or -1 when the dial is swiped sideways: the next day, or the one before.
+    var onSwipeDay: ((Int) -> Void)?
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     /// The width the day has on screen, which sets the size of the dial.
     @State private var width: CGFloat = 0
+    /// A pill is being held, or was during this touch: that touch is not a swipe to another day.
+    @State private var swipeBlocked = false
+    @State private var isHolding = false
 
     private var preferences: AppPreferences { .shared }
     private var calendar: Calendar { .current }
@@ -90,6 +95,9 @@ struct DayDialDayView: View {
                                         .padding(.trailing, 8)
                                 }
                             }
+                            // A quick sideways swipe across the dial changes the day. The rows
+                            // beneath keep their own swipes.
+                            .simultaneousGesture(daySwipe)
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets())
                     }
@@ -126,6 +134,24 @@ struct DayDialDayView: View {
     }
 
     // MARK: The dial
+
+    /// A sideways swipe moves to the next or previous day. Gliding a pill begins with a hold, so
+    /// it is not a swipe: a touch that held a pill at any point changes no day.
+    private var daySwipe: some Gesture {
+        DragGesture(minimumDistance: 30)
+            .onChanged { _ in
+                if isHolding { swipeBlocked = true }
+            }
+            .onEnded { value in
+                defer { swipeBlocked = false }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard !swipeBlocked, !isHolding, abs(dx) > abs(dy) * 2,
+                      abs(dx) > 70 || abs(value.predictedEndTranslation.width) > 220
+                else { return }
+                onSwipeDay?(dx < 0 ? 1 : -1)
+            }
+    }
 
     private func state(of block: TimelineRenderBlock, relation: DayRelation, nowSecond: Int) -> DayDialPill.State {
         // Wake Up and Bedtime are not ticked: they have happened once their time has come.
@@ -201,7 +227,8 @@ struct DayDialDayView: View {
             },
             onTap: { id in
                 if let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }) { onTapTask(task) }
-            }
+            },
+            onHold: { isHolding = $0 }
         ) { move in
             let moving = move.flatMap { move in blocks.first { $0.taskID.uuidString == move.id } }
             let done = tasks.filter(\.isCompleted).count

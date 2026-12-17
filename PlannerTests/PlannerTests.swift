@@ -1011,6 +1011,31 @@ struct PlannerDomainTests {
         #expect(dots[tuesdayKey] == ["sky", "sage"])
     }
 
+    @Test("The week strip's small rings show each day's timed tasks at their times, in order")
+    func ringSegmentsPerDay() {
+        let calendar = Calendar(identifier: .gregorian)
+        let monday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 12))!
+        let tuesday = calendar.date(byAdding: .day, value: 1, to: monday)!
+        let mondayKey = DayKeyFormatter.string(from: monday, calendar: calendar)
+        let tuesdayKey = DayKeyFormatter.string(from: tuesday, calendar: calendar)
+
+        let tasks = [
+            PlannerTask(title: "late", colorToken: "coral", dayKey: mondayKey, startMinuteOfDay: 1380, durationMinutes: 120),
+            PlannerTask(title: "a", colorToken: "sky", dayKey: mondayKey, startMinuteOfDay: 600, durationMinutes: 30),
+            PlannerTask(title: "untimed", colorToken: "plum", dayKey: mondayKey, startMinuteOfDay: nil),
+            PlannerTask(title: "daily", colorToken: "sage", dayKey: mondayKey, startMinuteOfDay: 480, durationMinutes: 15, recurrence: .daily),
+            PlannerTask(title: "wake", colorToken: "butter", dayKey: mondayKey, startMinuteOfDay: 420, isBookendAnchor: true, recurrence: .daily)
+        ]
+        let rings = TimelineLayoutEngine.ringSegments(for: [monday, tuesday], tasks: tasks, calendar: calendar)
+        #expect(rings[mondayKey] == [
+            DayRingSegment(startMinute: 480, endMinute: 495, colorToken: "sage"),
+            DayRingSegment(startMinute: 600, endMinute: 630, colorToken: "sky"),
+            // A task running past midnight stops at the end of its day.
+            DayRingSegment(startMinute: 1380, endMinute: 1440, colorToken: "coral")
+        ])
+        #expect(rings[tuesdayKey] == [DayRingSegment(startMinute: 480, endMinute: 495, colorToken: "sage")])
+    }
+
     @Test("New tasks default to the next quarter hour, never a time already past")
     func nextStartMinuteRoundsUp() {
         var calendar = Calendar(identifier: .gregorian)
