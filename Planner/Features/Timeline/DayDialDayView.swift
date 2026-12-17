@@ -17,6 +17,8 @@ struct DayDialDayView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    /// The width the day has on screen, which sets the size of the dial.
+    @State private var width: CGFloat = 0
 
     private var preferences: AppPreferences { .shared }
     private var calendar: Calendar { .current }
@@ -36,6 +38,12 @@ struct DayDialDayView: View {
             case .evening: minute >= 17 * 60
             }
         }
+    }
+
+    /// The dial is as wide as the screen lets it be, up to 340 points. At that size a pill is 31
+    /// points thick, over the 28 points the system asks of anything that is touched.
+    private var dialDiameter: CGFloat {
+        width > 0 ? min(340, max(240, width - 56)) : 340
     }
 
     var body: some View {
@@ -105,6 +113,7 @@ struct DayDialDayView: View {
                 .contentMargins(.bottom, 96, for: .scrollContent)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     // MARK: The dial
@@ -166,6 +175,7 @@ struct DayDialDayView: View {
             bands: bands,
             wakeMinute: window.wake,
             sleepMinute: window.sleep,
+            diameter: dialDiameter,
             onMove: { id, startMinute in
                 guard let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }), !task.isExternal else { return }
                 UndoCenter.shared.record("Moved to \(DayKeyFormatter.formatTime(minuteOfDay: startMinute))", before: [task])

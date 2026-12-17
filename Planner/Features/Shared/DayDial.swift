@@ -10,7 +10,7 @@ struct DayDialPill: Identifiable, Equatable {
         case running(fraction: Double)
         /// Over and done: its own color.
         case done
-        /// Over and not done: slim and gray.
+        /// Over and not ticked: its own color, muted.
         case missed
     }
 
@@ -64,9 +64,9 @@ struct DayDialMove: Equatable {
 /// never changes, but the circle is not an honest clock: on one, a 15-minute task is about 6 points
 /// of line, too small to see, to carry a symbol or to hold. There are two layouts.
 ///
-/// - `resting`: how the day is shown. Every task is drawn larger than true, a brief one at least
-///   as large as a small round pill, and long empty stretches such as the night are squeezed to
-///   pay for it.
+/// - `resting`: how the day is shown. Every task is drawn larger than true, and the briefest is
+///   never shorter than it is thick: a circle with its symbol in it. Long empty stretches such as
+///   the night are squeezed to pay for it.
 /// - `moving`: how it is shown while one task is held. Every other task shrinks to a small circle
 ///   and the empty time takes all the room that frees, so that a small move in time is a
 ///   comfortable move of the finger. It can be pinned so that the held task stays where it was.
@@ -97,21 +97,54 @@ struct DayDialScale {
     /// - Parameters:
     ///   - tasks: The tasks on the line, in minutes after midnight. Where two run at the same
     ///     time, the later one counts only from where the earlier one ends.
-    ///   - floorMinutes: The least room a task is given.
+    ///   - leastTaskDegrees: The least stretch of the circle a task is given: enough for a pill as
+    ///     long as it is thick. It is given in degrees because everything on the dial grows and
+    ///     shrinks together, so the same angle is a circle on a dial of any size.
     ///   - taskBoost: How much larger than true a task is drawn, before the circle is closed.
     ///   - fullFreeMinutes: An empty stretch is drawn at its true size up to this length.
     ///   - squeezedShare: The share of its true size the rest of a longer empty stretch is drawn at.
     static func resting(
         tasks: [(start: Double, end: Double)],
-        floorMinutes: Double = 64,
+        leastTaskDegrees: Double = 16,
         taskBoost: Double = 1.25,
         fullFreeMinutes: Double = 120,
         squeezedShare: Double = 0.4
     ) -> DayDialScale {
-        DayDialScale(stretches: laid(parts(tasks), from: 0, over: 360) { part in
+        let parts = parts(tasks)
+        let rooms = parts.map { part in
             part.isTask
-                ? max(floorMinutes, part.length * taskBoost)
+                ? part.length * taskBoost
                 : squeezed(part.length, fullFreeMinutes: fullFreeMinutes, squeezedShare: squeezedShare)
+        }
+        // On a day too full for it, the least gives way: tasks at their least never take more
+        // than seven tenths of the circle, so there is always line between them.
+        let taskCount = parts.filter(\.isTask).count
+        let least = taskCount > 0 ? min(leastTaskDegrees, 252 / Double(taskCount)) : 0
+
+        // Tasks that would come out shorter than the least are held at it, and everything else
+        // shares what is left. Holding some can leave others short, so it is done until none is.
+        var held: Set<Int> = []
+        var unit = 0.0
+        while true {
+            let room = rooms.indices.filter { !held.contains($0) }.reduce(0) { $0 + rooms[$1] }
+            guard room > 0 else {
+                unit = 0
+                break
+            }
+            unit = (360 - Double(held.count) * least) / room
+            let short = rooms.indices.filter { parts[$0].isTask && !held.contains($0) && rooms[$0] * unit < least }
+            if short.isEmpty { break }
+            held.formUnion(short)
+        }
+
+        let widths = rooms.indices.map { held.contains($0) ? least : rooms[$0] * unit }
+        let total = widths.reduce(0, +)
+        guard total > 0 else { return DayDialScale(stretches: []) }
+        var angle = 0.0
+        return DayDialScale(stretches: zip(parts, widths).map { part, width in
+            let next = angle + width / total * 360
+            defer { angle = next }
+            return Stretch(from: part.from, to: part.to, angleFrom: angle, angleTo: next)
         })
     }
 
@@ -131,7 +164,7 @@ struct DayDialScale {
     /// to the gaps between tasks more than to the night.
     static func moving(
         tasks: [(start: Double, end: Double)],
-        compactMinutes: Double = 60,
+        compactMinutes: Double = 44,
         fullFreeMinutes: Double = 120,
         squeezedShare: Double = 0.4,
         pin: (minute: Double, degrees: Double)? = nil
@@ -338,6 +371,8 @@ struct DayDial<Center: View>: View {
     private static var snapMinutes: Double { 5 }
 
     private var scale: CGFloat { diameter / (Self.designRadius * 2) }
+    /// The line is 3 points thick on a dial of any size.
+    private var lineHalf: CGFloat { 1.5 / max(scale, 0.01) }
     private var lineColor: Color { Color(.systemGray) }
     private var waitingColor: Color { Color(.systemGray3) }
 
@@ -409,16 +444,16 @@ struct DayDial<Center: View>: View {
                     ring(bandSlices(on: dayScale))
                 }
 
-                ring(lineSlices(lane0, on: dayScale))
+                ring(lineSlices(lane0, on: dayScale, lift: lift))
                 if lane0.contains(where: \.pill.isRunning) {
-                    ring(fillSlices(lane0, on: dayScale))
+                    ring(fillSlices(lane0, on: dayScale, lift: lift))
                         .mask { elapsedMask(lane0, on: dayScale) }
                 }
 
                 if !lane1.isEmpty {
-                    ring(laneSlices(lane1, on: dayScale))
+                    ring(laneSlices(lane1, on: dayScale, lift: lift))
                     if lane1.contains(where: \.pill.isRunning) {
-                        ring(fillSlices(lane1, on: dayScale))
+                        ring(fillSlices(lane1, on: dayScale, lift: lift))
                             .mask { elapsedMask(lane1, on: dayScale) }
                     }
                 }
@@ -500,7 +535,7 @@ struct DayDial<Center: View>: View {
         let rest = span(of: item, on: resting)
         let from = max(0, min(360 - Self.heldDegrees, held.center - Self.heldDegrees / 2))
         let radius = laneRadius(of: item) + (Self.lineRadius - laneRadius(of: item)) * lift
-        let half = restingHalf(of: item) + (14 - restingHalf(of: item)) * lift
+        let half = half(of: item) + (14 - half(of: item)) * lift
         return (
             rest.from + (from - rest.from) * lift,
             rest.to + (from + Self.heldDegrees - rest.to) * lift,
@@ -509,10 +544,12 @@ struct DayDial<Center: View>: View {
         )
     }
 
-    /// Half the thickness a pill is drawn at on its lane.
-    private func restingHalf(of item: Placed) -> CGFloat {
-        let half: CGFloat = item.lane == 0 ? 12 : 9
-        return item.pill.state == .missed ? half / 2 : half
+    /// Half the thickness a pill is drawn at on its lane: full at rest (`lift` 0), and a small
+    /// circle while another pill is held (`lift` 1), so that the line has the room.
+    private func half(of item: Placed, lift: Double = 0) -> CGFloat {
+        let rest: CGFloat = item.lane == 0 ? 12 : 9
+        let small: CGFloat = item.lane == 0 ? 8 : 7
+        return rest + (small - rest) * lift
     }
 
     /// A symbol on the dial: one for each pill.
@@ -532,11 +569,13 @@ struct DayDial<Center: View>: View {
         lift: Double,
         on dayScale: DayDialScale
     ) -> [Mark] {
-        var marks = shown.filter { $0.pill.state != .missed }.map { item in
+        // Every pill carries its task's symbol, whatever has become of the task.
+        var marks = shown.map { item in
             let span = span(of: item, on: dayScale)
+            let size: CGFloat = item.lane == 0 ? 13 - 3 * lift : 11 - 2 * lift
             return Mark(
                 id: item.id, symbol: item.pill.symbol, degrees: (span.from + span.to) / 2,
-                radius: laneRadius(of: item), size: item.lane == 0 ? 13 : 11, color: symbolColor(for: item.pill)
+                radius: laneRadius(of: item), size: size, color: symbolColor(for: item.pill)
             )
         }
         if let floating, let lifted {
@@ -613,12 +652,18 @@ struct DayDial<Center: View>: View {
         Slice(id: id, degrees: to - from, inner: 0.5, outer: 0.6, corner: 0, inset: 0, style: AnyShapeStyle(Color.clear))
     }
 
+    /// Gray while the task is ahead, its own color once it is done, and its color muted with
+    /// gray when its time has passed and it was not ticked.
     private func pillStyle(_ pill: DayDialPill) -> AnyShapeStyle {
-        pill.state == .done ? AnyShapeStyle(pill.color.gradient) : AnyShapeStyle(waitingColor)
+        switch pill.state {
+        case .done: AnyShapeStyle(pill.color.gradient)
+        case .missed: AnyShapeStyle(waitingColor.mix(with: pill.color, by: 0.5))
+        case .upcoming, .running: AnyShapeStyle(waitingColor)
+        }
     }
 
     /// The line and the pills on it: the whole day, in order from midnight.
-    private func lineSlices(_ lane: [Placed], on dayScale: DayDialScale) -> [Slice] {
+    private func lineSlices(_ lane: [Placed], on dayScale: DayDialScale, lift: Double) -> [Slice] {
         var slices: [Slice] = []
         var cursor = 0.0
         var lineCount = 0
@@ -632,7 +677,7 @@ struct DayDial<Center: View>: View {
                 lineCount += 1
                 slices.append(slice(
                     "line-\(lineCount)", from: dayScale.angle(at: from), to: dayScale.angle(at: to),
-                    radius: Self.lineRadius, half: 1.5, isLine: true,
+                    radius: Self.lineRadius, half: lineHalf, isLine: true,
                     style: AnyShapeStyle(lineColor.opacity(isNight((from + to) / 2) ? 0.35 : 1))
                 ))
             }
@@ -645,7 +690,7 @@ struct DayDial<Center: View>: View {
             line(to: start)
             slices.append(slice(
                 item.id, from: dayScale.angle(at: start), to: dayScale.angle(at: end), radius: Self.lineRadius,
-                half: restingHalf(of: item),
+                half: half(of: item, lift: lift),
                 style: pillStyle(item.pill)
             ))
             cursor = end
@@ -655,19 +700,19 @@ struct DayDial<Center: View>: View {
     }
 
     /// The outer lane: only the pills that run at the same time as another, and nothing between.
-    private func laneSlices(_ lane: [Placed], on dayScale: DayDialScale) -> [Slice] {
+    private func laneSlices(_ lane: [Placed], on dayScale: DayDialScale, lift: Double) -> [Slice] {
         spaced(lane.map { item in
             let span = span(of: item, on: dayScale)
-            return (item.id, span.from, span.to, restingHalf(of: item), pillStyle(item.pill))
+            return (item.id, span.from, span.to, half(of: item, lift: lift), pillStyle(item.pill))
         }, radius: Self.outerLaneRadius)
     }
 
     /// Each running pill again, whole and in its own color. `elapsedMask` shows only the part of
     /// it that is behind now, so the color keeps the pill's shape as it moves along it.
-    private func fillSlices(_ lane: [Placed], on dayScale: DayDialScale) -> [Slice] {
+    private func fillSlices(_ lane: [Placed], on dayScale: DayDialScale, lift: Double) -> [Slice] {
         spaced(lane.filter(\.pill.isRunning).map { item in
             let span = span(of: item, on: dayScale)
-            return ("fill-\(item.id)", span.from, span.to, restingHalf(of: item), AnyShapeStyle(item.pill.color.gradient))
+            return ("fill-\(item.id)", span.from, span.to, half(of: item, lift: lift), AnyShapeStyle(item.pill.color.gradient))
         }, radius: lane.first?.lane == 0 ? Self.lineRadius : Self.outerLaneRadius)
     }
 
@@ -733,7 +778,8 @@ struct DayDial<Center: View>: View {
         switch pill.state {
         case .done: pill.onColor
         case .running(let fraction): fraction > 0.5 ? pill.onColor : PlannerTheme.inkSecondary
-        case .upcoming, .missed: PlannerTheme.inkSecondary
+        case .missed: PlannerTheme.inkPrimary
+        case .upcoming: PlannerTheme.inkSecondary
         }
     }
 

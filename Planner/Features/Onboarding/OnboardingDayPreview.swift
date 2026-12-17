@@ -93,6 +93,7 @@ struct OnboardingDayPreview: View, Animatable {
             bands: bands,
             wakeMinute: wakeMinute,
             sleepMinute: sleepMinute,
+            diameter: 320,
             onMove: { id, startMinute in movedStarts[id] = startMinute }
         ) { move in
             let moving = move.flatMap { move in Self.samples.first { $0.id == move.id } }

@@ -1431,12 +1431,28 @@ struct DayDialScaleTests {
         let scale = DayDialScale.resting(tasks: [(start: 600, end: 615), (start: 840, end: 960)])
         let brief = scale.angle(at: 615) - scale.angle(at: 600)
         let long = scale.angle(at: 960) - scale.angle(at: 840)
-        // The brief task has at least the room of 64 minutes, and the long one more than its own.
-        #expect(brief >= 64.0 / 1440 * 360)
+        // The brief task is a pill as long as it is thick, and the long one has more than its own.
+        #expect(abs(brief - 16) < 0.001)
         #expect(long > 120.0 / 1440 * 360)
         #expect(long > brief)
         // The ten empty hours before the first task are drawn smaller than true.
         #expect(scale.angle(at: 600) < 600.0 / 1440 * 360)
+        #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
+    }
+
+    @Test func onABusyDayNoTaskIsShorterThanACircleAndThereIsLineBetweenThem() {
+        // Twelve tasks from 8:00, each 20 minutes, one an hour.
+        let tasks: [(start: Double, end: Double)] = (0..<12).map { hour in
+            let start = 480.0 + Double(hour) * 60.0
+            return (start: start, end: start + 20.0)
+        }
+        let scale = DayDialScale.resting(tasks: tasks)
+        for task in tasks {
+            #expect(scale.angle(at: task.end) - scale.angle(at: task.start) >= 16 - 0.001)
+        }
+        for (task, next) in zip(tasks, tasks.dropFirst()) {
+            #expect(scale.angle(at: next.start) - scale.angle(at: task.end) > 2)
+        }
         #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
     }
 
@@ -1463,7 +1479,7 @@ struct DayDialScaleTests {
         let long = moving.angle(at: 660) - moving.angle(at: 540)
         let brief = moving.angle(at: 715) - moving.angle(at: 700)
         #expect(abs(long - brief) < 0.001)
-        #expect(abs(long - 15) < 0.001)
+        #expect(abs(long - 11) < 0.001)
         // The empty 40 minutes between them has more room than it had at rest.
         #expect(moving.angle(at: 700) - moving.angle(at: 660) > resting.angle(at: 700) - resting.angle(at: 660))
     }
