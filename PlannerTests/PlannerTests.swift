@@ -1468,6 +1468,23 @@ struct DayDialScaleTests {
         #expect(moving.angle(at: 700) - moving.angle(at: 660) > resting.angle(at: 700) - resting.angle(at: 660))
     }
 
+    @Test func aBlendedLayoutLiesBetweenItsTwoAndKeepsTheOrderOfTheDay() {
+        let tasks = [(start: 540.0, end: 660.0), (start: 700.0, end: 715.0), (start: 1080.0, end: 1140.0)]
+        let resting = DayDialScale.resting(tasks: tasks)
+        let moving = DayDialScale.moving(tasks: Array(tasks.dropLast()), pin: (minute: 1110, degrees: resting.angle(at: 1110)))
+        #expect(abs(resting.blended(with: moving, fraction: 0).angle(at: 600) - resting.angle(at: 600)) < 0.001)
+        #expect(abs(resting.blended(with: moving, fraction: 1).angle(at: 600) - moving.angle(at: 600)) < 0.001)
+        let half = resting.blended(with: moving, fraction: 0.5)
+        #expect(abs(half.angle(at: 600) - (resting.angle(at: 600) + moving.angle(at: 600)) / 2) < 0.001)
+        #expect(abs(half.angle(at: 1440) - 360) < 0.001)
+        var last = -1.0
+        for minute in stride(from: 0.0, through: 1440, by: 20) {
+            let angle = half.angle(at: minute)
+            #expect(angle.isFinite && angle >= last)
+            last = angle
+        }
+    }
+
     @Test func theMovingLayoutKeepsThePinnedMinuteWhereItWas() {
         let others = [(start: 540.0, end: 660.0), (start: 1080.0, end: 1140.0)]
         // A task picked up at 15:00, which the resting layout had drawn at 231 degrees.

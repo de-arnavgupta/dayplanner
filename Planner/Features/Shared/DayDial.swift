@@ -209,6 +209,27 @@ struct DayDialScale {
         }
     }
 
+    /// A layout part of the way from this one to `other`: every minute of the day sits at an angle
+    /// between its two. Stepping `fraction` from 0 to 1 is how the dial moves from one layout to
+    /// another, drawn frame by frame.
+    func blended(with other: DayDialScale, fraction: Double) -> DayDialScale {
+        let fraction = max(0, min(1, fraction))
+        if fraction == 0 { return self }
+        if fraction == 1 { return other }
+        var cuts: Set<Double> = [0, Self.minutesInDay]
+        for stretch in stretches + other.stretches {
+            cuts.insert(stretch.from)
+            cuts.insert(stretch.to)
+        }
+        let minutes = cuts.sorted()
+        func mixed(_ minute: Double) -> Double {
+            angle(at: minute) * (1 - fraction) + other.angle(at: minute) * fraction
+        }
+        return DayDialScale(stretches: zip(minutes, minutes.dropFirst()).map { from, to in
+            Stretch(from: from, to: to, angleFrom: mixed(from), angleTo: mixed(to))
+        })
+    }
+
     /// Degrees clockwise from the top for a minute of the day.
     func angle(at minute: Double) -> Double {
         let minute = max(0, min(Self.minutesInDay, minute))
@@ -244,6 +265,11 @@ struct DayDialScale {
 /// empty stretches are squeezed. While a pill is held, every other task shrinks to a small circle
 /// and the empty line stretches to take the room, so the pill is easy to place; when it is let go,
 /// the day is laid out again round where it landed.
+///
+/// The move from one layout to the other is not left to the chart. `Face` steps a number from 0 to
+/// 1 and every frame is drawn afresh from a layout blended that far (`DayDialScale.blended`), with
+/// the chart's own animation switched off. Left to animate marks coming and going by itself, the
+/// chart drew rounded marks thinner than their corners for a frame and stopped the app.
 struct DayDial<Center: View>: View {
     var pills: [DayDialPill]
     var bands: [DayDialBand]
@@ -284,6 +310,10 @@ struct DayDial<Center: View>: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var glide: Glide?
+    /// The pill that was let go, until the day has been laid out again round it.
+    @State private var settle: Held?
+    /// 0 is the resting layout and 1 the moving layout. Animated; `Face` draws each step.
+    @State private var lift = 0.0
     /// A press that began where there is no pill: nothing moves until it ends.
     @State private var pressMissed = false
     @State private var frame = CGRect.zero
@@ -312,61 +342,14 @@ struct DayDial<Center: View>: View {
     private var waitingColor: Color { Color(.systemGray3) }
 
     var body: some View {
-        let held = glide.flatMap { glide in pills.first { $0.id == glide.id } }
-        let all = placed(without: glide?.id)
-        let dayScale = glide?.scale ?? restingScale(for: all)
-        let lane0 = all.filter { $0.lane == 0 }
-        let lane1 = all.filter { $0.lane != 0 }
+        let held = glide.map { Held(id: $0.id, scale: $0.scale, center: $0.center, start: nil) } ?? settle
 
-        ZStack {
-            if !bands.isEmpty {
-                ring(bandSlices(on: dayScale))
-            }
-
-            ring(lineSlices(lane0, on: dayScale))
-            if lane0.contains(where: \.pill.isRunning) {
-                ring(fillSlices(lane0, on: dayScale))
-                    .mask { elapsedMask(lane0, on: dayScale) }
-            }
-
-            if !lane1.isEmpty {
-                ring(laneSlices(lane1, on: dayScale))
-                if lane1.contains(where: \.pill.isRunning) {
-                    ring(fillSlices(lane1, on: dayScale))
-                        .mask { elapsedMask(lane1, on: dayScale) }
-                }
-            }
-
-            // The held pill floats over the line in its own color, so it is the one thing on the
-            // dial that is not a gray circle.
-            if let glide, let held {
-                let span = heldSpan(glide)
-                ring(spaced([(held.id, span.from, span.to, 14, AnyShapeStyle(held.color.gradient))], radius: Self.lineRadius))
-                    .shadow(color: .black.opacity(0.28), radius: 6 * scale, y: 2 * scale)
-                    .transition(.opacity)
-            }
-
-            ForEach(marks(all, held: held, on: dayScale)) { mark in
-                Image(systemName: mark.symbol)
-                    .font(.system(size: mark.size * scale, weight: .semibold))
-                    .foregroundStyle(mark.color)
-                    .position(point(degrees: mark.degrees, radius: mark.radius))
-            }
-            .allowsHitTesting(false)
-
-            if showsHours {
-                ForEach([0, 6, 12, 18], id: \.self) { hour in
-                    Text(Self.hourLabel(hour))
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(PlannerTheme.inkSecondary)
-                        .position(point(degrees: dayScale.angle(at: Double(hour * 60)), radius: Self.hourRadius))
-                }
-            }
-
-            center(glide.map { DayDialMove(id: $0.id, startMinute: snapped($0)) })
-                .frame(width: 104 * scale)
-        }
+        Face(
+            dial: self,
+            lift: lift,
+            held: held,
+            move: glide.map { DayDialMove(id: $0.id, startMinute: snapped($0)) }
+        )
         .frame(width: diameter, height: diameter)
         .contentShape(Circle())
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
@@ -375,6 +358,104 @@ struct DayDial<Center: View>: View {
             if let item = pillUnder(degrees: finger.degrees, radius: finger.radius) { onTap?(item.id) }
         }
         .modifier(GlideGesture(isOn: onMove != nil, changed: glideChanged, ended: glideEnded))
+    }
+
+    /// The pill that is off the line: held under the finger, or on its way back to the line.
+    private struct Held {
+        let id: String
+        /// The moving layout it was held in.
+        let scale: DayDialScale
+        /// Where its middle is while it is fully lifted, in degrees from the top.
+        let center: Double
+        /// The start it was let go at. Nil while it is still held.
+        let start: Int?
+    }
+
+    /// Draws the dial at one step between its two layouts. SwiftUI animates `lift`, and this view
+    /// is asked for each step on the way.
+    private struct Face: View, Animatable {
+        let dial: DayDial
+        var lift: Double
+        let held: Held?
+        let move: DayDialMove?
+
+        var animatableData: Double {
+            get { lift }
+            set { lift = newValue }
+        }
+
+        var body: some View {
+            dial.face(lift: lift, held: held, move: move)
+        }
+    }
+
+    /// The dial at `lift` between the resting layout (0) and the moving layout (1). Reads nothing
+    /// but its arguments and the dial's inputs, so it can be drawn for any step.
+    private func face(lift: Double, held: Held?, move: DayDialMove?) -> some View {
+        let lift = held == nil ? 0 : max(0, min(1, lift))
+        let all = arranged(held)
+        let resting = restingScale(for: all)
+        let dayScale = held.map { resting.blended(with: $0.scale, fraction: lift) } ?? resting
+        // Off the line as soon as it starts to lift; the line runs on beneath it.
+        let floating = lift > 0 ? all.first { $0.id == held?.id } : nil
+        let shown = all.filter { $0.id != floating?.id }
+        let lane0 = shown.filter { $0.lane == 0 }
+        let lane1 = shown.filter { $0.lane != 0 }
+        let lifted = floating.flatMap { item in held.map { lifted(item, held: $0, lift: lift, resting: resting) } }
+
+        return ZStack {
+            Group {
+                if !bands.isEmpty {
+                    ring(bandSlices(on: dayScale))
+                }
+
+                ring(lineSlices(lane0, on: dayScale))
+                if lane0.contains(where: \.pill.isRunning) {
+                    ring(fillSlices(lane0, on: dayScale))
+                        .mask { elapsedMask(lane0, on: dayScale) }
+                }
+
+                if !lane1.isEmpty {
+                    ring(laneSlices(lane1, on: dayScale))
+                    if lane1.contains(where: \.pill.isRunning) {
+                        ring(fillSlices(lane1, on: dayScale))
+                            .mask { elapsedMask(lane1, on: dayScale) }
+                    }
+                }
+
+                // The held pill floats over the line and takes its own color as it lifts, so it is
+                // the one thing on the dial that is not a gray circle.
+                if let floating, let lifted {
+                    ring(spaced([(floating.id, lifted.from, lifted.to, lifted.half, pillStyle(floating.pill))], radius: lifted.radius))
+                    ring(spaced([("lift-\(floating.id)", lifted.from, lifted.to, lifted.half, AnyShapeStyle(floating.pill.color.gradient))], radius: lifted.radius))
+                        .opacity(lift)
+                        .shadow(color: .black.opacity(0.28 * lift), radius: 6 * scale, y: 2 * scale)
+                }
+
+                ForEach(marks(shown, floating: floating, lifted: lifted, lift: lift, on: dayScale)) { mark in
+                    Image(systemName: mark.symbol)
+                        .font(.system(size: mark.size * scale, weight: .semibold))
+                        .foregroundStyle(mark.color)
+                        .position(point(degrees: mark.degrees, radius: mark.radius))
+                }
+
+                if showsHours {
+                    ForEach([0, 6, 12, 18], id: \.self) { hour in
+                        Text(Self.hourLabel(hour))
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundStyle(PlannerTheme.inkSecondary)
+                            .position(point(degrees: dayScale.angle(at: Double(hour * 60)), radius: Self.hourRadius))
+                    }
+                }
+            }
+            // Every step is already drawn where it belongs: nothing here animates by itself.
+            .transaction { $0.animation = nil }
+            .allowsHitTesting(false)
+
+            center(move)
+                .frame(width: 104 * scale)
+        }
     }
 
     // MARK: Where each pill is
@@ -387,11 +468,22 @@ struct DayDial<Center: View>: View {
         var id: String { pill.id }
     }
 
-    /// The pills on the line and the outer lane, leaving out the one that is held.
-    private func placed(without id: String? = nil) -> [Placed] {
-        pills.filter { $0.id != id }.map {
+    private func placed(_ pills: [DayDialPill]) -> [Placed] {
+        pills.map {
             Placed(pill: $0, start: Double($0.startMinute), end: Double($0.endMinute), lane: $0.lane == 0 ? 0 : 1)
         }
+    }
+
+    /// Every pill where it rests. A pill that was let go rests at the start it was let go at,
+    /// whether or not the app has yet moved its task there.
+    private func arranged(_ held: Held?) -> [Placed] {
+        guard let held, let start = held.start, let index = pills.firstIndex(where: { $0.id == held.id }) else {
+            return placed(pills)
+        }
+        var moved = pills
+        moved[index].endMinute = start + moved[index].endMinute - moved[index].startMinute
+        moved[index].startMinute = start
+        return placed(moved.laidInLanes())
     }
 
     private func lineTasks(_ all: [Placed]) -> [(start: Double, end: Double)] {
@@ -402,7 +494,28 @@ struct DayDial<Center: View>: View {
         DayDialScale.resting(tasks: lineTasks(all))
     }
 
-    /// A symbol on the dial: one for each pill, and one for the pill that is held.
+    /// Where the pill that is off the line is drawn at `lift`: from its place on the line (0) to a
+    /// circle under the finger (1).
+    private func lifted(_ item: Placed, held: Held, lift: Double, resting: DayDialScale) -> (from: Double, to: Double, radius: CGFloat, half: CGFloat) {
+        let rest = span(of: item, on: resting)
+        let from = max(0, min(360 - Self.heldDegrees, held.center - Self.heldDegrees / 2))
+        let radius = laneRadius(of: item) + (Self.lineRadius - laneRadius(of: item)) * lift
+        let half = restingHalf(of: item) + (14 - restingHalf(of: item)) * lift
+        return (
+            rest.from + (from - rest.from) * lift,
+            rest.to + (from + Self.heldDegrees - rest.to) * lift,
+            radius,
+            min(half, Self.designRadius - radius)
+        )
+    }
+
+    /// Half the thickness a pill is drawn at on its lane.
+    private func restingHalf(of item: Placed) -> CGFloat {
+        let half: CGFloat = item.lane == 0 ? 12 : 9
+        return item.pill.state == .missed ? half / 2 : half
+    }
+
+    /// A symbol on the dial: one for each pill.
     private struct Mark: Identifiable {
         let id: String
         let symbol: String
@@ -412,19 +525,25 @@ struct DayDial<Center: View>: View {
         let color: Color
     }
 
-    private func marks(_ all: [Placed], held: DayDialPill?, on dayScale: DayDialScale) -> [Mark] {
-        var marks = all.filter { $0.pill.state != .missed }.map { item in
+    private func marks(
+        _ shown: [Placed],
+        floating: Placed?,
+        lifted: (from: Double, to: Double, radius: CGFloat, half: CGFloat)?,
+        lift: Double,
+        on dayScale: DayDialScale
+    ) -> [Mark] {
+        var marks = shown.filter { $0.pill.state != .missed }.map { item in
             let span = span(of: item, on: dayScale)
             return Mark(
                 id: item.id, symbol: item.pill.symbol, degrees: (span.from + span.to) / 2,
                 radius: laneRadius(of: item), size: item.lane == 0 ? 13 : 11, color: symbolColor(for: item.pill)
             )
         }
-        if let glide, let held {
-            let span = heldSpan(glide)
+        if let floating, let lifted {
             marks.append(Mark(
-                id: held.id, symbol: held.symbol, degrees: (span.from + span.to) / 2,
-                radius: Self.lineRadius, size: 14, color: held.onColor
+                id: floating.id, symbol: floating.pill.symbol, degrees: (lifted.from + lifted.to) / 2,
+                radius: lifted.radius, size: 13 + lift,
+                color: lift > 0.5 ? floating.pill.onColor : symbolColor(for: floating.pill)
             ))
         }
         return marks
@@ -454,7 +573,8 @@ struct DayDial<Center: View>: View {
     }
 
     private func ring(_ slices: [Slice]) -> some View {
-        Chart(slices) { slice in
+        // A mark with no width, or with a width that is not a number, is never handed to the chart.
+        Chart(slices.filter { $0.degrees.isFinite && $0.degrees > 0.0001 }) { slice in
             SectorMark(
                 angle: .value("Degrees", slice.degrees),
                 innerRadius: .ratio(slice.inner),
@@ -470,14 +590,21 @@ struct DayDial<Center: View>: View {
     }
 
     /// A pill keeps a gap on each side. The line does not: its stretches join into one stroke.
+    ///
+    /// A pill is never rounded more than its length allows. One shorter than its gaps and corners
+    /// gives them up, down to a plain sliver; the chart cannot draw a rounded mark of no length.
     private func slice(_ id: String, from: Double, to: Double, radius: CGFloat, half: CGFloat, isLine: Bool = false, style: AnyShapeStyle) -> Slice {
-        Slice(
+        let degrees = max(0, to - from)
+        let length = degrees / 180 * .pi * radius * scale
+        let inset: CGFloat = isLine ? 0 : min(2, max(0, (length - 1) / 2))
+        let corner: CGFloat = isLine ? 0 : min(half * scale, max(0, (length - 2 * inset) / 2))
+        return Slice(
             id: id,
-            degrees: to - from,
+            degrees: degrees,
             inner: (radius - half) / (radius + half),
             outer: (radius + half) / Self.designRadius,
-            corner: isLine ? 0 : half * scale,
-            inset: isLine ? 0 : 2,
+            corner: corner,
+            inset: inset,
             style: style
         )
     }
@@ -518,7 +645,7 @@ struct DayDial<Center: View>: View {
             line(to: start)
             slices.append(slice(
                 item.id, from: dayScale.angle(at: start), to: dayScale.angle(at: end), radius: Self.lineRadius,
-                half: item.pill.state == .missed ? 6 : 12,
+                half: restingHalf(of: item),
                 style: pillStyle(item.pill)
             ))
             cursor = end
@@ -531,7 +658,7 @@ struct DayDial<Center: View>: View {
     private func laneSlices(_ lane: [Placed], on dayScale: DayDialScale) -> [Slice] {
         spaced(lane.map { item in
             let span = span(of: item, on: dayScale)
-            return (item.id, span.from, span.to, item.pill.state == .missed ? 4.5 : 9, pillStyle(item.pill))
+            return (item.id, span.from, span.to, restingHalf(of: item), pillStyle(item.pill))
         }, radius: Self.outerLaneRadius)
     }
 
@@ -540,8 +667,7 @@ struct DayDial<Center: View>: View {
     private func fillSlices(_ lane: [Placed], on dayScale: DayDialScale) -> [Slice] {
         spaced(lane.filter(\.pill.isRunning).map { item in
             let span = span(of: item, on: dayScale)
-            let half: CGFloat = item.lane == 0 ? 12 : 9
-            return ("fill-\(item.id)", span.from, span.to, half, AnyShapeStyle(item.pill.color.gradient))
+            return ("fill-\(item.id)", span.from, span.to, restingHalf(of: item), AnyShapeStyle(item.pill.color.gradient))
         }, radius: lane.first?.lane == 0 ? Self.lineRadius : Self.outerLaneRadius)
     }
 
@@ -657,12 +783,6 @@ struct DayDial<Center: View>: View {
         return Int(max(0, min(latest, settled)))
     }
 
-    /// The stretch of the circle the held pill is drawn over. It does not pass midnight.
-    private func heldSpan(_ glide: Glide) -> (from: Double, to: Double) {
-        let from = max(0, min(360 - Self.heldDegrees, glide.center - Self.heldDegrees / 2))
-        return (from, from + Self.heldDegrees)
-    }
-
     /// The finger's place on the dial: degrees clockwise from the top, and distance from the
     /// middle in the dial's own design points.
     private func polar(_ globalPoint: CGPoint) -> (degrees: Double, radius: CGFloat) {
@@ -675,7 +795,7 @@ struct DayDial<Center: View>: View {
 
     /// The pill at a place on the dial in the resting layout, with a little room round it.
     private func pillUnder(degrees: Double, radius: CGFloat) -> Placed? {
-        let all = placed()
+        let all = placed(pills)
         let resting = restingScale(for: all)
         return all
             .filter { item in
@@ -694,10 +814,11 @@ struct DayDial<Center: View>: View {
         let finger = polar(globalPoint)
 
         guard var current = glide else {
-            // Picking up: find the pill under the finger in the resting layout.
-            let all = placed()
+            // Picking up: find the pill under the finger in the resting layout. Not while the
+            // last pill is still on its way back to the line.
+            let all = placed(pills)
             let resting = restingScale(for: all)
-            guard let item = pillUnder(degrees: finger.degrees, radius: finger.radius) else {
+            guard settle == nil, let item = pillUnder(degrees: finger.degrees, radius: finger.radius) else {
                 pressMissed = true
                 return
             }
@@ -710,7 +831,7 @@ struct DayDial<Center: View>: View {
                 tasks: lineTasks(all.filter { $0.id != item.id }),
                 pin: (minute: middle, degrees: (span.from + span.to) / 2)
             )
-            let lift = Glide(
+            let picked = Glide(
                 id: item.id,
                 length: item.end - item.start,
                 original: item.pill.startMinute,
@@ -719,7 +840,8 @@ struct DayDial<Center: View>: View {
                 finger: finger.degrees
             )
             AudioHapticEngine.shared.playPickupFeedback()
-            PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) { glide = lift }
+            glide = picked
+            PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) { lift = 1 }
             return
         }
 
@@ -745,10 +867,18 @@ struct DayDial<Center: View>: View {
         guard let current = glide else { return }
         let start = snapped(current)
         AudioHapticEngine.shared.playSelectionTick()
-        // Letting go lays the day out again round where the pill landed.
-        PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
-            glide = nil
-            if start != current.original { onMove?(current.id, start) }
+        if start != current.original { onMove?(current.id, start) }
+        // Letting go lays the day out again round where the pill landed. Until that is done the
+        // pill is drawn at the start it was let go at.
+        settle = Held(id: current.id, scale: current.scale, center: current.center, start: start)
+        glide = nil
+        withAnimation(
+            reduceMotion ? .easeInOut(duration: 0.16) : PlannerMotion.gentle,
+            completionCriteria: .logicallyComplete
+        ) {
+            lift = 0
+        } completion: {
+            settle = nil
         }
     }
 }
