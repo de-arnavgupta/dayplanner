@@ -1558,4 +1558,19 @@ struct DayDialScaleTests {
         // There is still line between the tasks.
         #expect(scale.angle(startingAt: 540) - scale.angle(at: 495) > 1)
     }
+
+    @Test func theClockWritesTheSecondsSmallerThanTheHoursAndMinutes() {
+        let date = Date(timeIntervalSince1970: 1_800_000_009)
+        let locale = Locale(identifier: "en_GB")
+        let text = DayClock.text(for: date, locale: locale)
+        let plain = String(text.characters)
+        #expect(plain == date.formatted(.dateTime.hour().minute().second().locale(locale)))
+        // Hours and minutes carry no font of their own; the seconds, and the mark before them, do.
+        var small = ""
+        for run in text.runs where run.font != nil {
+            small += String(text[run.range].characters)
+        }
+        #expect(small == String(plain.suffix(3)))
+        #expect(text.runs.first?.font == nil)
+    }
 }

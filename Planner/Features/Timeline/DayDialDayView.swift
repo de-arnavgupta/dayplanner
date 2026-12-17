@@ -62,14 +62,23 @@ struct DayDialDayView: View {
         )
 
         VStack(spacing: 0) {
-            AllDayStripView(
-                date: date,
-                allDayTasks: allDayTasks,
-                dragCoordinator: dragCoordinator,
-                onTapTask: onTapTask,
-                onToggleComplete: { toggleCompleted($0, on: dayKey) },
-                onDropComplete: onDropComplete
-            )
+            // All-day tasks on the left, and on today the time now on the right.
+            HStack(spacing: 4) {
+                AllDayStripView(
+                    date: date,
+                    allDayTasks: allDayTasks,
+                    dragCoordinator: dragCoordinator,
+                    onTapTask: onTapTask,
+                    onToggleComplete: { toggleCompleted($0, on: dayKey) },
+                    onDropComplete: onDropComplete
+                )
+
+                if calendar.isDateInToday(date) {
+                    DayClock()
+                        .padding(.trailing, 20)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
 
             // One clock for the day: twice a minute is often enough for color to keep pace.
             TimelineView(.periodic(from: .now, by: 30)) { context in
