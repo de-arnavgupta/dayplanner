@@ -75,18 +75,13 @@ final class SpatialDragCoordinator {
         set {
             guard newValue != _currentTarget else { return }
             withMutation(keyPath: \.currentTarget) { _currentTarget = newValue }
-            var nestID: UUID?
-            if case .nestAsSubtask(let parentID, _) = newValue { nestID = parentID }
-            if nestID != nestTargetTaskID { nestTargetTaskID = nestID }
         }
     }
-    /// The task a drop would nest under as a subtask. Separate from `currentTarget` so the timeline's
-    /// rows only update when this changes, not on every 5-minute step of a drag.
-    private(set) var nestTargetTaskID: UUID?
     var isHoveringTrash = false
     /// A new task dragged off the + and brought back onto it: letting go there adds nothing.
     var isHoveringPlusHome = false
     @ObservationIgnored private var hasLeftPlusHome = false
+    @ObservationIgnored private var isFABDragInboxOnly = false
     /// True when the last drag was let go over nothing (or cancelled on the +). The timeline then
     /// goes back to where it was scrolled before the drag instead of staying where the drag left it.
     @ObservationIgnored private(set) var lastDragEndedWithoutDrop = false
@@ -218,26 +213,11 @@ final class SpatialDragCoordinator {
         if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
     }
 
-    func canNestIntoTask(id: UUID, durationMinutes: Int, isBookendAnchor: Bool) -> Bool {
-        guard isDraggingExistingTask,
-              let draggedID = draggedTaskID,
-              let draggedDuration = draggedTaskDurationMinutes else {
-            return false
-        }
-        return TaskNesting.canNest(
-            childID: draggedID,
-            childDuration: draggedDuration,
-            parentID: id,
-            parentDuration: durationMinutes,
-            parentIsBookend: isBookendAnchor
-        )
-    }
 
-    /// True once a hold over a card has switched the drop to "put it inside".
-    var isNestArmed: Bool { nestTargetTaskID != nil }
-
-    func beginFABDrag(at location: CGPoint) {
+    /// `inboxOnly`: the drag started on the Inbox screen, where a new task can only go to the Inbox.
+    func beginFABDrag(at location: CGPoint, inboxOnly: Bool = false) {
         payload = .creatingFromFAB
+        isFABDragInboxOnly = inboxOnly
         hasLeftPlusHome = false
         dragLocation = location
         lastSnappedMinute = nil
@@ -388,6 +368,17 @@ final class SpatialDragCoordinator {
             }
             hasLeftPlusHome = true
             setIfChanged(\.isHoveringPlusHome, false)
+            // Started on the Inbox screen: there is no day under the finger to aim at (the
+            // timeline's last frame is still remembered, which used to give the drop a time).
+            if isFABDragInboxOnly {
+                currentTarget = .inbox
+                continuousTimelineY = nil
+                autoScrollVelocity = 0
+                clearDayHover()
+                clearInboxHover()
+                clearTimelineTabHover()
+                return
+            }
         }
 
         // Dragging inside the Inbox: the task doesn't drop onto the timeline from here. It can go to
@@ -720,6 +711,7 @@ final class SpatialDragCoordinator {
         setIfChanged(\.isHoveringTrash, false)
         setIfChanged(\.isHoveringPlusHome, false)
         hasLeftPlusHome = false
+        isFABDragInboxOnly = false
         autoScrollSpeed = 0
         lastOnSwitchDay = { _ in }
         lastOnOpenInbox = {}

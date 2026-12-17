@@ -968,7 +968,7 @@ struct RootShellView: View {
                     fabDragStarted = true
                     if !dragCoordinator.isDragging {
                         plusFABTip.invalidate(reason: .actionPerformed)
-                        dragCoordinator.beginFABDrag(at: drag.location)
+                        dragCoordinator.beginFABDrag(at: drag.location, inboxOnly: selectedTab == .inbox)
                     } else {
                         dragCoordinator.updateDrag(
                             to: drag.location,

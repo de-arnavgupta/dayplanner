@@ -1262,3 +1262,40 @@ func dragWithoutDropIsRemembered() {
     _ = drag.endDrag()
     #expect(drag.lastDragEndedWithoutDrop)
 }
+
+@MainActor
+@Test("A new task dragged off the + on the Inbox screen can only go to the Inbox")
+func plusDragInInboxStaysInInbox() {
+    let drag = SpatialDragCoordinator()
+    // The timeline's frame is still remembered from when it was last on screen.
+    drag.timelineViewportFrame = CGRect(x: 0, y: 100, width: 400, height: 800)
+    drag.fabTrashFrame = CGRect(x: 320, y: 800, width: 62, height: 62)
+    drag.beginFABDrag(at: CGPoint(x: 350, y: 815), inboxOnly: true)
+    drag.updateDrag(to: CGPoint(x: 200, y: 500), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.currentTarget == .inbox)
+    drag.updateDrag(to: CGPoint(x: 200, y: 880), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.currentTarget == .inbox)
+    #expect(drag.autoScrollVelocity == 0)
+    // Back on the + still cancels.
+    drag.updateDrag(to: CGPoint(x: 350, y: 830), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.currentTarget == .none)
+}
+
+@MainActor
+@Test("A finger held just below the timeline, over the tab bar, still scrolls the day down")
+func dragBelowTimelineStillScrolls() {
+    let drag = SpatialDragCoordinator()
+    drag.timelineViewportFrame = CGRect(x: 0, y: 100, width: 400, height: 800)
+    drag.fabTrashFrame = CGRect(x: 320, y: 880, width: 62, height: 62)
+    drag.beginFABDrag(at: CGPoint(x: 350, y: 900))
+    drag.updateDrag(to: CGPoint(x: 150, y: 600), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.autoScrollVelocity == 0)
+    // 40 points under the timeline's bottom edge.
+    drag.updateDrag(to: CGPoint(x: 150, y: 940), onSwitchDay: { _ in }, onOpenInbox: {})
+    if case .timeline = drag.currentTarget {} else { Issue.record("Expected a timeline drop target") }
+    #expect(drag.autoScrollVelocity == 1)
+    #expect(drag.autoScrollSpeed > 500)
+    // Far below it is no longer the timeline.
+    drag.updateDrag(to: CGPoint(x: 150, y: 1100), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.currentTarget == .none)
+}

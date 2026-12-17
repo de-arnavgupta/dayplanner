@@ -38,11 +38,10 @@ struct DragGhostOverlay: View {
         }
         switch dragCoordinator.currentTarget {
         case .inbox:
-            return DropLabel(text: "Move to Inbox", color: accent)
+            let isNew = dragCoordinator.payload == .creatingFromFAB
+            return DropLabel(text: isNew ? "Add to Inbox" : "Move to Inbox", color: accent)
         case .trash:
             return DropLabel(text: "Release to Delete", color: StructTheme.destructiveRed)
-        case .nestAsSubtask(_, let parentTitle):
-            return DropLabel(text: "Add to \(parentTitle)", color: accent)
         default:
             return nil
         }
