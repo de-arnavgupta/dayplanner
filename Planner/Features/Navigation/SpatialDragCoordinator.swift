@@ -404,6 +404,18 @@ final class SpatialDragCoordinator {
             clearDayHover()
             return
         }
+        if inboxTabFrame.insetBy(dx: -6, dy: -6).contains(dragLocation), payload == .creatingFromFAB {
+            // The + opens nothing here: letting go on the bar adds the new task to the Inbox.
+            if !isHoveringInboxTab {
+                setIfChanged(\.isHoveringInboxTab, true)
+                AudioHapticEngine.shared.playSelectionTick()
+            }
+            currentTarget = .inbox
+            continuousTimelineY = nil
+            autoScrollVelocity = 0
+            clearDayHover()
+            return
+        }
         if inboxTabFrame.insetBy(dx: -6, dy: -6).contains(dragLocation) {
             if !isHoveringInboxTab {
                 setIfChanged(\.isHoveringInboxTab, true)

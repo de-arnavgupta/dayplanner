@@ -991,7 +991,7 @@ struct RootShellView: View {
                     prefilledAllDay: true
                 )
             case .inbox:
-                selectedTab = .inbox
+                // The add sheet opens set to Inbox, over the screen already open.
                 editorPresentation = TaskEditorPresentation(prefilledInbox: true)
             default:
                 break

@@ -65,7 +65,7 @@ struct NowBar: View {
             )
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onPlusFrame($0) }
             .accessibilityLabel("Add Task")
-            .accessibilityHint("Or drag it onto the circle to start a task at that time.")
+            .accessibilityHint("Or drag it onto the circle to start a task at that time, or onto this bar to add it to the Inbox.")
         }
         .padding(.leading, 16)
         .padding(.trailing, 4)
@@ -84,39 +84,52 @@ struct NowBar: View {
             .sorted { ($0.endMinute, $0.startMinute) < ($1.endMinute, $1.startMinute) }
         let tasksByID = Dictionary(allTasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
-        if let first = running.first {
+        if let first = running.first, let task = tasksByID[first.taskID] {
+            // A tap opens the task ending soonest, the one most likely wanted, in one step, as the
+            // mini player in Music opens what is playing. When several share this moment, a small
+            // ring stands for each and touch and hold lists them all, to focus on another.
+            let others = running.dropFirst().map {
+                Ring(progress: Double(minute - $0.startMinute) / Double(max(1, $0.durationMinutes)),
+                     color: TaskColorStyle(token: $0.colorToken).badgeColor, symbol: $0.iconName)
+            }
             let label = line(
-                progress: Double(minute - first.startMinute) / Double(max(1, first.durationMinutes)),
-                color: TaskColorStyle(token: first.colorToken).badgeColor,
-                symbol: first.iconName,
+                ring: Ring(progress: Double(minute - first.startMinute) / Double(max(1, first.durationMinutes)),
+                           color: TaskColorStyle(token: first.colorToken).badgeColor, symbol: first.iconName),
+                others: Array(others),
                 title: first.title,
-                more: running.count - 1,
                 detail: Self.timeLeft(first.endMinute - minute)
             )
-            if running.count == 1, let task = tasksByID[first.taskID] {
-                Button { onFocus(task) } label: { label }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Now: \(first.title), \(Self.timeLeft(first.endMinute - minute))")
-                    .accessibilityHint("Opens Focus.")
+            let button = Button { onFocus(task) } label: { label }
+                .buttonStyle(.plain)
+                .accessibilityLabel(running.count == 1
+                    ? "Now: \(first.title), \(Self.timeLeft(first.endMinute - minute))"
+                    : "\(running.count) under way. Ending first: \(first.title), \(Self.timeLeft(first.endMinute - minute))")
+                .accessibilityHint("Opens Focus.")
+            if running.count == 1 {
+                button
             } else {
-                // Tasks that share this moment: the bar names the one ending soonest, and a tap
-                // lists them all to choose which to focus on.
-                Menu {
-                    ForEach(running) { block in
-                        if let task = tasksByID[block.taskID] {
-                            Button {
-                                onFocus(task)
-                            } label: {
-                                Label("\(block.title), \(Self.timeLeft(block.endMinute - minute))", systemImage: block.iconName)
+                button
+                    .contextMenu {
+                        Section("Under way") {
+                            ForEach(running) { block in
+                                if let task = tasksByID[block.taskID] {
+                                    Button {
+                                        onFocus(task)
+                                    } label: {
+                                        Label("\(block.title), \(Self.timeLeft(block.endMinute - minute))", systemImage: block.iconName)
+                                    }
+                                }
                             }
                         }
                     }
-                } label: {
-                    label
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Now: \(running.map(\.title).joined(separator: ", "))")
-                .accessibilityHint("Choose one to focus on.")
+                    // VoiceOver reaches each one from the actions rotor rather than a hidden press.
+                    .accessibilityActions {
+                        ForEach(running.dropFirst()) { block in
+                            if let task = tasksByID[block.taskID] {
+                                Button("Focus on \(block.title)") { onFocus(task) }
+                            }
+                        }
+                    }
             }
         } else {
             Text("Nothing under way")
@@ -126,38 +139,49 @@ struct NowBar: View {
         }
     }
 
-    /// A small ring that fills as the task runs, the task's symbol inside, its title, and a
-    /// quieter detail: the time left, or when it starts.
-    private func line(progress: Double, color: Color, symbol: String, title: String, more: Int, detail: String) -> some View {
+    /// A small ring that fills as a task runs, with its symbol inside.
+    struct Ring {
+        let progress: Double
+        let color: Color
+        let symbol: String
+    }
+
+    private func ringView(_ ring: Ring, size: CGFloat) -> some View {
+        ZStack {
+            Circle()
+                .stroke(ring.color.opacity(0.28), lineWidth: 3)
+            Circle()
+                .trim(from: 0, to: min(1, max(0, ring.progress)))
+                .stroke(ring.color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Image(systemName: ring.symbol)
+                .font(size < 28 ? .system(size: 9, weight: .semibold) : .caption2.weight(.semibold))
+                .foregroundStyle(ring.color)
+        }
+        .frame(width: size, height: size)
+    }
+
+    /// The ring of the task ending soonest, a smaller ring for one more under way (a count past
+    /// that), its title, and a quieter detail: the time left.
+    private func line(ring: Ring, others: [Ring], title: String, detail: String) -> some View {
         HStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .stroke(color.opacity(0.28), lineWidth: 3)
-                Circle()
-                    .trim(from: 0, to: min(1, max(0, progress)))
-                    .stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Image(systemName: symbol)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(color)
+            HStack(spacing: 4) {
+                ringView(ring, size: 28)
+                if let second = others.first {
+                    ringView(second, size: 22)
+                }
+                if others.count > 1 {
+                    Text("+\(others.count - 1)")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(PlannerTheme.inkSecondary)
+                }
             }
-            .frame(width: 28, height: 28)
 
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(PlannerTheme.inkPrimary)
                 .lineLimit(1)
                 .layoutPriority(1)
-
-            // How many more are under way at the same time.
-            if more > 0 {
-                Text("+\(more)")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(PlannerTheme.inkSecondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(PlannerTheme.inkPrimary.opacity(0.1), in: .capsule)
-            }
 
             Spacer(minLength: 4)
 
@@ -209,9 +233,11 @@ struct NowBar: View {
     private func dropTarget(accent: Color) -> some View {
         let toToday = selectedTab == .inbox
         let hovering = toToday ? dragCoordinator.isHoveringTimelineTab : dragCoordinator.isHoveringInboxTab
+        // The + has nothing to open: let go on the bar and the new task goes to the Inbox.
+        let addingToInbox = !toToday && dragCoordinator.payload == .creatingFromFAB
         return HStack(spacing: 8) {
             Image(systemName: toToday ? RootTab.timeline.iconName : RootTab.inbox.iconName)
-            Text(toToday ? "Rest here to open Today" : "Rest here to open Inbox")
+            Text(toToday ? "Rest here to open Today" : addingToInbox ? "Let go here to add to Inbox" : "Rest here to open Inbox")
                 .lineLimit(1)
         }
         .font(.subheadline.weight(.semibold))
