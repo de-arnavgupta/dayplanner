@@ -443,6 +443,53 @@ struct StructDomainTests {
         #expect(marked[0].isOverlapping == true)
         #expect(marked[1].isOverlapping == true)
         #expect(marked[2].isOverlapping == false)
+
+        // Only the later task of a pair carries the join: which task it runs into, for how long,
+        // and when that one ends.
+        #expect(marked[0].overlap == nil)
+        #expect(marked[1].overlap == TimelineOverlap(taskID: blockA.taskID, title: "Standup", minutes: 30, endMinute: 600))
+        #expect(marked[2].overlap == nil)
+        #expect(TimelineLayoutEngine.startAfterOverlap(marked[1].overlap!, durationMinutes: 45) == 600)
+        // No room left in the day after the earlier task: no move is offered.
+        let late = TimelineOverlap(taskID: UUID(), title: "Late", minutes: 10, endMinute: 1430)
+        #expect(TimelineLayoutEngine.startAfterOverlap(late, durationMinutes: 30) == nil)
+    }
+
+    @Test("An overlap names the task above: the longer one at the same start, never a finished task or a day marker")
+    func overlapPartner() {
+        func block(_ title: String, _ start: Int, _ duration: Int, done: Bool = false, marker: Bool = false) -> TimelineRenderBlock {
+            TimelineRenderBlock(
+                id: UUID(), taskID: UUID(), title: title, notes: "",
+                iconName: "circle", colorToken: "coral",
+                startMinute: start, durationMinutes: duration,
+                isCompleted: done, isBookendAnchor: marker, isExternal: false,
+                energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+                height: 80
+            )
+        }
+        // A short task inside a long one overlaps it for its whole length.
+        let inside = TimelineLayoutEngine.markOverlaps(in: [block("Long", 540, 180), block("Short", 600, 30)])
+        #expect(inside[1].overlap?.title == "Long")
+        #expect(inside[1].overlap?.minutes == 30)
+        #expect(inside[1].overlap?.endMinute == 720)
+
+        // Same start: the day lists the shorter first, so the longer one carries the join.
+        let sameStart = TimelineLayoutEngine.markOverlaps(in: [block("Hour", 540, 60), block("Quarter", 540, 15)])
+        #expect(sameStart[0].overlap?.title == "Quarter")
+        #expect(sameStart[0].overlap?.minutes == 15)
+        #expect(sameStart[1].overlap == nil)
+
+        // Of two earlier tasks, the one sharing more time is named.
+        let two = TimelineLayoutEngine.markOverlaps(in: [block("A", 540, 70), block("B", 570, 120), block("C", 600, 60)])
+        #expect(two[2].overlap?.title == "B")
+        #expect(two[2].overlap?.minutes == 60)
+
+        // A finished task or a marker of the day's edge leaves nothing to resolve.
+        let done = TimelineLayoutEngine.markOverlaps(in: [block("Done", 540, 60, done: true), block("Next", 570, 60)])
+        #expect(done[1].isOverlapping)
+        #expect(done[1].overlap == nil)
+        let marker = TimelineLayoutEngine.markOverlaps(in: [block("Rise", 420, 30, marker: true), block("Run", 430, 30)])
+        #expect(marker[1].overlap == nil)
     }
 
     @Test("Default icon suggestion uses checklist when title is empty or unmatched")

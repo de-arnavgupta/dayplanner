@@ -17,7 +17,9 @@ nonisolated struct TimelineRenderBlock: Identifiable, Equatable, Sendable {
     let subtaskCount: Int
     let completedSubtaskCount: Int
     let height: CGFloat
-    let isOverlapping: Bool
+    var isOverlapping: Bool
+    /// The task above this one that it runs into, when there is one still to be done.
+    var overlap: TimelineOverlap?
 
     init(
         id: UUID,
@@ -35,7 +37,8 @@ nonisolated struct TimelineRenderBlock: Identifiable, Equatable, Sendable {
         subtaskCount: Int,
         completedSubtaskCount: Int,
         height: CGFloat,
-        isOverlapping: Bool = false
+        isOverlapping: Bool = false,
+        overlap: TimelineOverlap? = nil
     ) {
         self.id = id
         self.taskID = taskID
@@ -53,6 +56,7 @@ nonisolated struct TimelineRenderBlock: Identifiable, Equatable, Sendable {
         self.completedSubtaskCount = completedSubtaskCount
         self.height = height
         self.isOverlapping = isOverlapping
+        self.overlap = overlap
     }
 
     var endMinute: Int {
@@ -62,6 +66,16 @@ nonisolated struct TimelineRenderBlock: Identifiable, Equatable, Sendable {
     var energyPoints: Int {
         energyImpact.points(forDurationMinutes: durationMinutes)
     }
+}
+
+/// The earlier task a task runs into, and for how long.
+nonisolated struct TimelineOverlap: Equatable, Sendable {
+    let taskID: UUID
+    let title: String
+    /// Minutes the two share, counted from the later task's start.
+    let minutes: Int
+    /// When the earlier task ends: where the later one could start to clear it.
+    let endMinute: Int
 }
 
 nonisolated struct FreeTimeGap: Identifiable, Equatable, Sendable {
@@ -103,7 +117,7 @@ nonisolated enum TimelineSlot: Identifiable, Equatable, Sendable {
                 startMinute: b.startMinute, durationMinutes: b.durationMinutes,
                 isCompleted: b.isCompleted, isBookendAnchor: b.isBookendAnchor, isExternal: b.isExternal,
                 energyImpact: b.energyImpact, subtaskCount: b.subtaskCount, completedSubtaskCount: b.completedSubtaskCount,
-                height: height, isOverlapping: b.isOverlapping
+                height: height, isOverlapping: b.isOverlapping, overlap: b.overlap
             ))
         case .gap(let g):
             return .gap(FreeTimeGap(id: g.id, startMinute: g.startMinute, durationMinutes: g.durationMinutes, height: height))
@@ -413,33 +427,46 @@ nonisolated enum TimelineLayoutEngine {
         return EnergySummary(drainedPoints: drained, rechargedPoints: recharged, dailyLimit: max(10, dailyLimit))
     }
 
+    /// Marks every task that shares time with another, and gives the later of each pair the task
+    /// it runs into. "Later" is the day's own order: by start, then the shorter first, so the task
+    /// named is always in a row above. A marker of the day's edge or a finished task is not named:
+    /// there is nothing left to resolve with it.
     nonisolated static func markOverlaps(in blocks: [TimelineRenderBlock]) -> [TimelineRenderBlock] {
-        blocks.map { block in
-            let overlaps = blocks.contains { other in
-                other.id != block.id &&
-                other.startMinute < block.endMinute &&
-                block.startMinute < other.endMinute
-            }
-            guard overlaps != block.isOverlapping else { return block }
-            return TimelineRenderBlock(
-                id: block.id,
-                taskID: block.taskID,
-                title: block.title,
-                notes: block.notes,
-                iconName: block.iconName,
-                colorToken: block.colorToken,
-                startMinute: block.startMinute,
-                durationMinutes: block.durationMinutes,
-                isCompleted: block.isCompleted,
-                isBookendAnchor: block.isBookendAnchor,
-                isExternal: block.isExternal,
-                energyImpact: block.energyImpact,
-                subtaskCount: block.subtaskCount,
-                completedSubtaskCount: block.completedSubtaskCount,
-                height: block.height,
-                isOverlapping: overlaps
-            )
+        func comesBefore(_ a: Int, _ b: Int) -> Bool {
+            let (x, y) = (blocks[a], blocks[b])
+            if x.startMinute != y.startMinute { return x.startMinute < y.startMinute }
+            if x.durationMinutes != y.durationMinutes { return x.durationMinutes < y.durationMinutes }
+            return a < b
         }
+        return blocks.indices.map { index in
+            let block = blocks[index]
+            let colliding = blocks.indices.filter { other in
+                other != index &&
+                blocks[other].startMinute < block.endMinute &&
+                block.startMinute < blocks[other].endMinute
+            }
+            let overlap: TimelineOverlap? = block.isBookendAnchor ? nil : colliding
+                .filter { !blocks[$0].isBookendAnchor && !blocks[$0].isCompleted && comesBefore($0, index) }
+                .map { other in
+                    TimelineOverlap(
+                        taskID: blocks[other].taskID,
+                        title: blocks[other].title,
+                        minutes: min(blocks[other].endMinute, block.endMinute) - block.startMinute,
+                        endMinute: blocks[other].endMinute
+                    )
+                }
+                .max { ($0.minutes, $0.endMinute) < ($1.minutes, $1.endMinute) }
+            var marked = block
+            marked.isOverlapping = !colliding.isEmpty
+            marked.overlap = overlap
+            return marked
+        }
+    }
+
+    /// Where a task would start if it waited for the one it runs into, or nil when that would
+    /// push it past midnight.
+    nonisolated static func startAfterOverlap(_ overlap: TimelineOverlap, durationMinutes: Int) -> Int? {
+        overlap.endMinute + durationMinutes <= 1440 ? overlap.endMinute : nil
     }
 
     @MainActor
