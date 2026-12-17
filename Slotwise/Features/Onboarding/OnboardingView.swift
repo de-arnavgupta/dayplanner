@@ -8,7 +8,7 @@ struct OnboardingView: View {
     @State private var stepIndex = 0
     @State private var wakeDate: Date = Self.dateForMinute(AppPreferences.shared.wakeMinuteOfDay)
     @State private var sleepDate: Date = Self.dateForMinute(AppPreferences.shared.sleepMinuteOfDay)
-    @State private var selectedAccent: TaskPaletteColor = TaskPaletteColor(rawValue: AppPreferences.shared.defaultColorToken) ?? .coral
+    @State private var selectedAccent: TaskPaletteColor = TaskPaletteColor(rawValue: AppPreferences.shared.defaultColorToken) ?? .appDefault
     @State private var selectedFontStyle: AppFontStyle = AppPreferences.shared.fontStyle
     @State private var calendarConnected = false
     @State private var notificationsConnected = false
@@ -85,16 +85,16 @@ struct OnboardingView: View {
                 VStack(spacing: 10) {
                     heroPreviewPill(icon: "sun.max.fill", title: "Morning Walk", color: .butter, time: "08:00")
                         .offset(x: -10)
-                    heroPreviewPill(icon: "laptopcomputer", title: "Focused Work", color: .coral, time: "09:30")
+                    heroPreviewPill(icon: "laptopcomputer", title: "Focused Work", color: .sky, time: "09:30")
                         .offset(x: 12)
-                    heroPreviewPill(icon: "moon.stars.fill", title: "Wind Down", color: .lavender, time: "22:30")
+                    heroPreviewPill(icon: "moon.stars.fill", title: "Bedtime", color: .lavender, time: "22:30")
                         .offset(x: -6)
                 }
             }
             .padding(.bottom, 8)
 
             VStack(spacing: 12) {
-                Text("Your day, visually structured")
+                Text("A wise slot for every task")
                     .slotwiseText(.largeTitle, weight: .bold)
                     .foregroundStyle(SlotwiseTheme.inkPrimary)
                     .multilineTextAlignment(.center)
@@ -127,7 +127,7 @@ struct OnboardingView: View {
                         Text("Frame your day")
                             .slotwiseText(.title, weight: .bold)
                             .foregroundStyle(SlotwiseTheme.inkPrimary)
-                        Text("We'll anchor your timeline with Rise & Shine and Wind Down so you never start from a blank grid.")
+                        Text("Your wake-up and bedtime mark where each day starts and ends, so the timeline is never a blank grid.")
                             .slotwiseText(.subheadline)
                             .foregroundStyle(SlotwiseTheme.inkSecondary)
                             .multilineTextAlignment(.center)
@@ -257,7 +257,7 @@ struct OnboardingView: View {
                     .foregroundStyle(SlotwiseTheme.inkPrimary)
                     .multilineTextAlignment(.center)
 
-                Text("Get calm reminders when a block begins and finishes, plus a gentle Replan check-in only if more than three tasks slip past.")
+                Text("Get calm reminders when a block begins and finishes, plus a gentle catch-up check-in only if more than three tasks slip past.")
                     .slotwiseText(.body)
                     .foregroundStyle(SlotwiseTheme.inkSecondary)
                     .multilineTextAlignment(.center)
@@ -446,7 +446,7 @@ struct OnboardingView: View {
         let existing = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
         if existing.filter(\.isBookendAnchor).isEmpty {
             let rise = PlannerTask(
-                title: "Rise & Shine",
+                title: "Wake Up",
                 notes: "Start your morning gently.",
                 iconName: "sun.max.fill",
                 colorToken: TaskPaletteColor.butter.rawValue,
@@ -460,7 +460,7 @@ struct OnboardingView: View {
                 alertAtEnd: false
             )
             let windDown = PlannerTask(
-                title: "Wind Down",
+                title: "Bedtime",
                 notes: "Step away from screens and prepare for rest.",
                 iconName: "moon.stars.fill",
                 colorToken: TaskPaletteColor.lavender.rawValue,

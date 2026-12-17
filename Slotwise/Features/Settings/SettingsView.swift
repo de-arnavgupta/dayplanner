@@ -41,8 +41,8 @@ struct SettingsView: View {
                     Text("Day")
                 } footer: {
                     Text(preferences.energyMonitorEnabled
-                        ? "Rise & Shine and Wind Down move to match your wake-up and bedtime. You can still plan a task outside them; Slotwise points it out. Energy adds up what a day's tasks take and give back, against your daily limit."
-                        : "Rise & Shine and Wind Down move to match your wake-up and bedtime. You can still plan a task outside them; Slotwise points it out.")
+                        ? "The Wake Up and Bedtime markers follow these times. You can still plan a task outside them; Slotwise points it out. Energy adds up what a day's tasks take and give back, against your daily limit."
+                        : "The Wake Up and Bedtime markers follow these times. You can still plan a task outside them; Slotwise points it out.")
                 }
 
                 Section {
@@ -296,7 +296,7 @@ struct SettingsView: View {
 
     /// Settings only needs every task to export or back up, so it reads them then instead of
     /// keeping a live query of the whole store open (and redrawing on every change).
-    /// Wake-up or bedtime as a time of day. Changing one moves the daily Rise & Shine or Wind Down
+    /// Wake-up or bedtime as a time of day. Changing one moves the daily Wake Up or Bedtime
     /// with it, so the timeline and the setting can't disagree.
     private func dayTimeBinding(_ keyPath: ReferenceWritableKeyPath<AppPreferences, Int>) -> Binding<Date> {
         Binding(

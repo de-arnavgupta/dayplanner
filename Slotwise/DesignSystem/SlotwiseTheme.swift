@@ -49,6 +49,9 @@ enum TaskPaletteColor: String, CaseIterable, Codable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
+    /// The app colour until the person picks another, and the colour of a task given none.
+    static let appDefault: TaskPaletteColor = .sage
+
     /// The colours offered as the app colour; the neutral is for tasks only.
     static var appColorChoices: [TaskPaletteColor] { allCases.filter { $0 != .stone } }
 

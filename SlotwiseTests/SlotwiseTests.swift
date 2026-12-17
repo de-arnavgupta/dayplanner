@@ -612,7 +612,7 @@ struct SlotwiseDomainTests {
 
     @Test("The week axis is linear, on whole hours, from wake-up to bedtime")
     func weekTimeScaleIsLinear() {
-        // Wake 7:30 with its bookend, a 9:00–10:30 task, Wind Down at 22:30; bedtime 22:30.
+        // Wake 7:30 with its bookend, a 9:00–10:30 task, Bedtime at 22:30; bedtime 22:30.
         let scale = WeekTimeScale(
             blocks: [(450, 5), (540, 90), (1350, 5)],
             wakeMinute: 450,
@@ -716,13 +716,13 @@ struct SlotwiseDomainTests {
         let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
         let context = container.mainContext
 
-        let original = PlannerTask(title: "Wind Down", iconName: "moon.stars.fill", dayKey: "2026-12-01",
+        let original = PlannerTask(title: "Bedtime", iconName: "moon.stars.fill", dayKey: "2026-12-01",
                                    startMinuteOfDay: 1380, isBookendAnchor: true, recurrence: .daily)
         original.createdAt = Date(timeIntervalSince1970: 1_000)
-        let copy = PlannerTask(title: "Wind Down", iconName: "moon.stars.fill", dayKey: "2026-12-10",
+        let copy = PlannerTask(title: "Bedtime", iconName: "moon.stars.fill", dayKey: "2026-12-10",
                                startMinuteOfDay: 1350, isBookendAnchor: true, recurrence: .daily)
         copy.createdAt = Date(timeIntervalSince1970: 2_000)
-        let morning = PlannerTask(title: "Rise & Shine", iconName: "sun.max.fill", dayKey: "2026-12-01",
+        let morning = PlannerTask(title: "Wake Up", iconName: "sun.max.fill", dayKey: "2026-12-01",
                                   startMinuteOfDay: 450, isBookendAnchor: true, recurrence: .daily)
         let eventA = PlannerTask(title: "Sleep", dayKey: "2026-12-16", startMinuteOfDay: 1380,
                                  externalSource: .appleCalendar, externalIdentifier: "cal-1-2026-12-16")
@@ -773,7 +773,7 @@ struct SlotwiseDomainTests {
         let beforeWake = SpatialDragCoordinator.placeInDay(minute: 120, durationMinutes: 30, wakeMinute: 420, sleepMinute: 30)
         #expect(beforeWake.minute == 120 && beforeWake.edge == .wake)
 
-        // Onboarding keeps a bedtime after midnight as chosen, and Wind Down closes the day.
+        // Onboarding keeps a bedtime after midnight as chosen, and Bedtime closes the day.
         #expect(DayWindow.normalizedSleepMinute(wake: 420, sleep: 30) == 30)
         #expect(DayWindow.normalizedSleepMinute(wake: 420, sleep: 480) == 540)
         #expect(DayWindow.windDownStartMinute(wake: 420, sleep: 30) == 1410)
@@ -1086,7 +1086,7 @@ func nestingRepeatingTaskKeepsSeries() throws {
 }
 
 @MainActor
-@Test("A day's drop limits follow its own Rise & Shine and Wind Down, and the anchors move freely")
+@Test("A day's drop limits follow its own Wake Up and Bedtime, and the anchors move freely")
 func dayWindowFollowsAnchors() {
     func block(_ title: String, start: Int, bookend: Bool) -> TimelineRenderBlock {
         TimelineLayoutEngine.dayBlocks(
@@ -1094,8 +1094,8 @@ func dayWindowFollowsAnchors() {
             on: DayKeyFormatter.date(from: "2026-12-16")!
         )[0]
     }
-    let rise = block("Rise & Shine", start: 390, bookend: true)
-    let wind = block("Wind Down", start: 1380, bookend: true)
+    let rise = block("Wake Up", start: 390, bookend: true)
+    let wind = block("Bedtime", start: 1380, bookend: true)
     let slots: [TimelineSlot] = [.task(rise), .task(wind)]
 
     let window = SpatialDragCoordinator.dayWindow(in: slots, draggedTaskID: nil, fallbackWake: 450, fallbackSleep: 1350)
@@ -1127,7 +1127,7 @@ func energyFollowsType() {
 func recolorChanges() {
     let gym = PlannerTask(title: "gym", colorToken: TaskPaletteColor.coral.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 480, durationMinutes: 60)
     let already = PlannerTask(title: "gym", colorToken: IconSuggestionEngine.suggestColorToken(for: "gym"), dayKey: "2026-12-16", startMinuteOfDay: 600, durationMinutes: 60)
-    let marker = PlannerTask(title: "Rise & Shine", colorToken: TaskPaletteColor.butter.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 390, durationMinutes: 30, isBookendAnchor: true)
+    let marker = PlannerTask(title: "Wake Up", colorToken: TaskPaletteColor.butter.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 390, durationMinutes: 30, isBookendAnchor: true)
     let event = PlannerTask(title: "gym", colorToken: TaskPaletteColor.coral.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 700, durationMinutes: 60)
     event.externalSource = .appleCalendar
 

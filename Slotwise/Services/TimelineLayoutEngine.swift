@@ -168,7 +168,7 @@ nonisolated enum TimelineLayoutEngine {
     static let minimumGapMinutes = 15
     static let slotSpacing: CGFloat = 10
 
-    /// Rise & Shine and Wind Down are drawn as one-line markers, not cards.
+    /// Wake Up and Bedtime are drawn as one-line markers, not cards.
     static let dayMarkerHeight: CGFloat = 40
 
     nonisolated static func cardHeight(durationMinutes: Int, visibleSubtasksCount: Int) -> CGFloat {

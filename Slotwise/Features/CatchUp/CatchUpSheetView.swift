@@ -1,7 +1,7 @@
 import SwiftData
 import SwiftUI
 
-struct ReplanSheetView: View {
+struct CatchUpSheetView: View {
     let selectedTargetDate: Date
 
     @Environment(\.modelContext) private var modelContext
@@ -33,11 +33,11 @@ struct ReplanSheetView: View {
         NavigationStack {
             VStack(spacing: 20) {
                 if let current = pendingTasks.first {
-                    Text("^[\(pendingTasks.count) task](inflect: true) to replan")
+                    Text("^[\(pendingTasks.count) task](inflect: true) to catch up on")
                         .slotwiseText(.subheadline, weight: .medium)
                         .foregroundStyle(SlotwiseTheme.inkSecondary)
 
-                    replanCard(for: current)
+                    catchUpCard(for: current)
                         .offset(cardOffset)
                         .rotationEffect(.degrees(Double(cardOffset.width) * 0.04))
                         // Each task is its own card, so the next one comes in rather than morphing.
@@ -163,7 +163,7 @@ struct ReplanSheetView: View {
             } message: {
                 Text("This can't be undone.")
             }
-            .navigationTitle("Replan")
+            .navigationTitle("Catch Up")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -173,7 +173,7 @@ struct ReplanSheetView: View {
         }
     }
 
-    private func replanCard(for task: PlannerTask) -> some View {
+    private func catchUpCard(for task: PlannerTask) -> some View {
         let style = TaskColorStyle(token: task.colorToken)
         return VStack(spacing: 14) {
             Circle()

@@ -55,7 +55,7 @@ struct RootShellView: View {
     @State private var dragCoordinator = SpatialDragCoordinator()
     @State private var editorPresentation: TaskEditorPresentation?
     @State private var focusedTaskID: UUID?
-    @State private var showReplanSheet = false
+    @State private var showCatchUpSheet = false
     @State private var showEnergySheet = false
     @State private var copiedDayTasksSourceKey: String?
     @State private var pendingRecurringDeleteTask: PlannerTask?
@@ -97,7 +97,7 @@ struct RootShellView: View {
         }
     }
 
-    /// The Replan badge doesn't need to be exact on every redraw: it's counted after saves and when
+    /// The Catch Up badge doesn't need to be exact on every redraw: it's counted after saves and when
     /// the app comes back.
     private func refreshPastIncompleteCount() {
         let count = TimelineLayoutEngine.pastIncompleteTasks(from: allTasks).count
@@ -149,14 +149,14 @@ struct RootShellView: View {
                 FocusTimerView(task: task, dayKey: DayKeyFormatter.string(from: selectedDate))
             }
         }
-        .sheet(isPresented: $showReplanSheet) {
-            ReplanSheetView(selectedTargetDate: selectedDate)
+        .sheet(isPresented: $showCatchUpSheet) {
+            CatchUpSheetView(selectedTargetDate: selectedDate)
                 .slotwiseSheetTint()
                 .presentationDetents([.large])
                 .presentationCornerRadius(28)
         }
         .sheet(isPresented: $showEnergySheet) {
-            EnergyMonitorSheet(date: selectedDate)
+            EnergySheet(date: selectedDate)
                 .slotwiseSheetTint()
                 .presentationDetents([.medium, .large])
                 .presentationCornerRadius(28)
@@ -480,7 +480,7 @@ struct RootShellView: View {
                     allTasks: allTasks,
                     dragCoordinator: dragCoordinator,
                     copiedDaySourceKey: $copiedDayTasksSourceKey,
-                    onOpenReplan: { showReplanSheet = true },
+                    onOpenCatchUp: { showCatchUpSheet = true },
                     onPasteDay: pasteCopiedDay
                 )
             }
@@ -629,13 +629,13 @@ struct RootShellView: View {
             if pastIncompleteCount > 0 {
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
-                    showReplanSheet = true
+                    showCatchUpSheet = true
                 } label: {
                     Label("\(pastIncompleteCount)", systemImage: "arrow.uturn.forward.circle")
                         .labelStyle(.titleAndIcon)
                 }
                 .tint(SlotwiseTheme.liveIndicator)
-                .accessibilityLabel("Replan \(pastIncompleteCount) unfinished tasks")
+                .accessibilityLabel("Catch up on \(pastIncompleteCount) unfinished tasks")
             }
 
             if preferences.energyMonitorEnabled {

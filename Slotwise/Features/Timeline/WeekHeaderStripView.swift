@@ -5,7 +5,7 @@ struct WeekHeaderStripView: View {
     let allTasks: [PlannerTask]
     let dragCoordinator: SpatialDragCoordinator
     @Binding var copiedDaySourceKey: String?
-    let onOpenReplan: () -> Void
+    let onOpenCatchUp: () -> Void
     let onPasteDay: (Date, Bool) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -137,9 +137,9 @@ struct WeekHeaderStripView: View {
                 .onDisappear { dragCoordinator.dayChipFrames[dayKey] = nil }
                 .contextMenu {
                     Button {
-                        onOpenReplan()
+                        onOpenCatchUp()
                     } label: {
-                        Label("Replan Past Tasks", systemImage: "arrow.uturn.forward.circle")
+                        Label("Catch Up on Past Tasks", systemImage: "arrow.uturn.forward.circle")
                     }
 
                     Button {

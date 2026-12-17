@@ -51,7 +51,7 @@ struct TimelineTaskCardView: View {
         }
     }
 
-    /// Rise & Shine and Wind Down mark where the day starts and ends. They are not tasks to tick off,
+    /// Wake Up and Bedtime mark where the day starts and ends. They are not tasks to tick off,
     /// so each is a small glyph on the spine and one quiet line. Tap to edit; hold and drag to move
     /// that edge of the day.
     private var dayMarker: some View {

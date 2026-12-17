@@ -554,8 +554,8 @@ final class SpatialDragCoordinator {
         )
     }
 
-    /// A day's waking window comes from where its own Rise & Shine and Wind Down sit, so moving
-    /// Rise & Shine to 6:30 opens the morning from 6:30. A day without them uses the times from
+    /// A day's waking window comes from where its own Wake Up and Bedtime sit, so moving
+    /// Wake Up to 6:30 opens the morning from 6:30. A day without them uses the times from
     /// Settings. The anchors themselves can be dragged anywhere: they define the window.
     nonisolated static func dayWindow(
         in slots: [TimelineSlot],
@@ -571,7 +571,7 @@ final class SpatialDragCoordinator {
             if block.startMinute < 720 {
                 morning = min(morning ?? block.startMinute, block.startMinute)
             } else {
-                // Wind Down starts at bedtime; the day's tasks end where it begins.
+                // Bedtime starts at bedtime; the day's tasks end where it begins.
                 evening = max(evening ?? block.startMinute, block.startMinute)
             }
         }

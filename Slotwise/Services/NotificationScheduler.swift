@@ -103,7 +103,7 @@ final class NotificationScheduler {
             if passedUnfinished.count > 3 {
                 let content = UNMutableNotificationContent()
                 content.title = "Need a quick reset?"
-                content.body = "You have \(passedUnfinished.count) unfinished blocks today — Replan can clear them gently."
+                content.body = "You have \(passedUnfinished.count) unfinished blocks today. Open Catch Up to move or clear them."
                 content.sound = .default
                 let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 900, repeats: false)
                 try? await center.add(UNNotificationRequest(identifier: "struct-overdue-nudge-\(todayKey)", content: content, trigger: trigger))

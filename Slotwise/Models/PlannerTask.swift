@@ -170,7 +170,7 @@ final class PlannerTask {
     var title: String = ""
     var notes: String = ""
     var iconName: String = "checklist"
-    var colorToken: String = TaskPaletteColor.coral.rawValue
+    var colorToken: String = TaskPaletteColor.appDefault.rawValue
     /// Canonical yyyy-MM-dd string in user's local calendar. `nil` indicates an Inbox item.
     var dayKey: String?
     /// Minutes from midnight (`0...1439`). `nil` when All-Day or Inbox.
@@ -206,7 +206,7 @@ final class PlannerTask {
         title: String,
         notes: String = "",
         iconName: String = "checklist",
-        colorToken: String = TaskPaletteColor.coral.rawValue,
+        colorToken: String = TaskPaletteColor.appDefault.rawValue,
         dayKey: String? = nil,
         startMinuteOfDay: Int? = nil,
         durationMinutes: Int = 15,

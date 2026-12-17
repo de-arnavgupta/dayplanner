@@ -58,7 +58,7 @@ struct SlotwiseApp: App {
     private static func seedDemoData(into context: ModelContext) {
         let todayKey = DayKeyFormatter.string(from: Date())
         let rise = PlannerTask(
-            title: "Rise & Shine",
+            title: "Wake Up",
             iconName: "sun.max.fill",
             colorToken: TaskPaletteColor.butter.rawValue,
             dayKey: todayKey,
@@ -103,7 +103,7 @@ struct SlotwiseApp: App {
         )
 
         let windDown = PlannerTask(
-            title: "Wind Down",
+            title: "Bedtime",
             iconName: "moon.stars.fill",
             colorToken: TaskPaletteColor.lavender.rawValue,
             dayKey: todayKey,

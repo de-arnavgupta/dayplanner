@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The week on one linear hour scale: each task is a block as tall as it is long, so a glance shows
-/// how full each day is. Rise & Shine and Wind Down are small markers on each day's line.
+/// how full each day is. Wake Up and Bedtime are small markers on each day's line.
 struct WeeklyPerspectiveView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let anchorDate: Date
@@ -453,7 +453,7 @@ struct WeeklyPerspectiveView: View {
     }
 
     /// One day's timed tasks in time order: the order the card steps through.
-    /// Rise & Shine and Wind Down are the same every day, so they are left out.
+    /// Wake Up and Bedtime are the same every day, so they are left out.
     private func weekItems(day: Date, blocks: [TimelineRenderBlock]) -> [WeekItem] {
         blocks
             .filter { !$0.isBookendAnchor }

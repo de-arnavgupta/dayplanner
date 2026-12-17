@@ -15,7 +15,7 @@ struct OnboardingMiniTimelinePreview: View {
         VStack(alignment: .leading, spacing: 10) {
             previewAnchorRow(
                 time: DayKeyFormatter.formatTime(minuteOfDay: wakeMinute),
-                title: "Rise & Shine",
+                title: "Wake Up",
                 symbol: "sun.max.fill",
                 token: TaskPaletteColor.butter.rawValue
             )
@@ -47,7 +47,7 @@ struct OnboardingMiniTimelinePreview: View {
 
             previewAnchorRow(
                 time: DayKeyFormatter.formatTime(minuteOfDay: sleepMinute),
-                title: "Wind Down",
+                title: "Bedtime",
                 symbol: "moon.stars.fill",
                 token: TaskPaletteColor.lavender.rawValue
             )

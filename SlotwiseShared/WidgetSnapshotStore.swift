@@ -33,7 +33,7 @@ nonisolated struct WidgetDaySnapshot: Codable, Equatable, Sendable {
                 id: UUID(),
                 title: "Design Review",
                 iconName: "laptopcomputer",
-                colorToken: "coral",
+                colorToken: "sage",
                 startMinute: 540,
                 durationMinutes: 60,
                 isCompleted: false,

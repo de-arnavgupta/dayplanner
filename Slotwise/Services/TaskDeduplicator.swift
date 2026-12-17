@@ -3,7 +3,7 @@ import SwiftData
 
 /// Removes copies that should never exist twice:
 /// - two imported items with the same calendar/reminder identifier (from overlapping imports), and
-/// - more than one repeating wake-up or bedtime anchor (e.g. a second "Wind Down" every night).
+/// - more than one repeating wake-up or bedtime anchor (e.g. a second "Bedtime" every night).
 /// The oldest copy is kept so edits and completion history on the original survive.
 enum TaskDeduplicator {
     @MainActor

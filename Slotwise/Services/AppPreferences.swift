@@ -119,7 +119,7 @@ final class AppPreferences {
         self.hasCompletedOnboarding = defaults.bool(forKey: "hasCompletedOnboarding")
         self.densityMode = TimelineDensityMode(rawValue: defaults.string(forKey: "densityMode") ?? "") ?? .full
         self.fontStyle = AppFontStyle(rawValue: defaults.string(forKey: "fontStyle") ?? "") ?? .rounded
-        self.defaultColorToken = defaults.string(forKey: "defaultColorToken") ?? TaskPaletteColor.coral.rawValue
+        self.defaultColorToken = defaults.string(forKey: "defaultColorToken") ?? TaskPaletteColor.appDefault.rawValue
         self.taskColorsByType = defaults.object(forKey: "taskColorsByType") as? Bool ?? true
         self.hasOfferedRecolor = defaults.bool(forKey: "hasOfferedRecolor")
         self.energyMonitorEnabled = defaults.object(forKey: "energyMonitorEnabled") as? Bool ?? true
@@ -160,7 +160,7 @@ nonisolated enum DayWindow {
         max(wake + minimumAwakeMinutes, sleepMinuteAfterWake(wake: wake, sleep: sleep)) % 1440
     }
 
-    /// Where the Wind Down block starts: at bedtime, kept inside the day, so a bedtime after
+    /// Where the Bedtime block starts: at bedtime, kept inside the day, so a bedtime after
     /// midnight gives the day's last half hour rather than 0:30 at the start of the day.
     static func windDownStartMinute(wake: Int, sleep: Int, durationMinutes: Int = 30) -> Int {
         min(sleepMinuteAfterWake(wake: wake, sleep: sleep), 1440 - durationMinutes)

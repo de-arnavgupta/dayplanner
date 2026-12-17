@@ -43,7 +43,7 @@ struct TaskEditorSheet: View {
     /// Tasks on the same day this one can go inside, for the More menu's Move Into.
     @State private var nestCandidates: [NestTarget] = []
     @State private var colorToken = AppPreferences.shared.defaultColorToken
-    @State private var customColor: Color = TaskPaletteColor.coral.baseColor
+    @State private var customColor: Color = TaskPaletteColor.appDefault.baseColor
 
     @State private var scheduleMode: TaskScheduleMode = .timeline
     @State private var selectedDate: Date = Date()

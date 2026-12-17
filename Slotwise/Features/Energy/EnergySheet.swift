@@ -1,7 +1,7 @@
 import SwiftData
 import SwiftUI
 
-struct EnergyMonitorSheet: View {
+struct EnergySheet: View {
     let date: Date
 
     @Environment(\.dismiss) private var dismiss

@@ -6,7 +6,7 @@ import SwiftData
 @MainActor
 enum TaskRecoloring {
     /// The tasks whose colour would change, with the colour each would get. Calendar items and the
-    /// day's Rise & Shine and Wind Down keep theirs.
+    /// day's Wake Up and Bedtime keep theirs.
     static func changes(in tasks: [PlannerTask]) -> [(task: PlannerTask, token: String)] {
         tasks.compactMap { task in
             guard !task.isExternal, !task.isBookendAnchor else { return nil }

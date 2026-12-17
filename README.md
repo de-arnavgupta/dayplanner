@@ -30,7 +30,7 @@ Slotwise should be **easy to use**, and it should do more than add tasks and dis
 | **Easy task entry** | ✅ Task editor with a natural-language parser: typing "gym 6pm 1h tomorrow" fills in the time, duration and day. Icons are suggested from the title. | — |
 | **Calendar integration** | 🟡 **Partial, one-way import only.** Apple Calendar events and Apple Reminders from yesterday through the next two weeks are copied in as tasks when the app opens. | Nothing is written back to Calendar or Reminders. Events deleted in Calendar aren't removed. The two-week window is fixed. Changes aren't picked up live. You can't choose which calendars to include. Reminders completed in Slotwise don't sync back. |
 | **Energy awareness** | 🟡 Each task has a fixed energy rating, from "Deep Recharge" to "Heavy Effort". The app adds up a daily total and warns when you go over a limit. Wake and sleep times are collected during onboarding. | There's no **time-of-day energy profile** (intense mornings, relaxed evenings). Energy is only totalled; it isn't used to make decisions. |
-| **Smart scheduling suggestions** | ❌ Not started. The Replan sheet only offers manual actions for overdue tasks: mark done, move to today, move to Inbox, or delete. | No suggestion of a best day or time for a task, and no recommendation to move or replace other tasks. |
+| **Smart scheduling suggestions** | ❌ Not started. The Catch Up sheet only offers manual actions for overdue tasks: mark done, move to today, move to Inbox, or delete. | No suggestion of a best day or time for a task, and no recommendation to move or replace other tasks. |
 | **Email integration** | ❌ Not started. | A possible later addition. |
 
 **Also built:** Home Screen widgets (timeline, single task, Inbox), a focus timer with a Live Activity, Control Center buttons, Siri/App Shortcuts, notifications, Spotlight search, repeating tasks, subtasks, and JSON backup and restore.
@@ -60,7 +60,7 @@ Slotwise should be **easy to use**, and it should do more than add tasks and dis
 ```
 Slotwise/            The app
   Models/            PlannerTask & TaskSubtask (SwiftData)
-  Features/          Timeline, Inbox, TaskEditor, Focus, Energy, Replan, Settings, Onboarding, Navigation
+  Features/          Timeline, Inbox, TaskEditor, Focus, Energy, CatchUp, Settings, Onboarding, Navigation
   Services/          Timeline layout, calendar import, notifications, title parser, backups, Spotlight
   DesignSystem/      Theme, typography, motion, haptics, glass styling
 SlotwiseShared/      Code shared by the app and widgets (snapshot store, intents, Live Activity model)

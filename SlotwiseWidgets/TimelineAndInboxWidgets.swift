@@ -73,7 +73,7 @@ struct TimelineWidgetView: View {
                 Spacer()
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.triangle.2.circlepath")
-                        .foregroundStyle(WidgetTheme.badgeColor(for: "coral"))
+                        .foregroundStyle(WidgetTheme.badgeColor(for: "sage"))
                     Text("Open Slotwise to sync")
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(WidgetTheme.inkPrimary)
