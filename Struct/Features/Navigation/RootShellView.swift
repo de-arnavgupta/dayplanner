@@ -550,6 +550,10 @@ struct RootShellView: View {
                             StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
                                 selectedDate = moved
                             }
+                        },
+                        // The week's own card and grid animate the move; this only records the day.
+                        onFocusDay: { day in
+                            selectedDate = day
                         }
                     )
                     .transition(.opacity)

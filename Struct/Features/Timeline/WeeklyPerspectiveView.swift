@@ -9,14 +9,29 @@ struct WeeklyPerspectiveView: View {
     let onSelectDay: (Date) -> Void
     /// A sideways swipe asks for the next (+1) or previous (-1) week.
     var onShiftWeek: (Int) -> Void = { _ in }
+    /// The card or a tapped block moved to another day: make it the focused day, staying in the week view.
+    var onFocusDay: (Date) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.floatingChromeClearance) private var floatingChromeClearance
-    /// The task shown in the bottom card and ringed in the grid. Cards page through the week's tasks
-    /// in order; swiping moves the ring, tapping a block scrolls the card.
+    /// The task picked on the focused day, shown in the card and ringed in the grid. Nil, or a task
+    /// of another day, means "the nearest task to `referenceMinute`" (see `currentIndex`).
     @State private var selectedItemID: String?
+    /// The start of the last task picked. Changing day keeps the ring near the same time of day.
+    @State private var referenceMinute: Int?
     /// How far the grid has followed a sideways drag.
     @State private var dragX: CGFloat = 0
+    /// How far the card's content has followed a swipe, and its fade while it changes.
+    @State private var cardOffset: CGSize = .zero
+    @State private var cardOpacity: Double = 1
+    @State private var gridWidth: CGFloat = 0
+    @State private var gridScroll = ScrollPosition()
+    /// Where the grid is scrolled to. Read when the selection moves, never drawn, so not observed.
+    @State private var gridOffset = GridOffset()
+
+    private final class GridOffset {
+        var y: CGFloat = 0
+    }
     private var calendar: Calendar { .current }
     private var preferences: AppPreferences { .shared }
 
@@ -33,7 +48,13 @@ struct WeeklyPerspectiveView: View {
         let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: weekStart) }
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
         let blocksByDay = days.map { TimelineLayoutEngine.dayBlocks(from: allTasks, on: $0, calendar: calendar) }
-        let items = weekItems(days: days, blocksByDay: blocksByDay)
+        let focusIndex = days.firstIndex { calendar.isDate($0, inSameDayAs: anchorDate) } ?? 0
+        let focusDay = days.indices.contains(focusIndex) ? days[focusIndex] : anchorDate
+        let dayItems = blocksByDay.indices.contains(focusIndex)
+            ? weekItems(day: focusDay, blocks: blocksByDay[focusIndex])
+            : []
+        let currentIndex = currentIndex(in: dayItems)
+        let current = currentIndex.map { dayItems[$0] }
         let baseScale = WeekTimeScale(
             blocks: blocksByDay.flatMap { $0 }.map { ($0.startMinute, $0.durationMinutes) },
             wakeMinute: preferences.wakeMinuteOfDay,
@@ -59,7 +80,13 @@ struct WeeklyPerspectiveView: View {
                             Spacer().frame(width: leadingRailWidth)
 
                             ForEach(Array(days.enumerated()), id: \.element) { index, day in
-                                dayColumn(day: day, blocks: blocksByDay[index], scale: scale, width: columnWidth)
+                                dayColumn(
+                                    day: day,
+                                    blocks: blocksByDay[index],
+                                    scale: scale,
+                                    width: columnWidth,
+                                    selectedID: current?.id
+                                )
                             }
                         }
                         .padding(.horizontal, 12)
@@ -70,31 +97,34 @@ struct WeeklyPerspectiveView: View {
                     }
                     .padding(.bottom, 12)
                 }
+                .scrollPosition($gridScroll)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
+                    gridOffset.y = y
+                }
                 .offset(x: dragX)
                 .contentShape(.rect)
                 .simultaneousGesture(weekSwipe(width: proxy.size.width))
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+                // The grid follows the card: a task picked off screen on a long day is scrolled to.
+                .onChange(of: current?.id) { _, _ in
+                    guard let block = current?.block else { return }
+                    let top = scale.y(forMinute: block.startMinute)
+                    let bottom = scale.y(forMinute: block.startMinute + block.durationMinutes)
+                    let visible = gridOffset.y...(gridOffset.y + proxy.size.height)
+                    guard top < visible.lowerBound + 8 || bottom > visible.upperBound - 8 else { return }
+                    let target = max(0, min(scale.totalHeight + 12 - proxy.size.height, top - proxy.size.height / 3))
+                    withAnimation(reduceMotion ? nil : StructMotion.gentle) {
+                        gridScroll.scrollTo(y: target)
+                    }
+                }
             }
 
-            if items.isEmpty {
-                Text("Nothing planned this week. Tap + to plan a task.")
-                    .font(.subheadline)
-                    .foregroundStyle(StructTheme.inkSecondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 14)
-                    .padding(.bottom, 22 + floatingChromeClearance)
-            } else {
-                previewPager(items: items)
-                    .padding(.top, 8)
-                    .padding(.bottom, 8 + floatingChromeClearance)
-            }
+            dayCard(day: focusDay, items: dayItems, index: currentIndex)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 8 + floatingChromeClearance)
         }
         .clipped()
-        .onAppear {
-            if selectedItemID == nil { selectedItemID = defaultItemID(items: items) }
-        }
-        .onChange(of: weekStart) { _, _ in
-            selectedItemID = defaultItemID(items: items)
-        }
     }
 
     // MARK: Changing week
@@ -116,28 +146,44 @@ struct WeeklyPerspectiveView: View {
                     withAnimation(reduceMotion ? nil : StructMotion.snappy) { dragX = 0 }
                     return
                 }
-                shiftWeek(dx < 0 ? 1 : -1, width: width)
+                let direction = dx < 0 ? 1 : -1
+                slide(gridDirection: direction) { onShiftWeek(direction) }
             }
     }
 
-    private func shiftWeek(_ direction: Int, width: CGFloat) {
+    /// One move for the grid and the card: out one side, the change, then in from the other.
+    /// `card` is how far the card's content travels on its way out; `gridDirection` slides the grid
+    /// to the next (+1) or previous (-1) week.
+    private func slide(card: CGSize = .zero, gridDirection: Int = 0, change: @escaping () -> Void) {
         AudioHapticEngine.shared.playSelectionTick()
         guard !reduceMotion else {
             dragX = 0
-            onShiftWeek(direction)
+            cardOffset = .zero
+            change()
             return
         }
-        // Out one side, then the new week in from the other.
+        let width = gridWidth
         withAnimation(.easeOut(duration: 0.14)) {
-            dragX = -CGFloat(direction) * width
+            if gridDirection != 0 { dragX = -CGFloat(gridDirection) * width }
+            if card != .zero {
+                cardOffset = card
+                cardOpacity = 0
+            }
         } completion: {
-            onShiftWeek(direction)
+            change()
             var instant = Transaction()
             instant.disablesAnimations = true
-            withTransaction(instant) { dragX = CGFloat(direction) * width }
+            withTransaction(instant) {
+                if gridDirection != 0 { dragX = CGFloat(gridDirection) * width }
+                cardOffset = CGSize(width: -card.width, height: -card.height)
+            }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(20))
-                withAnimation(StructMotion.snappy) { dragX = 0 }
+                withAnimation(StructMotion.snappy) {
+                    dragX = 0
+                    cardOffset = .zero
+                    cardOpacity = 1
+                }
             }
         }
     }
@@ -243,7 +289,13 @@ struct WeeklyPerspectiveView: View {
         calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
     }
 
-    private func dayColumn(day: Date, blocks: [TimelineRenderBlock], scale: WeekTimeScale, width: CGFloat) -> some View {
+    private func dayColumn(
+        day: Date,
+        blocks: [TimelineRenderBlock],
+        scale: WeekTimeScale,
+        width: CGFloat,
+        selectedID: String?
+    ) -> some View {
         // Drawing order: by start, the longer first, so a task inside another is drawn on top of it.
         let timed = blocks.filter { !$0.isBookendAnchor }.sorted {
             $0.startMinute == $1.startMinute ? $0.durationMinutes > $1.durationMinutes : $0.startMinute < $1.startMinute
@@ -295,7 +347,8 @@ struct WeeklyPerspectiveView: View {
                     height: height,
                     iconTop: clearTop,
                     iconRoom: clearBottom - clearTop,
-                    coversEarlier: placement.coversEarlier
+                    coversEarlier: placement.coversEarlier,
+                    isSelected: selectedID == Self.itemID(day: day, block: block)
                 )
                 .offset(y: top + 1)
             }
@@ -336,17 +389,21 @@ struct WeeklyPerspectiveView: View {
         height: CGFloat,
         iconTop: CGFloat,
         iconRoom: CGFloat,
-        coversEarlier: Bool
+        coversEarlier: Bool,
+        isSelected: Bool
     ) -> some View {
         let style = TaskColorStyle(token: block.colorToken)
-        let itemID = Self.itemID(day: day, block: block)
-        let isSelected = selectedItemID == itemID
         // The timeline's pill: fully rounded ends, the icon in the middle.
         let shape = Capsule(style: .continuous)
         let iconSize: CGFloat = width >= 20 && iconRoom >= 16 ? 10 : 8
 
         return Button {
-            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { selectedItemID = itemID }
+            AudioHapticEngine.shared.playSelectionTick()
+            StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) {
+                selectedItemID = Self.itemID(day: day, block: block)
+                referenceMinute = block.startMinute
+                if !calendar.isDate(day, inSameDayAs: anchorDate) { onFocusDay(day) }
+            }
         } label: {
             shape
                 .fill(style.badgeColor.opacity(block.isCompleted ? 0.45 : 1))
@@ -383,7 +440,7 @@ struct WeeklyPerspectiveView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    // MARK: Preview cards
+    // MARK: Day card
 
     private struct WeekItem: Identifiable {
         let id: String
@@ -395,91 +452,206 @@ struct WeeklyPerspectiveView: View {
         "\(DayKeyFormatter.string(from: day))-\(block.id.uuidString)"
     }
 
-    /// Every timed task of the week, day by day and in time order: the order the card pages through.
+    /// One day's timed tasks in time order: the order the card steps through.
     /// Rise & Shine and Wind Down are the same every day, so they are left out.
-    private func weekItems(days: [Date], blocksByDay: [[TimelineRenderBlock]]) -> [WeekItem] {
-        zip(days, blocksByDay).flatMap { day, blocks in
-            blocks
-                .filter { !$0.isBookendAnchor }
-                .sorted { $0.startMinute < $1.startMinute }
-                .map { WeekItem(id: Self.itemID(day: day, block: $0), day: day, block: $0) }
-        }
+    private func weekItems(day: Date, blocks: [TimelineRenderBlock]) -> [WeekItem] {
+        blocks
+            .filter { !$0.isBookendAnchor }
+            .sorted { $0.startMinute < $1.startMinute }
+            .map { WeekItem(id: Self.itemID(day: day, block: $0), day: day, block: $0) }
     }
 
-    /// Start on the first task of the focused day, or the week's first task if that day is empty.
-    private func defaultItemID(items: [WeekItem]) -> String? {
-        (items.first { calendar.isDate($0.day, inSameDayAs: anchorDate) } ?? items.first)?.id
+    /// Which of the focused day's tasks the card shows: the one picked, or else the one nearest the
+    /// time last picked, so a move to another day lands beside where the ring was. With nothing
+    /// picked yet, today starts on the task running now or coming next, and other days on their first.
+    private func currentIndex(in items: [WeekItem]) -> Int? {
+        if let selectedItemID, let index = items.firstIndex(where: { $0.id == selectedItemID }) {
+            return index
+        }
+        if let referenceMinute {
+            return WeekCardNavigation.closestIndex(toMinute: referenceMinute, starts: items.map(\.block.startMinute))
+        }
+        if calendar.isDateInToday(anchorDate) {
+            return WeekCardNavigation.indexForNow(
+                minuteOfDay(Date()),
+                spans: items.map { ($0.block.startMinute, $0.block.startMinute + $0.block.durationMinutes) }
+            )
+        }
+        return items.isEmpty ? nil : 0
     }
 
-    private func previewPager(items: [WeekItem]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    bottomPreviewCard(day: item.day, block: item.block, position: index + 1, count: items.count)
-                        .padding(.horizontal, 16)
-                        .containerRelativeFrame(.horizontal)
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $selectedItemID)
-        // A horizontal scroll view is greedy vertically: without this it split the height with the
-        // week above and left a blank band over the card.
-        .fixedSize(horizontal: false, vertical: true)
-        // A tick as each card snaps into place (not when the pager first appears).
-        .sensoryFeedback(.selection, trigger: selectedItemID) { old, new in
-            old != nil && new != nil && AudioHapticEngine.shared.hapticsEnabled
-        }
-    }
+    /// The focused day's card. Swipe sideways for the next or previous day, up or down for the
+    /// day's next or previous task; tap to open the day.
+    private func dayCard(day: Date, items: [WeekItem], index: Int?) -> some View {
+        let item = index.map { items[$0] }
+        let style = item.map { TaskColorStyle(token: $0.block.colorToken) }
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let dayName = day.formatted(.dateTime.weekday(.abbreviated).day())
 
-    private func bottomPreviewCard(day: Date, block: TimelineRenderBlock, position: Int, count: Int) -> some View {
-        let style = TaskColorStyle(token: block.colorToken)
-        return Button {
-            onSelectDay(day)
-        } label: {
-            HStack(spacing: 12) {
-                // The same pill the day timeline draws on its spine.
-                Capsule()
-                    .fill(style.badgeColor)
-                    .frame(width: 32, height: 42)
-                    .overlay {
-                        Image(systemName: block.iconName)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
-                    }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(day.formatted(.dateTime.weekday(.abbreviated))), \(DayKeyFormatter.formatTimeRange(startMinute: block.startMinute, durationMinutes: block.durationMinutes))")
-                        .font(.caption.weight(.medium).monospacedDigit())
-                        .foregroundStyle(StructTheme.inkSecondary)
-
-                    Text(block.title)
+        return HStack(spacing: 12) {
+            // The same pill the day timeline draws on its spine.
+            Capsule()
+                .fill(style?.badgeColor ?? StructTheme.pillWaiting)
+                .frame(width: 32, height: 42)
+                .overlay {
+                    Image(systemName: item?.block.iconName ?? "calendar")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(StructTheme.inkPrimary)
-                        .lineLimit(1)
+                        .foregroundStyle(style?.onBadgeColor(colorScheme: colorScheme) ?? StructTheme.inkPrimary)
                 }
 
-                Spacer()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.map {
+                    "\(dayName), \(DayKeyFormatter.formatTimeRange(startMinute: $0.block.startMinute, durationMinutes: $0.block.durationMinutes))"
+                } ?? day.formatted(.dateTime.weekday(.wide).day().month(.abbreviated)))
+                    .font(.caption.weight(.medium).monospacedDigit())
+                    .foregroundStyle(StructTheme.inkSecondary)
+                    .lineLimit(1)
 
-                Text("\(position) of \(count)")
+                Text(item?.block.title ?? "Nothing planned")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(item == nil ? StructTheme.inkSecondary : StructTheme.inkPrimary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            if let index, items.count > 1 {
+                Text("\(index + 1) of \(items.count)")
                     .font(.caption2.weight(.medium).monospacedDigit())
                     .foregroundStyle(StructTheme.inkSecondary)
-                    .accessibilityLabel("Task \(position) of \(count) this week")
 
-                Image(systemName: "chevron.right")
+                // Up and down: the day has more tasks either side.
+                Image(systemName: "chevron.up.chevron.down")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(StructTheme.inkTertiary)
             }
-            .padding(14)
-            .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 20, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(StructTheme.spineLine.opacity(0.7), lineWidth: 0.8)
-            )
         }
-        .buttonStyle(.plain)
-        .accessibilityHint("Opens this day. Swipe left or right for other tasks this week.")
+        // The card stays put; what it shows slides with the finger and changes inside it.
+        .offset(cardOffset)
+        .opacity(cardOpacity)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipShape(shape)
+        .adaptiveGlass(in: shape, interactive: true)
+        .contentShape(shape)
+        // One gesture, so a touch is a swipe or a tap and never both: as two separate gestures, a
+        // quick flick up was also taken as a tap and opened the day.
+        .gesture(
+            cardSwipe(day: day, items: items, index: index)
+                .exclusively(before: TapGesture().onEnded { onSelectDay(day) })
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.map {
+            "\(day.formatted(.dateTime.weekday(.wide).day().month(.wide))), \($0.block.title), \(DayKeyFormatter.formatTimeRange(startMinute: $0.block.startMinute, durationMinutes: $0.block.durationMinutes))"
+        } ?? "\(day.formatted(.dateTime.weekday(.wide).day().month(.wide))), nothing planned")
+        .accessibilityValue(index.map { "Task \($0 + 1) of \(items.count)" } ?? "")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens this day. Swipe up or down for the day's other tasks.")
+        .accessibilityAction { onSelectDay(day) }
+        .accessibilityAdjustableAction { direction in
+            stepTask(direction == .increment ? 1 : -1, items: items, index: index)
+        }
+        .accessibilityAction(named: "Next Day") { stepDay(1, from: day, item: item) }
+        .accessibilityAction(named: "Previous Day") { stepDay(-1, from: day, item: item) }
+    }
+
+    private func cardSwipe(day: Date, items: [WeekItem], index: Int?) -> some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { value in
+                guard !reduceMotion else { return }
+                let move = value.translation
+                if abs(move.width) > abs(move.height) {
+                    cardOffset = CGSize(width: move.width * 0.35, height: 0)
+                } else {
+                    // The content gives less when the day has no task that way.
+                    let hasTask = index.flatMap {
+                        WeekCardNavigation.step($0, count: items.count, by: move.height < 0 ? 1 : -1)
+                    } != nil
+                    cardOffset = CGSize(width: 0, height: move.height * (hasTask ? 0.35 : 0.1))
+                }
+            }
+            .onEnded { value in
+                switch WeekCardNavigation.swipe(translation: value.translation, predicted: value.predictedEndTranslation) {
+                case .day(let delta):
+                    stepDay(delta, from: day, item: index.map { items[$0] })
+                case .task(let delta):
+                    stepTask(delta, items: items, index: index)
+                case nil:
+                    settleCard()
+                }
+            }
+    }
+
+    private func settleCard() {
+        withAnimation(reduceMotion ? nil : StructMotion.snappy) {
+            cardOffset = .zero
+            cardOpacity = 1
+        }
+    }
+
+    /// The day's next (+1) or previous (-1) task. At either end the card springs back.
+    private func stepTask(_ delta: Int, items: [WeekItem], index: Int?) {
+        guard let index, let next = WeekCardNavigation.step(index, count: items.count, by: delta) else {
+            settleCard()
+            return
+        }
+        slide(card: CGSize(width: 0, height: delta > 0 ? -26 : 26)) {
+            selectedItemID = items[next].id
+            referenceMinute = items[next].block.startMinute
+        }
+    }
+
+    /// The next (+1) or previous (-1) day. Past the end of the week the grid moves on with it.
+    private func stepDay(_ delta: Int, from day: Date, item: WeekItem?) {
+        guard let target = calendar.date(byAdding: .day, value: delta, to: day) else {
+            settleCard()
+            return
+        }
+        let staysInWeek = calendar.isDate(target, equalTo: day, toGranularity: .weekOfYear)
+        slide(card: CGSize(width: delta > 0 ? -72 : 72, height: 0), gridDirection: staysInWeek ? 0 : delta) {
+            if let item { referenceMinute = item.block.startMinute }
+            selectedItemID = nil
+            onFocusDay(target)
+        }
+    }
+}
+
+/// The rules behind the week card's swipes, apart from the view so they can be tested.
+enum WeekCardNavigation {
+    enum Swipe: Equatable {
+        /// The next (+1) or previous (-1) day.
+        case day(Int)
+        /// The day's next (+1) or previous (-1) task.
+        case task(Int)
+    }
+
+    /// What a finished drag on the card asks for. The longer axis decides between day and task.
+    /// A swipe left or up moves forward, as content moves under a finger. A short drag counts
+    /// only when it was thrown.
+    static func swipe(translation: CGSize, predicted: CGSize) -> Swipe? {
+        let sideways = abs(translation.width) > abs(translation.height)
+        let distance = sideways ? translation.width : translation.height
+        let thrown = sideways ? predicted.width : predicted.height
+        guard abs(distance) > 32 || (abs(distance) > 12 && abs(thrown) > 110) else { return nil }
+        let delta = distance < 0 ? 1 : -1
+        return sideways ? .day(delta) : .task(delta)
+    }
+
+    /// The place `delta` steps away, or nil past either end: a day's tasks do not wrap around.
+    static func step(_ index: Int, count: Int, by delta: Int) -> Int? {
+        let next = index + delta
+        return (0..<count).contains(next) ? next : nil
+    }
+
+    /// The task starting nearest to `minute`; the earlier of two equally near.
+    static func closestIndex(toMinute minute: Int, starts: [Int]) -> Int? {
+        starts.indices.min { abs(starts[$0] - minute) < abs(starts[$1] - minute) }
+    }
+
+    /// The task running at `minute` or, failing that, the next to start; the last once all are over.
+    static func indexForNow(_ minute: Int, spans: [(start: Int, end: Int)]) -> Int? {
+        guard !spans.isEmpty else { return nil }
+        return spans.firstIndex { $0.end > minute } ?? spans.count - 1
     }
 }
 
