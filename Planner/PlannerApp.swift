@@ -13,10 +13,11 @@ struct PlannerApp: App {
         #if DEBUG
         // -demoBusyDay: the same in-memory demo with a full day of tasks, for testing drags and scrolling.
         // -demoOverlaps: the busy day plus tasks that share time, for checking how overlaps are drawn.
+        // -demoQuietDay: the in-memory demo with only two tasks in the day.
         // -demoOnboarding: a first launch, every time. Nothing is kept: the tasks are in memory and
         // the settings go to a scratch store (see AppPreferences), so the real ones are untouched.
         let arguments = ProcessInfo.processInfo.arguments
-        let demo = arguments.contains("-demoTimeline") || arguments.contains("-demoBusyDay") || arguments.contains("-demoOverlaps")
+        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay"].contains { arguments.contains($0) }
         let rehearsal = arguments.contains(AppPreferences.onboardingRehearsalFlag)
         #else
         let demo = false
@@ -161,10 +162,14 @@ struct PlannerApp: App {
             durationMinutes: 45
         )
 
-        for t in [allDay, rise, deepWork, review, walk, dinner, reading, windDown, inboxIdea, inboxGroceries] {
+        let demoArguments = ProcessInfo.processInfo.arguments
+        let quiet = demoArguments.contains("-demoQuietDay")
+        let seeded = quiet
+            ? [rise, walk, reading, windDown, inboxIdea]
+            : [allDay, rise, deepWork, review, walk, dinner, reading, windDown, inboxIdea, inboxGroceries]
+        for t in seeded {
             context.insert(t)
         }
-        let demoArguments = ProcessInfo.processInfo.arguments
         if demoArguments.contains("-demoBusyDay") || demoArguments.contains("-demoOverlaps") {
             var extras: [(String, String, TaskPaletteColor, Int, Int)] = [
                 ("Emails", "envelope.fill", .sky, 495, 20),
