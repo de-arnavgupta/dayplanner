@@ -1186,6 +1186,42 @@ func dragOpensToFitTheScreen() {
     #expect(TimelineLayoutEngine.dragPointsPerMinute(blocks: quiet, availableHeight: 200) == TimelineLayoutEngine.dragGapMinPointsPerMinute)
 }
 
+@Test("The edge scroll starts slow, speeds up toward the edge, and rests in the middle")
+func edgeScrollSpeedGrowsTowardTheEdge() {
+    func speed(_ y: CGFloat) -> CGFloat {
+        SpatialDragCoordinator.edgeScrollSpeed(fingerY: y, viewportMinY: 100, viewportMaxY: 900)
+    }
+    #expect(speed(500) == 0)
+    #expect(speed(810) > 0)
+    #expect(speed(810) < speed(860))
+    #expect(speed(860) < speed(900))
+    #expect(speed(900) == speed(950))
+    #expect(speed(150) < 0)
+    #expect(speed(150) == -speed(850))
+}
+
+@Test("The edge scroll moves by speed and time, eases in, and stops at the ends")
+func edgeScrollStepsEvenly() {
+    let state = EdgeScrollState()
+    state.start(at: 40)
+    let t0 = Date(timeIntervalSinceReferenceDate: 0)
+    // The first frame only sets the clock.
+    #expect(state.step(now: t0, targetSpeed: 600, maxY: 1000) == nil)
+    let first = state.step(now: t0.addingTimeInterval(1.0 / 60), targetSpeed: 600, maxY: 1000)
+    #expect(first != nil)
+    // Eased in: the first frame covers less than full speed would.
+    #expect((first ?? 0) - 40 < 600.0 / 60)
+    var y = first ?? 0
+    for frame in 2...240 {
+        if let next = state.step(now: t0.addingTimeInterval(Double(frame) / 60), targetSpeed: 600, maxY: 1000) {
+            #expect(next > y)
+            y = next
+        }
+    }
+    #expect(y == 1000)
+    #expect(state.step(now: t0.addingTimeInterval(5), targetSpeed: 600, maxY: 1000) == nil)
+}
+
 @MainActor
 @Test("A new task carried back onto the + is cancelled instead of dropped on the day")
 func newTaskBackOnPlusCancels() {

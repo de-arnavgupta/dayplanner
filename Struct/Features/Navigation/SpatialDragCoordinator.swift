@@ -547,7 +547,7 @@ final class SpatialDragCoordinator {
             }
             if lastSnappedMinute != snapped {
                 lastSnappedMinute = snapped
-                AudioHapticEngine.shared.playSelectionTick()
+                if !isRefreshingAfterScroll { AudioHapticEngine.shared.playSelectionTick() }
             }
             let occupied = Self.occupiedTaskID(
                 startMinute: snapped,
@@ -562,14 +562,13 @@ final class SpatialDragCoordinator {
             currentTarget = .timeline(minuteOfDay: snapped)
 
             // Edge auto-scroll velocity
-            let edgeMargin: CGFloat = 56
-            if dragLocation.y < timelineViewportFrame.minY + edgeMargin {
-                autoScrollVelocity = -8
-            } else if dragLocation.y > timelineViewportFrame.maxY - edgeMargin {
-                autoScrollVelocity = 8
-            } else {
-                autoScrollVelocity = 0
-            }
+            let speed = Self.edgeScrollSpeed(
+                fingerY: dragLocation.y,
+                viewportMinY: timelineViewportFrame.minY,
+                viewportMaxY: timelineViewportFrame.maxY
+            )
+            autoScrollSpeed = speed
+            autoScrollVelocity = speed == 0 ? 0 : (speed < 0 ? -1 : 1)
             return
         }
 
