@@ -244,14 +244,19 @@ struct WeeklyPerspectiveView: View {
     }
 
     private func dayColumn(day: Date, blocks: [TimelineRenderBlock], scale: WeekTimeScale, width: CGFloat) -> some View {
-        let timed = blocks.filter { !$0.isBookendAnchor }.sorted { $0.startMinute < $1.startMinute }
+        // Drawing order: by start, the longer first, so a task inside another is drawn on top of it.
+        let timed = blocks.filter { !$0.isBookendAnchor }.sorted {
+            $0.startMinute == $1.startMinute ? $0.durationMinutes > $1.durationMinutes : $0.startMinute < $1.startMinute
+        }
         let anchors = blocks.filter(\.isBookendAnchor)
-        // Lanes are worked out on what is drawn, so two short tasks back to back sit side by side
-        // instead of one covering the other.
-        let minVisibleMinutes = Int((tightBlockHeight / scale.hourHeight * 60).rounded(.up))
-        let lanes = WeekTimeScale.lanes(for: timed.map {
-            ($0.startMinute, $0.startMinute + max($0.durationMinutes, minVisibleMinutes))
-        })
+        // One column per day: a task that overlaps an earlier one is drawn over it, as on the day's
+        // timeline, so every pill keeps a width that can be read and tapped.
+        let minVisibleMinutes = Int(((tightBlockHeight + 2) / scale.hourHeight * 60).rounded(.up))
+        let placements = WeekTimeScale.stack(
+            for: timed.map { ($0.startMinute, $0.startMinute + $0.durationMinutes) },
+            minMinutes: minVisibleMinutes
+        )
+        let pillWidth = min(26, width - 6)
 
         return ZStack(alignment: .top) {
             // Every day has its line for the whole day, whether or not anything is planned.
@@ -271,18 +276,28 @@ struct WeeklyPerspectiveView: View {
             }
 
             ForEach(Array(timed.enumerated()), id: \.element.id) { index, block in
-                let lane = lanes[index]
-                // One pill width for every block; only overlapping tasks share it out.
-                let laneWidth = min(26, (width - 6) / CGFloat(lane.of))
-                let x = laneWidth * (CGFloat(lane.lane) + 0.5) - laneWidth * CGFloat(lane.of) / 2
-                let top = scale.y(forMinute: block.startMinute)
-                let realHeight = scale.y(forMinute: block.startMinute + block.durationMinutes) - top - 2
-                let nextStart = timed.dropFirst(index + 1)
-                    .first { $0.startMinute >= block.startMinute + block.durationMinutes }?.startMinute
+                let placement = placements[index]
+                let top = scale.y(forMinute: placement.drawStart)
+                let drawnHeight = scale.y(forMinute: placement.drawEnd) - top - 2
+                // A short task grows to the icon's height when nothing starts right under it.
+                let nextStart = placements.dropFirst(index + 1).first { $0.drawStart >= placement.drawEnd }?.drawStart
                 let room = nextStart.map { scale.y(forMinute: $0) - top - 2 } ?? .infinity
-                let height = max(realHeight, min(minBlockHeight, max(tightBlockHeight, room)))
-                weekBlock(block, day: day, width: laneWidth - 2, height: height)
-                    .offset(x: x, y: top + 1)
+                let height = max(drawnHeight, min(minBlockHeight, room))
+                // The icon sits in the part no later task covers.
+                let clearTop = scale.y(forMinute: placement.clearStart) - top
+                let clearBottom = placement.clearEnd == placement.drawEnd
+                    ? height
+                    : scale.y(forMinute: placement.clearEnd) - top - 2
+                weekBlock(
+                    block,
+                    day: day,
+                    width: max(10, pillWidth - CGFloat(placement.depth) * 8),
+                    height: height,
+                    iconTop: clearTop,
+                    iconRoom: clearBottom - clearTop,
+                    coversEarlier: placement.coversEarlier
+                )
+                .offset(y: top + 1)
             }
 
             if calendar.isDateInToday(day) {
@@ -314,26 +329,35 @@ struct WeeklyPerspectiveView: View {
         }
     }
 
-    private func weekBlock(_ block: TimelineRenderBlock, day: Date, width: CGFloat, height: CGFloat) -> some View {
+    private func weekBlock(
+        _ block: TimelineRenderBlock,
+        day: Date,
+        width: CGFloat,
+        height: CGFloat,
+        iconTop: CGFloat,
+        iconRoom: CGFloat,
+        coversEarlier: Bool
+    ) -> some View {
         let style = TaskColorStyle(token: block.colorToken)
         let itemID = Self.itemID(day: day, block: block)
         let isSelected = selectedItemID == itemID
         // The timeline's pill: fully rounded ends, the icon in the middle.
         let shape = Capsule(style: .continuous)
-        let iconSize: CGFloat = width >= 20 && height >= 16 ? 10 : 8
+        let iconSize: CGFloat = width >= 20 && iconRoom >= 16 ? 10 : 8
 
         return Button {
             StructMotion.run(StructMotion.snappy, reduceMotion: reduceMotion) { selectedItemID = itemID }
         } label: {
             shape
                 .fill(style.badgeColor.opacity(block.isCompleted ? 0.45 : 1))
-                .overlay {
-                    if width >= 11 {
+                .overlay(alignment: .top) {
+                    if width >= 11 && iconRoom >= 10 {
                         Image(systemName: block.iconName)
                             .font(.system(size: iconSize, weight: .bold))
                             .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
-                            .frame(width: width - 2, height: height - 2)
+                            .frame(width: width - 2, height: iconRoom - 2)
                             .clipped()
+                            .offset(y: iconTop + 1)
                     }
                 }
                 // Separates neighbours from each other and from the day's line.
@@ -344,6 +368,12 @@ struct WeeklyPerspectiveView: View {
                     }
                 }
                 .frame(width: width, height: height)
+                // Over an earlier task: a ring of the page colour parts the two pills.
+                .background {
+                    if coversEarlier {
+                        shape.fill(StructTheme.paperCanvas).padding(-2)
+                    }
+                }
                 .contentShape(Rectangle().inset(by: -5))
         }
         .buttonStyle(.plain)
@@ -491,31 +521,68 @@ struct WeekTimeScale: Equatable {
     /// Whole hours inside the axis, for the hour labels.
     var hourMarks: [Int] { Array((startMinute / 60)...(endMinute / 60)) }
 
-    /// Side-by-side placement for tasks that overlap in time. `spans` are sorted by start. Each task
-    /// gets its lane and the number of lanes in its group of overlapping tasks, so a task with no
-    /// overlap keeps the full width.
-    static func lanes(for spans: [(start: Int, end: Int)]) -> [(lane: Int, of: Int)] {
-        var result = Array(repeating: (lane: 0, of: 1), count: spans.count)
-        var laneEnds: [Int] = []
-        var groupStart = 0
-        var groupEnd = Int.min
+    /// Where one task is drawn in its day's single column, in minutes on the axis.
+    struct Placement: Equatable {
+        var drawStart: Int
+        var drawEnd: Int
+        /// 0 is the full width. A task that sits wholly inside an earlier one is drawn narrower on
+        /// top of it (1, then 2), so the one underneath stays visible on both sides.
+        var depth = 0
+        /// Drawn over part of an earlier task: it gets a ring of the page colour to part the two.
+        var coversEarlier = false
+        /// The longest stretch that no later task covers, where the icon goes. Empty when a later
+        /// task covers all of it.
+        var clearStart: Int
+        var clearEnd: Int
+    }
 
-        func closeGroup(before index: Int) {
-            for i in groupStart..<index { result[i].of = max(1, laneEnds.count) }
-        }
-
+    /// One column per day. `spans` are in drawing order: by start, the longer first. A task that
+    /// overlaps an earlier one is drawn over it. A task shorter than `minMinutes` is still drawn
+    /// that tall: it grows down into the free time after it, or, when the next task starts too
+    /// soon, up into the free time before it, so the next task keeps its own start and length.
+    /// Only a run of short tasks with no free time on either side pushes what follows down.
+    static func stack(for spans: [(start: Int, end: Int)], minMinutes: Int) -> [Placement] {
+        var result: [Placement] = []
         for (index, span) in spans.enumerated() {
-            if span.start >= groupEnd {
-                closeGroup(before: index)
-                groupStart = index
-                laneEnds = []
+            // Where the tasks that ended before this one starts have been drawn to.
+            var floor = Int.min
+            for earlier in 0..<index where spans[earlier].end <= span.start {
+                floor = max(floor, result[earlier].drawEnd)
             }
-            let lane = laneEnds.firstIndex { $0 <= span.start } ?? laneEnds.count
-            if lane == laneEnds.count { laneEnds.append(span.end) } else { laneEnds[lane] = span.end }
-            result[index].lane = lane
-            groupEnd = max(groupEnd, span.end)
+            var drawStart = max(span.start, floor)
+            var drawEnd = max(span.end, drawStart + minMinutes)
+            if let next = spans[(index + 1)...].first(where: { $0.start >= span.end })?.start, drawEnd > next {
+                let grownUp = max(floor, next - minMinutes)
+                if next - grownUp >= minMinutes {
+                    drawStart = grownUp
+                    drawEnd = next
+                }
+            }
+            var placement = Placement(drawStart: drawStart, drawEnd: drawEnd, clearStart: drawStart, clearEnd: drawEnd)
+            for earlier in result where earlier.drawStart < drawEnd && drawStart < earlier.drawEnd {
+                placement.coversEarlier = true
+                if earlier.drawStart <= drawStart && earlier.drawEnd >= drawEnd {
+                    placement.depth = min(2, max(placement.depth, earlier.depth + 1))
+                }
+            }
+            result.append(placement)
         }
-        closeGroup(before: spans.count)
+        for index in result.indices {
+            var clear = [(start: result[index].drawStart, end: result[index].drawEnd)]
+            for later in result[(index + 1)...] {
+                clear = clear.flatMap { piece -> [(start: Int, end: Int)] in
+                    guard later.drawStart < piece.end && piece.start < later.drawEnd else { return [piece] }
+                    var parts: [(start: Int, end: Int)] = []
+                    if piece.start < later.drawStart { parts.append((piece.start, later.drawStart)) }
+                    if later.drawEnd < piece.end { parts.append((later.drawEnd, piece.end)) }
+                    return parts
+                }
+            }
+            var best = (start: result[index].drawStart, end: result[index].drawStart)
+            for piece in clear where piece.end - piece.start > best.end - best.start { best = piece }
+            result[index].clearStart = best.start
+            result[index].clearEnd = best.end
+        }
         return result
     }
 }
