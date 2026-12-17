@@ -73,7 +73,6 @@ struct OnboardingDayPreview: View, Animatable {
                 state: state
             )
         }
-        .laidInLanes()
     }
 
     private var bands: [DayDialBand] {

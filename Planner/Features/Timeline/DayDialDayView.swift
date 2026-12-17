@@ -128,6 +128,14 @@ struct DayDialDayView: View {
     // MARK: The dial
 
     private func state(of block: TimelineRenderBlock, relation: DayRelation, nowSecond: Int) -> DayDialPill.State {
+        // Wake Up and Bedtime are not ticked: they have happened once their time has come.
+        if block.isBookendAnchor {
+            switch relation {
+            case .past: return .done
+            case .future: return .upcoming
+            case .today: return nowSecond >= block.startMinute * 60 ? .done : .upcoming
+            }
+        }
         if block.isCompleted { return .done }
         switch relation {
         case .past: return .missed
@@ -150,9 +158,10 @@ struct DayDialDayView: View {
         relation: DayRelation,
         nowSecond: Int
     ) -> some View {
-        // Wake Up and Bedtime are the two ends of the bright part of the line, not pills.
+        // Everything in the list beneath is on the circle. Wake Up and Bedtime are pills like any
+        // other, at the two ends of the bright part of the line, but they are not counted as tasks.
         let tasks = blocks.filter { !$0.isBookendAnchor && !$0.isExternal }
-        let pills = tasks.map { block in
+        let pills = blocks.filter { !$0.isExternal }.map { block in
             let style = TaskColorStyle(token: block.colorToken)
             return DayDialPill(
                 id: block.taskID.uuidString,
@@ -164,7 +173,6 @@ struct DayDialDayView: View {
                 state: state(of: block, relation: relation, nowSecond: nowSecond)
             )
         }
-        .laidInLanes()
         let bands = blocks.filter(\.isExternal).map { block in
             DayDialBand(
                 id: block.taskID.uuidString,
@@ -195,7 +203,7 @@ struct DayDialDayView: View {
                 if let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }) { onTapTask(task) }
             }
         ) { move in
-            let moving = move.flatMap { move in tasks.first { $0.taskID.uuidString == move.id } }
+            let moving = move.flatMap { move in blocks.first { $0.taskID.uuidString == move.id } }
             let done = tasks.filter(\.isCompleted).count
 
             VStack(spacing: 2) {

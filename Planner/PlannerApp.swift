@@ -14,10 +14,13 @@ struct PlannerApp: App {
         // -demoBusyDay: the same in-memory demo with a full day of tasks, for testing drags and scrolling.
         // -demoOverlaps: the busy day plus tasks that share time, for checking how overlaps are drawn.
         // -demoQuietDay: the in-memory demo with only two tasks in the day.
+        // -demoStacked: a long task with four short ones inside it, two at the same minute.
+        // -demoDialGallery: every made-up day the dial is tested on, each on a small dial.
         // -demoOnboarding: a first launch, every time. Nothing is kept: the tasks are in memory and
         // the settings go to a scratch store (see AppPreferences), so the real ones are untouched.
         let arguments = ProcessInfo.processInfo.arguments
-        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay"].contains { arguments.contains($0) }
+        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay", "-demoStacked", "-demoDialGallery"]
+            .contains { arguments.contains($0) }
         let rehearsal = arguments.contains(AppPreferences.onboardingRehearsalFlag)
         #else
         let demo = false
@@ -46,17 +49,30 @@ struct PlannerApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if isDemoTimeline || preferences.hasCompletedOnboarding {
-                    RootShellView()
-                        .transition(.opacity)
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-demoDialGallery") {
+                    DayDialGallery()
                 } else {
-                    OnboardingView()
-                        .transition(.opacity)
+                    shell
                 }
+                #else
+                shell
+                #endif
             }
             .animation(PlannerMotion.gentle, value: preferences.hasCompletedOnboarding)
         }
         .modelContainer(sharedModelContainer)
+    }
+
+    @ViewBuilder
+    private var shell: some View {
+        if isDemoTimeline || preferences.hasCompletedOnboarding {
+            RootShellView()
+                .transition(.opacity)
+        } else {
+            OnboardingView()
+                .transition(.opacity)
+        }
     }
 
     #if DEBUG
@@ -164,11 +180,35 @@ struct PlannerApp: App {
 
         let demoArguments = ProcessInfo.processInfo.arguments
         let quiet = demoArguments.contains("-demoQuietDay")
+        let stacked = demoArguments.contains("-demoStacked")
         let seeded = quiet
             ? [rise, walk, reading, windDown, inboxIdea]
+            : stacked
+            ? [allDay, rise, windDown, inboxIdea]
             : [allDay, rise, deepWork, review, walk, dinner, reading, windDown, inboxIdea, inboxGroceries]
         for t in seeded {
             context.insert(t)
+        }
+        if stacked {
+            // A long task with four short ones inside it, two of them at the same minute, and a
+            // 5-minute task alone in the evening.
+            let tasks: [(String, String, TaskPaletteColor, Int, Int)] = [
+                ("Lunch", "fork.knife", .peach, 750, 45),
+                ("Write report", "pencil.and.outline", .lavender, 960, 90),
+                ("Pay rent", "dollarsign.circle.fill", .sage, 975, 15),
+                ("Open windows", "sun.max.fill", .butter, 975, 15),
+                ("Pay phone bill", "dollarsign.circle.fill", .sky, 990, 15),
+                ("Pay card", "dollarsign.circle.fill", .coral, 1005, 15),
+                ("Gym", "dumbbell.fill", .sage, 1080, 60),
+                ("Call home", "phone.fill", .sky, 1200, 5),
+                ("Read", "book.fill", .lavender, 1290, 30)
+            ]
+            for (title, icon, color, start, duration) in tasks {
+                context.insert(PlannerTask(
+                    title: title, iconName: icon, colorToken: color.rawValue,
+                    dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration
+                ))
+            }
         }
         if demoArguments.contains("-demoBusyDay") || demoArguments.contains("-demoOverlaps") {
             var extras: [(String, String, TaskPaletteColor, Int, Int)] = [
