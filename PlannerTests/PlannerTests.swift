@@ -1372,3 +1372,46 @@ func dragBelowTimelineStillScrolls() {
     drag.updateDrag(to: CGPoint(x: 150, y: 1100), onSwitchDay: { _ in }, onOpenInbox: {})
     #expect(drag.currentTarget == .none)
 }
+
+@Test("Wake Up and Bedtime are on every day; a repeating task keeps its first day when moved")
+@MainActor
+func dayMarkersAreOnEveryDay() throws {
+    let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+    let context = container.mainContext
+    let calendar = Calendar(identifier: .gregorian)
+    let thursday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 12))!
+    let monday = calendar.date(byAdding: .day, value: -3, to: thursday)!
+    let nextMonday = calendar.date(byAdding: .day, value: 4, to: thursday)!
+    let key = { DayKeyFormatter.string(from: $0, calendar: calendar) }
+
+    // Set up on Thursday: the days before it have their markers too.
+    let wakeUp = PlannerTask(
+        title: "Wake Up", dayKey: key(thursday), startMinuteOfDay: 450, durationMinutes: 30,
+        isBookendAnchor: true, recurrence: .daily
+    )
+    context.insert(wakeUp)
+    #expect(wakeUp.occurs(on: monday, calendar: calendar))
+    #expect(wakeUp.occurs(on: thursday, calendar: calendar))
+    #expect(wakeUp.occurs(on: nextMonday, calendar: calendar))
+    #expect(TimelineLayoutEngine.dayBlocks(from: [wakeUp], on: monday, calendar: calendar).count == 1)
+
+    // A marker removed from one day stays removed from that day.
+    wakeUp.deleteRecurring(.thisOccurrence, on: monday, in: context, calendar: calendar)
+    #expect(!wakeUp.occurs(on: monday, calendar: calendar))
+
+    // An ordinary repeating task still starts on its first day.
+    let stretch = PlannerTask(
+        title: "Stretch", dayKey: key(thursday), startMinuteOfDay: 480, durationMinutes: 15, recurrence: .daily
+    )
+    context.insert(stretch)
+    #expect(!stretch.occurs(on: monday, calendar: calendar))
+
+    // Dropped on a later day it already happens on, it keeps its first day, so this week keeps it.
+    #expect(stretch.dayKey(afterDropOn: key(nextMonday), calendar: calendar) == key(thursday))
+    // Dropped on a day before it began, it starts there instead.
+    #expect(stretch.dayKey(afterDropOn: key(monday), calendar: calendar) == key(monday))
+    // A one-off task simply moves.
+    let errand = PlannerTask(title: "Errand", dayKey: key(thursday), startMinuteOfDay: 600, durationMinutes: 30)
+    context.insert(errand)
+    #expect(errand.dayKey(afterDropOn: key(nextMonday), calendar: calendar) == key(nextMonday))
+}

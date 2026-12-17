@@ -301,6 +301,18 @@ final class PlannerTask {
         }
     }
 
+    /// The day this task belongs to after it is dropped on `targetKey`. A repeating task that
+    /// already happens on that day keeps its first day: the drop changes its time, not when the
+    /// series began, so its earlier days are not lost.
+    func dayKey(afterDropOn targetKey: String, calendar: Calendar = .current) -> String {
+        guard recurrence != .none, let current = dayKey,
+              let target = DayKeyFormatter.date(from: targetKey, calendar: calendar),
+              occurs(on: target, calendar: calendar) else {
+            return targetKey
+        }
+        return current
+    }
+
     func occurs(on date: Date, calendar: Calendar = .current) -> Bool {
         guard !isHiddenLocally, let originKey = dayKey, let originDate = DayKeyFormatter.date(from: originKey, calendar: calendar) else {
             return false
@@ -314,7 +326,9 @@ final class PlannerTask {
         }
         let startDay = calendar.startOfDay(for: originDate)
         let targetDay = calendar.startOfDay(for: date)
-        guard targetDay >= startDay else { return false }
+        // Wake Up and Bedtime frame every day, the ones before they were set up included. A task
+        // that repeats starts on its first day.
+        guard isBookendAnchor || targetDay >= startDay else { return false }
         if let endKey = recurrenceEndDayKey, let endDate = DayKeyFormatter.date(from: endKey, calendar: calendar),
            targetDay > calendar.startOfDay(for: endDate) {
             return false
