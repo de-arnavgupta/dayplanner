@@ -1,31 +1,29 @@
 import SwiftData
 import SwiftUI
 
-/// The first launch. One sample day stays on screen from start to finish and answers each choice:
-/// its ends move with the wake-up and bedtime, it takes the app color, and a calendar event joins it.
-/// The choices themselves are the same system rows Settings uses, so they are familiar when the
-/// person meets them again there.
+/// The first launch. One sample day stays on screen from start to finish, drawn on the day dial,
+/// and answers each choice: the faint stretch of its line follows the wake-up and bedtime, and a
+/// calendar event joins it. The choices themselves are the same system rows Settings uses, so they
+/// are familiar when the person meets them again there.
 struct OnboardingView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Step: Int, CaseIterable {
-        case welcome, day, look, connect
+        case welcome, day, connect
 
         var title: String {
             switch self {
-            case .welcome: "Your day on one line"
+            case .welcome: "Your day in one circle"
             case .day: "When does your day run?"
-            case .look: "Make it yours"
             case .connect: "Calendars and alerts"
             }
         }
 
         var message: String {
             switch self {
-            case .welcome: "Tasks, events and free time, in order from Wake Up to Bedtime. Gray is still ahead, color is under way, and a tick means done."
-            case .day: "Every day's timeline starts at Wake Up and ends at Bedtime."
-            case .look: "Pick the app's color and how its text is set."
+            case .welcome: "The line is 24 hours, with midnight at the top. Each task is a pill on it: gray while it is still ahead, in color once it is under way or done."
+            case .day: "The line is fainter between Bedtime and Wake Up."
             case .connect: "Both are optional, and both can be changed later in Settings."
             }
         }
@@ -33,7 +31,7 @@ struct OnboardingView: View {
         var actionTitle: String {
             switch self {
             case .welcome: "Set Up My Day"
-            case .day, .look: "Continue"
+            case .day: "Continue"
             case .connect: "Start Planning"
             }
         }
@@ -42,8 +40,6 @@ struct OnboardingView: View {
     @State private var step: Step = .welcome
     @State private var wakeDate: Date = Self.dateForMinute(AppPreferences.shared.wakeMinuteOfDay)
     @State private var sleepDate: Date = Self.dateForMinute(AppPreferences.shared.sleepMinuteOfDay)
-    @State private var selectedAccent: TaskPaletteColor = TaskPaletteColor(rawValue: AppPreferences.shared.defaultColorToken) ?? .appDefault
-    @State private var selectedFontStyle: AppFontStyle = AppPreferences.shared.fontStyle
     @State private var importsCalendar = false
     @State private var alertsEnabled = false
     /// The system said no: the switch goes back off and the footer says where to change that.
@@ -70,7 +66,7 @@ struct OnboardingView: View {
     }
 
     var body: some View {
-        let accent = TaskColorStyle(token: selectedAccent.rawValue).badgeColor
+        let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         NavigationStack {
             List {
@@ -81,7 +77,6 @@ struct OnboardingView: View {
                         elapsed: dayElapsed,
                         wakeMinute: wakeMinute,
                         sleepMinute: sleepMinute,
-                        accent: accent,
                         showsCalendarEvent: importsCalendar,
                         showsAlerts: alertsEnabled
                     )
@@ -97,13 +92,10 @@ struct OnboardingView: View {
                 switch step {
                 case .welcome: EmptyView()
                 case .day: daySection
-                case .look: lookSection
                 case .connect: connectSections
                 }
             }
             .listSectionSpacing(18)
-            .scrollContentBackground(.hidden)
-            .background(PlannerTheme.paperCanvas)
             .scrollBounceBehavior(.basedOnSize)
             .contentMargins(.top, 0, for: .scrollContent)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -139,7 +131,8 @@ struct OnboardingView: View {
 
                     ToolbarItem(placement: .principal) {
                         Text("Step \(step.rawValue) of \(Step.allCases.count - 1)")
-                            .plannerText(.footnote, weight: .medium, monospacedDigits: true)
+                            .font(.footnote.weight(.medium))
+                            .monospacedDigit()
                             .foregroundStyle(PlannerTheme.inkSecondary)
                             .contentTransition(.numericText())
                     }
@@ -153,9 +146,7 @@ struct OnboardingView: View {
                 }
             }
         }
-        // Switches, pickers and the toolbar take the color as it is picked.
         .tint(accent)
-        .environment(\.appFontStyle, selectedFontStyle)
         .onAppear(perform: runTheSampleDay)
     }
 
@@ -173,12 +164,12 @@ struct OnboardingView: View {
     private var heading: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(step.title)
-                .plannerText(.title, weight: .bold)
-                .foregroundStyle(PlannerTheme.inkPrimary)
+                .font(.title.bold())
+                .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
 
             Text(step.message)
-                .plannerText(.body)
+                .font(.body)
                 .foregroundStyle(PlannerTheme.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -204,58 +195,6 @@ struct OnboardingView: View {
             }
         } footer: {
             Text("You can still plan a task outside these times; the app points it out.")
-        }
-    }
-
-    private var lookSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 10) {
-                LabeledContent("App Color") {
-                    Text(selectedAccent.displayName)
-                        .contentTransition(.opacity)
-                }
-
-                HStack(spacing: 0) {
-                    ForEach(TaskPaletteColor.appColorChoices) { palette in
-                        let isSelected = selectedAccent == palette
-                        Button {
-                            AudioHapticEngine.shared.playSelectionTick()
-                            PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                                selectedAccent = palette
-                            }
-                        } label: {
-                            Circle()
-                                .fill(palette.baseColor)
-                                .frame(width: 28, height: 28)
-                                // The system's own swatch selection: a ring standing off the color.
-                                .padding(4)
-                                .overlay {
-                                    if isSelected {
-                                        Circle().strokeBorder(PlannerTheme.inkPrimary, lineWidth: 2)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(palette.displayName)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    }
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Text")
-                Picker("Text", selection: $selectedFontStyle) {
-                    Text("Rounded").tag(AppFontStyle.rounded)
-                    Text("High Legibility").tag(AppFontStyle.highLegibility)
-                }
-                .pickerStyle(.segmented)
-            }
-        } footer: {
-            Text(selectedFontStyle == .rounded
-                ? "The color is for buttons, today and the + button; tasks keep their own colors. Rounded text has soft letters."
-                : "The color is for buttons, today and the + button; tasks keep their own colors. High Legibility has wider spacing and clearer digits, easier to read with dyslexia.")
         }
     }
 
@@ -322,8 +261,6 @@ struct OnboardingView: View {
     private func completeOnboarding() {
         preferences.wakeMinuteOfDay = wakeMinute
         preferences.sleepMinuteOfDay = sleepMinute
-        preferences.defaultColorToken = selectedAccent.rawValue
-        preferences.fontStyle = selectedFontStyle
 
         let todayKey = DayKeyFormatter.string(from: Date())
         let existing = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
