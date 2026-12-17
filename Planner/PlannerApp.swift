@@ -13,15 +13,19 @@ struct PlannerApp: App {
         #if DEBUG
         // -demoBusyDay: the same in-memory demo with a full day of tasks, for testing drags and scrolling.
         // -demoOverlaps: the busy day plus tasks that share time, for checking how overlaps are drawn.
+        // -demoOnboarding: a first launch, every time. Nothing is kept: the tasks are in memory and
+        // the settings go to a scratch store (see AppPreferences), so the real ones are untouched.
         let arguments = ProcessInfo.processInfo.arguments
         let demo = arguments.contains("-demoTimeline") || arguments.contains("-demoBusyDay") || arguments.contains("-demoOverlaps")
+        let rehearsal = arguments.contains(AppPreferences.onboardingRehearsalFlag)
         #else
         let demo = false
+        let rehearsal = false
         #endif
         self.isDemoTimeline = demo
 
         do {
-            let container = try ModelContainerFactory.makeModelContainer(inMemory: demo)
+            let container = try ModelContainerFactory.makeModelContainer(inMemory: demo || rehearsal)
             #if DEBUG
             if demo {
                 Self.seedDemoData(into: container.mainContext)
