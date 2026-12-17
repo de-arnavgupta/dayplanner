@@ -1185,3 +1185,44 @@ func dragOpensToFitTheScreen() {
     // A screen too short for the day keeps the minimum, so 5 minutes can still be aimed at.
     #expect(TimelineLayoutEngine.dragPointsPerMinute(blocks: quiet, availableHeight: 200) == TimelineLayoutEngine.dragGapMinPointsPerMinute)
 }
+
+@MainActor
+@Test("A new task carried back onto the + is cancelled instead of dropped on the day")
+func newTaskBackOnPlusCancels() {
+    let drag = SpatialDragCoordinator()
+    drag.timelineViewportFrame = CGRect(x: 0, y: 100, width: 400, height: 800)
+    drag.fabTrashFrame = CGRect(x: 320, y: 800, width: 62, height: 62)
+    drag.beginFABDrag(at: CGPoint(x: 350, y: 815))
+    // Still on the + where it started: nothing to cancel yet.
+    #expect(drag.isHoveringPlusHome == false)
+    #expect(drag.currentTarget == .none)
+
+    drag.updateDrag(to: CGPoint(x: 200, y: 500), onSwitchDay: { _ in }, onOpenInbox: {})
+    if case .timeline = drag.currentTarget {} else { Issue.record("Expected a timeline drop target") }
+
+    drag.updateDrag(to: CGPoint(x: 350, y: 830), onSwitchDay: { _ in }, onOpenInbox: {})
+    #expect(drag.isHoveringPlusHome)
+    #expect(drag.currentTarget == .none)
+    #expect(drag.autoScrollVelocity == 0)
+    let result = drag.endDrag()
+    #expect(result?.1 == DragDropTarget.none)
+    #expect(drag.isHoveringPlusHome == false)
+}
+
+@MainActor
+@Test("A drag let go over nothing is remembered, so the day can scroll back to where it was")
+func dragWithoutDropIsRemembered() {
+    let drag = SpatialDragCoordinator()
+    drag.timelineViewportFrame = CGRect(x: 0, y: 100, width: 400, height: 800)
+    drag.fabTrashFrame = CGRect(x: 320, y: 800, width: 62, height: 62)
+    drag.beginFABDrag(at: CGPoint(x: 350, y: 815))
+    drag.updateDrag(to: CGPoint(x: 200, y: 500), onSwitchDay: { _ in }, onOpenInbox: {})
+    _ = drag.endDrag()
+    #expect(drag.lastDragEndedWithoutDrop == false)
+
+    drag.beginFABDrag(at: CGPoint(x: 350, y: 815))
+    drag.updateDrag(to: CGPoint(x: 200, y: 500), onSwitchDay: { _ in }, onOpenInbox: {})
+    drag.updateDrag(to: CGPoint(x: 350, y: 830), onSwitchDay: { _ in }, onOpenInbox: {})
+    _ = drag.endDrag()
+    #expect(drag.lastDragEndedWithoutDrop)
+}

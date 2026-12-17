@@ -84,6 +84,19 @@ final class SpatialDragCoordinator {
     /// rows only update when this changes, not on every 5-minute step of a drag.
     private(set) var nestTargetTaskID: UUID?
     var isHoveringTrash = false
+    /// A new task dragged off the + and brought back onto it: letting go there adds nothing.
+    var isHoveringPlusHome = false
+    @ObservationIgnored private var hasLeftPlusHome = false
+    /// True when the last drag was let go over nothing (or cancelled on the +). The timeline then
+    /// goes back to where it was scrolled before the drag instead of staying where the drag left it.
+    @ObservationIgnored private(set) var lastDragEndedWithoutDrop = false
+    /// How fast the edge scroll should run, in points per second (signed). Read every frame by the
+    /// timeline, so it isn't observed; `autoScrollVelocity` (-1, 0, 1) is what starts and stops it.
+    @ObservationIgnored var autoScrollSpeed: CGFloat = 0
+    @ObservationIgnored private var lastOnSwitchDay: (String) -> Void = { _ in }
+    @ObservationIgnored private var lastOnOpenInbox: () -> Void = {}
+    @ObservationIgnored private var lastOnOpenTimeline: () -> Void = {}
+    @ObservationIgnored private var isRefreshingAfterScroll = false
     var hoveredDayKey: String?
 
     // Frames reported in the shared .global coordinate space
@@ -225,6 +238,7 @@ final class SpatialDragCoordinator {
 
     func beginFABDrag(at location: CGPoint) {
         payload = .creatingFromFAB
+        hasLeftPlusHome = false
         dragLocation = location
         lastSnappedMinute = nil
         AudioHapticEngine.shared.playPickupFeedback()
@@ -286,18 +300,46 @@ final class SpatialDragCoordinator {
         onOpenTimeline: @escaping () -> Void = {}
     ) {
         dragLocation = location
+        lastOnSwitchDay = onSwitchDay
+        lastOnOpenInbox = onOpenInbox
+        lastOnOpenTimeline = onOpenTimeline
         evaluateTarget(onSwitchDay: onSwitchDay, onOpenInbox: onOpenInbox, onOpenTimeline: onOpenTimeline)
+    }
+
+    /// The timeline moved under a finger that is holding still (edge scroll). Re-aim, so the drop
+    /// time and its marker keep up with the day sliding past, without a tick for every step.
+    func timelineDidScrollDuringDrag() {
+        guard isDragging, case .timeline = currentTarget else { return }
+        isRefreshingAfterScroll = true
+        defer { isRefreshingAfterScroll = false }
+        evaluateTarget(onSwitchDay: lastOnSwitchDay, onOpenInbox: lastOnOpenInbox, onOpenTimeline: lastOnOpenTimeline)
+    }
+
+    /// Edge scroll speed in points per second: slow at the start of the edge zone, faster the
+    /// deeper the finger goes, so short moves are easy to stop and long ones don't crawl.
+    nonisolated static func edgeScrollSpeed(fingerY: CGFloat, viewportMinY: CGFloat, viewportMaxY: CGFloat,
+                                            margin: CGFloat = 96) -> CGFloat {
+        let minSpeed: CGFloat = 90, maxSpeed: CGFloat = 620
+        func speed(_ depth: CGFloat) -> CGFloat {
+            let d = min(1, max(0, depth / margin))
+            return minSpeed + (maxSpeed - minSpeed) * d * d
+        }
+        if fingerY < viewportMinY + margin { return -speed(viewportMinY + margin - fingerY) }
+        if fingerY > viewportMaxY - margin { return speed(fingerY - (viewportMaxY - margin)) }
+        return 0
     }
 
     func endDrag() -> (ActiveDragPayload, DragDropTarget)? {
         lastGhostLocation = CGPoint(x: dragLocation.x, y: dragLocation.y - Self.ghostLift)
         lastNestPreviewFrame = isNestArmed ? nestPreviewFrame : .zero
         defer { cancelHoverTimersAndReset() }
+        lastDragEndedWithoutDrop = payload == nil || currentTarget == .none
         guard let payload else { return nil }
         return (payload, currentTarget)
     }
 
     func cancelDrag() {
+        lastDragEndedWithoutDrop = true
         cancelHoverTimersAndReset()
     }
 
@@ -327,6 +369,25 @@ final class SpatialDragCoordinator {
             return
         } else {
             setIfChanged(\.isHoveringTrash, false)
+        }
+
+        // A new task carried back to the +: dropping it there cancels. The + sits over the bottom
+        // of the timeline, so without this the drop aimed at the day and the edge scroll ran.
+        if case .creatingFromFAB = payload {
+            if expandedTrash.contains(dragLocation) {
+                if hasLeftPlusHome && !isHoveringPlusHome {
+                    AudioHapticEngine.shared.playSelectionTick()
+                }
+                setIfChanged(\.isHoveringPlusHome, hasLeftPlusHome)
+                currentTarget = .none
+                continuousTimelineY = nil
+                autoScrollVelocity = 0
+                clearDayHover()
+                clearInboxHover()
+                return
+            }
+            hasLeftPlusHome = true
+            setIfChanged(\.isHoveringPlusHome, false)
         }
 
         // Dragging inside the Inbox: the task doesn't drop onto the timeline from here. It can go to
@@ -658,6 +719,12 @@ final class SpatialDragCoordinator {
         dragLocation = .zero
         currentTarget = .none
         setIfChanged(\.isHoveringTrash, false)
+        setIfChanged(\.isHoveringPlusHome, false)
+        hasLeftPlusHome = false
+        autoScrollSpeed = 0
+        lastOnSwitchDay = { _ in }
+        lastOnOpenInbox = {}
+        lastOnOpenTimeline = {}
         lastSnappedMinute = nil
         grabOffsetMinutes = nil
         originalStartMinute = nil

@@ -18,6 +18,7 @@ struct TimelineDayView: View {
     @State private var didAutoScrollToNow = false
     /// How far the timeline can scroll. Zero when the whole day fits on screen.
     @State private var maxScrollOffsetY: CGFloat = 0
+    @State private var offsetBeforeDrag: CGFloat?
     /// Each row's drawn height, by slot id (see `slots`).
     @State private var measuredRowHeights: [String: CGFloat] = [:]
 
@@ -332,9 +333,20 @@ struct TimelineDayView: View {
                         blocks: blocks, includeGaps: true, expandedForDrag: true, dragPointsPerMinute: dragRate
                     )
                     let (from, to) = expanded ? (resting, open) : (open, resting)
-                    if !expanded {
+                    if expanded {
+                        offsetBeforeDrag = dragCoordinator.timelineScrollOffsetY
+                    } else {
                         // The gap measurements were taken while open; let them be measured afresh.
                         for case .gap(let gap) in open { measuredRowHeights[gap.id] = nil }
+                        // Nothing was dropped: put the day back exactly where it was.
+                        if dragCoordinator.lastDragEndedWithoutDrop, let before = offsetBeforeDrag {
+                            offsetBeforeDrag = nil
+                            StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                                scrollPosition.scrollTo(y: max(0, before))
+                            }
+                            return
+                        }
+                        offsetBeforeDrag = nil
                     }
                     let anchor = expanded ? dragCoordinator.minuteUnderFinger(in: from) : dragCoordinator.lastFingerMinute
                     guard let anchor,
