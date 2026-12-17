@@ -506,18 +506,18 @@ struct TimelineTaskCardView: View {
         progress: Double
     ) -> some View {
         let isPartiallyActive = progress > 0.01 && progress < 0.99 && !block.isCompleted
-        // Not started yet (later today, or a future day): a tinted pill with the icon in the task's
-        // colour. It fills in as the task runs, so "started" and "upcoming" read apart at a glance.
+        // Not started yet (later today, or a future day): a gray pill ringed in the task's colour.
+        // The colour pours in from the top as the task runs, so "waiting", "running" and "done"
+        // read apart at a glance and the pill never sinks into the canvas.
         let isUpcoming = progress <= 0.01 && !block.isCompleted
         let filledColor = style.badgeColor.opacity(block.isCompleted ? 0.55 : 0.92)
-        let remainingOpacity = style.spineRemainingOpacity(colorScheme: colorScheme)
         let symbolSize: CGFloat = height >= 96 ? 18 : 16
 
         // No spine line behind the pill: the pill covers that span, and a completed card is dimmed with
         // .opacity, which SwiftUI applies to each layer, so a line underneath showed through the pill.
         ZStack {
             GeometryReader { geo in
-                let remainingColor = style.badgeColor.opacity(remainingOpacity)
+                let remainingColor = StructTheme.pillWaiting
                 // Soft blend band (in points) between elapsed and remaining time instead of a hard line.
                 let feather = min(0.18, 22 / max(1, geo.size.height))
 
@@ -541,12 +541,12 @@ struct TimelineTaskCardView: View {
                             )
                             .animation(reduceMotion ? nil : .linear(duration: 1), value: progress)
                     } else {
-                        // Upcoming: the pale tint. Done or past: the full colour, which pours in
+                        // Upcoming: gray. Done or past: the full colour, which pours in
                         // from the top when the task is ticked off.
                         Capsule()
                             .fill(remainingColor)
                         Capsule()
-                            .strokeBorder(style.badgeColor.opacity(0.35), lineWidth: 1)
+                            .strokeBorder(style.badgeColor.opacity(0.8), lineWidth: 1.5)
                         Capsule()
                             .fill(filledColor)
                             .mask(alignment: .top) {
@@ -561,7 +561,7 @@ struct TimelineTaskCardView: View {
                         .font(.system(size: symbolSize, weight: .semibold))
                         .foregroundStyle(
                             (isPartiallyActive && progress < 0.5) || isUpcoming
-                                ? style.badgeColor
+                                ? StructTheme.inkPrimary
                                 : style.onBadgeColor(colorScheme: colorScheme)
                         )
                         .animation(reduceMotion ? nil : StructMotion.gentle, value: progress < 0.5)

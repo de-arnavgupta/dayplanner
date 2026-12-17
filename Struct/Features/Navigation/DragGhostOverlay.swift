@@ -29,6 +29,9 @@ struct DragGhostOverlay: View {
         default:
             break
         }
+        if dragCoordinator.isHoveringPlusHome {
+            return DropLabel(text: "Release to Cancel", color: StructTheme.energyNeutral)
+        }
         // Holding over a tab opens that screen; that outranks the remaining targets.
         if dragCoordinator.isHoveringTimelineTab || dragCoordinator.isHoveringInboxTab {
             return DropLabel(text: dragCoordinator.isHoveringInboxTab ? "Opening Inbox…" : "Opening Timeline…", color: accent)
@@ -101,7 +104,11 @@ struct DragGhostOverlay: View {
                             .font(.system(size: 18, weight: .bold))
                             .foregroundStyle(.white, StructTheme.energyRecharge)
                             .offset(x: 4, y: -4)
+                            .opacity(dragCoordinator.isHoveringPlusHome ? 0 : 1)
                     }
+                    .scaleEffect(dragCoordinator.isHoveringPlusHome ? 0.8 : 1)
+                    .opacity(dragCoordinator.isHoveringPlusHome ? 0.7 : 1)
+                    .animation(reduceMotion ? nil : StructMotion.snappy, value: dragCoordinator.isHoveringPlusHome)
                 } else {
                     ZStack {
                         Circle()

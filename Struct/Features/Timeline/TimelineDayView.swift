@@ -18,6 +18,9 @@ struct TimelineDayView: View {
     @State private var didAutoScrollToNow = false
     /// How far the timeline can scroll. Zero when the whole day fits on screen.
     @State private var maxScrollOffsetY: CGFloat = 0
+    /// A class, so stepping it every frame doesn't redraw the day.
+    @State private var edgeScroll = EdgeScrollState()
+    @State private var offsetBeforeDrag: CGFloat?
     /// Each row's drawn height, by slot id (see `slots`).
     @State private var measuredRowHeights: [String: CGFloat] = [:]
 
@@ -299,6 +302,7 @@ struct TimelineDayView: View {
                     geo.contentOffset.y
                 } action: { _, newOffset in
                     dragCoordinator.timelineScrollOffsetY = newOffset
+                    if dragCoordinator.isDragging { dragCoordinator.timelineDidScrollDuringDrag() }
                     if newOffset < -72 && !hasTriggeredPullToWeek && !dragCoordinator.isDragging {
                         hasTriggeredPullToWeek = true
                         AudioHapticEngine.shared.playSelectionTick()
@@ -332,9 +336,20 @@ struct TimelineDayView: View {
                         blocks: blocks, includeGaps: true, expandedForDrag: true, dragPointsPerMinute: dragRate
                     )
                     let (from, to) = expanded ? (resting, open) : (open, resting)
-                    if !expanded {
+                    if expanded {
+                        offsetBeforeDrag = dragCoordinator.timelineScrollOffsetY
+                    } else {
                         // The gap measurements were taken while open; let them be measured afresh.
                         for case .gap(let gap) in open { measuredRowHeights[gap.id] = nil }
+                        // Nothing was dropped: put the day back exactly where it was.
+                        if dragCoordinator.lastDragEndedWithoutDrop, let before = offsetBeforeDrag {
+                            offsetBeforeDrag = nil
+                            StructMotion.run(StructMotion.gentle, reduceMotion: reduceMotion) {
+                                scrollPosition.scrollTo(y: max(0, before))
+                            }
+                            return
+                        }
+                        offsetBeforeDrag = nil
                     }
                     let anchor = expanded ? dragCoordinator.minuteUnderFinger(in: from) : dragCoordinator.lastFingerMinute
                     guard let anchor,
@@ -380,17 +395,26 @@ struct TimelineDayView: View {
                         }
                     }
                 }
-                .task(id: dragCoordinator.autoScrollVelocity) {
-                    let velocity = dragCoordinator.autoScrollVelocity
-                    guard velocity != 0 else { return }
-                    while !Task.isCancelled {
-                        let nextY = max(0, dragCoordinator.timelineScrollOffsetY + velocity)
-                        scrollPosition.scrollTo(y: nextY)
-                        try? await Task.sleep(for: .milliseconds(32))
+                // Edge scroll while dragging. It steps once per screen frame and moves by speed x
+                // elapsed time, so it is even at any frame rate; the speed eases toward its target
+                // rather than jumping, and the position is kept here instead of read back late.
+                .background {
+                    if dragCoordinator.autoScrollVelocity != 0 {
+                        TimelineView(.animation) { context in
+                            Color.clear
+                                .onChange(of: context.date) { _, now in stepEdgeScroll(now: now) }
+                        }
+                        .onAppear { edgeScroll.start(at: dragCoordinator.timelineScrollOffsetY) }
                     }
                 }
             }
         }
+    }
+
+    private func stepEdgeScroll(now: Date) {
+        let target = dragCoordinator.autoScrollVelocity == 0 ? 0 : dragCoordinator.autoScrollSpeed
+        guard let next = edgeScroll.step(now: now, targetSpeed: target, maxY: maxScrollOffsetY) else { return }
+        scrollPosition.scrollTo(y: next)
     }
 
     nonisolated static func elapsedFraction(of gap: FreeTimeGap, relation: DayRelation, nowSecond: Int) -> Double {
@@ -502,5 +526,31 @@ private struct JumpToNowButton: View {
             .transition(.scale(scale: 0.9).combined(with: .opacity))
             .accessibilityLabel("Jump to current time")
         }
+    }
+}
+
+/// The edge scroll's own position and speed between frames.
+final class EdgeScrollState {
+    private(set) var y: CGFloat = 0
+    private(set) var speed: CGFloat = 0
+    private var last: Date?
+
+    func start(at offset: CGFloat) {
+        y = max(0, offset)
+        speed = 0
+        last = nil
+    }
+
+    /// Advances one frame. Returns the new offset, or nil when it didn't move (first frame, or
+    /// already at the top or bottom).
+    func step(now: Date, targetSpeed: CGFloat, maxY: CGFloat) -> CGFloat? {
+        defer { last = now }
+        guard let last else { return nil }
+        let dt = CGFloat(min(0.05, max(0, now.timeIntervalSince(last))))
+        speed += (targetSpeed - speed) * min(1, dt * 9)
+        let next = min(max(0, y + speed * dt), max(0, maxY))
+        guard abs(next - y) > 0.01 else { return nil }
+        y = next
+        return next
     }
 }

@@ -11,6 +11,9 @@ enum StructTheme {
     static let inkSecondary = dynamicColor(lightHex: "6E6963", darkHex: "A29D96")
     static let inkTertiary = dynamicColor(lightHex: "9F988F", darkHex: "726D66")
     static let spineLine = dynamicColor(lightHex: "E4DDD4", darkHex: "34312D")
+    /// A task pill that hasn't started, and the part of a running one still to come: a plain gray
+    /// that stands off the canvas in both appearances, where a pale tint of the task colour sank in.
+    static let pillWaiting = dynamicColor(lightHex: "D6D0C8", darkHex: "4A4743")
     static let liveIndicator = dynamicColor(lightHex: "E66F5C", darkHex: "E9806F")
     static let energyRecharge = dynamicColor(lightHex: "5BA37A", darkHex: "6AB389")
     static let energyNeutral = dynamicColor(lightHex: "8B8379", darkHex: "8F8A83")
@@ -100,10 +103,6 @@ struct TaskColorStyle: Sendable {
     /// Foreground for symbols drawn on top of `badgeColor`.
     func onBadgeColor(colorScheme: ColorScheme) -> Color {
         colorScheme == .dark ? Color(red: 0.10, green: 0.09, blue: 0.09) : .white
-    }
-
-    func spineRemainingOpacity(colorScheme: ColorScheme) -> Double {
-        colorScheme == .dark ? 0.42 : 0.30
     }
 
     func cardBackground(colorScheme: ColorScheme, isCompleted: Bool) -> Color {
