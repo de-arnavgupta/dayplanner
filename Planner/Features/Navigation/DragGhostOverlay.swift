@@ -34,7 +34,7 @@ struct DragGhostOverlay: View {
         }
         // Holding over a tab opens that screen; that outranks the remaining targets.
         if dragCoordinator.isHoveringTimelineTab || dragCoordinator.isHoveringInboxTab {
-            return DropLabel(text: dragCoordinator.isHoveringInboxTab ? "Opening Inbox…" : "Opening Timeline…", color: accent)
+            return DropLabel(text: dragCoordinator.isHoveringInboxTab ? "Opening Inbox…" : "Opening Today…", color: accent)
         }
         switch dragCoordinator.currentTarget {
         case .inbox:

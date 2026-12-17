@@ -8,6 +8,7 @@ struct SettingsView: View {
     let onSync: () async -> Void
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
 
     @State private var preferences = AppPreferences.shared
     @State private var audioHaptics = AudioHapticEngine.shared
@@ -292,6 +293,12 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            // Settings opens as a sheet from the ••• menu.
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
             .fileExporter(
                 isPresented: $showExporter,
                 document: exportDocument,

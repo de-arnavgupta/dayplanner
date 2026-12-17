@@ -3,26 +3,28 @@ import SwiftData
 import SwiftUI
 import TipKit
 
+/// The tabs, in the order the tab bar shows them. Settings is not a tab: it opens from the •••
+/// menu, since it is visited a handful of times.
 enum RootTab: String, CaseIterable, Identifiable {
-    case inbox
     case timeline
-    case settings
+    case week
+    case inbox
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .timeline: "Today"
+        case .week: "Week"
         case .inbox: "Inbox"
-        case .timeline: "Timeline"
-        case .settings: "Settings"
         }
     }
 
     var iconName: String {
         switch self {
-        case .inbox: "tray.fill"
-        case .timeline: "calendar.day.timeline.left"
-        case .settings: "gearshape.fill"
+        case .timeline: "clock"
+        case .week: "calendar"
+        case .inbox: "tray"
         }
     }
 }
@@ -60,6 +62,7 @@ struct RootShellView: View {
     @State private var pendingRecurringDeleteTask: PlannerTask?
     @State private var pendingSingleDeleteTask: PlannerTask?
     @State private var showMonthCalendarSheet = false
+    @State private var showSettings = false
     /// Bottom safe-area inset inside a tab (includes the system tab bar) and at the root (home indicator only).
     /// The floating + row sits just above the tab bar using the difference.
     @State private var rootBottomInset: CGFloat = 0
@@ -67,7 +70,6 @@ struct RootShellView: View {
     @State private var fabDragStarted = false
     @State private var isInboxDragInFlight = false
     @Namespace private var chromeNamespace
-    @State private var isKeyboardVisible = false
     /// The day a task was just saved to, so the timeline can move there once the editor closes.
     @State private var savedTaskDayKey: String?
     @State private var syncTask: Task<Void, Never>?
@@ -158,6 +160,11 @@ struct RootShellView: View {
             EnergySheet(date: selectedDate)
                 .plannerSheetTint()
                 .presentationDetents([.medium, .large])
+                .presentationCornerRadius(28)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(onSync: { await refreshExternalAndNotifications() })
+                .plannerSheetTint()
                 .presentationCornerRadius(28)
         }
         .sheet(isPresented: $showMonthCalendarSheet) {
@@ -286,28 +293,11 @@ struct RootShellView: View {
         }
     }
 
-    /// Room kept under scrolling content on iPhone for the bottom bar (tabs and +), over the safe area.
-    static let tabBarClearance: CGFloat = 58
-
     private var compactContent: some View {
-        TabView(selection: $selectedTab) {
-            Tab(RootTab.inbox.title, systemImage: RootTab.inbox.iconName, value: RootTab.inbox) {
-                // While a task is dragged out of the Inbox, the timeline is shown over the Inbox inside
-                // this tab, so the Inbox row's long-press recognizer stays in the window and keeps tracking.
-                ZStack {
-                    inboxScreen
-                        .opacity(isInboxDragInFlight ? 0 : 1)
-                    if isInboxDragInFlight {
-                        NavigationStack { timelineWorkspace }
-                            .transition(.opacity)
-                    }
-                }
-                .compactTabContent()
-            }
-
+        let tabs = TabView(selection: $selectedTab) {
             Tab(RootTab.timeline.title, systemImage: RootTab.timeline.iconName, value: RootTab.timeline) {
-                // The reverse: while a timeline task (or the +) has opened the Inbox from the tab bar,
-                // the Inbox is shown over the timeline in this tab, so the row's drag keeps tracking.
+                // While a timeline task has opened the Inbox from the Now bar, the Inbox is shown
+                // over the timeline in this tab, so the drag that began here keeps tracking.
                 let showsInbox = dragCoordinator.isInboxRevealedForTimelineDrag && selectedTab == .timeline
                 ZStack {
                     NavigationStack {
@@ -326,14 +316,145 @@ struct RootShellView: View {
                     }
                 }
                 .animation(reduceMotion ? nil : PlannerMotion.snappy, value: showsInbox)
-                .compactTabContent()
+                .nowBarBelow(on: !hasLiquidGlass) { nowBar }
             }
 
-            Tab(RootTab.settings.title, systemImage: RootTab.settings.iconName, value: RootTab.settings) {
-                SettingsView(onSync: { await refreshExternalAndNotifications() })
-                .compactTabContent()
+            Tab(RootTab.week.title, systemImage: RootTab.week.iconName, value: RootTab.week) {
+                NavigationStack {
+                    weekWorkspace
+                }
+                .nowBarBelow(on: !hasLiquidGlass) { nowBar }
+            }
+
+            Tab(RootTab.inbox.title, systemImage: RootTab.inbox.iconName, value: RootTab.inbox) {
+                // While a task is dragged out of the Inbox, the timeline is shown over the Inbox inside
+                // this tab, so the Inbox row's long-press recognizer stays in the window and keeps tracking.
+                ZStack {
+                    inboxScreen
+                        .opacity(isInboxDragInFlight ? 0 : 1)
+                    if isInboxDragInFlight {
+                        NavigationStack { timelineWorkspace }
+                            .transition(.opacity)
+                    }
+                }
+                .nowBarBelow(on: !hasLiquidGlass) { nowBar }
             }
         }
+
+        return Group {
+            if #available(iOS 26.0, *) {
+                // The system's own slot above the tab bar, as Music's mini player uses.
+                tabs.tabViewBottomAccessory { nowBar }
+            } else {
+                tabs
+            }
+        }
+    }
+
+    /// The strip above the tab bar: what is on now, and the +.
+    private var nowBar: some View {
+        NowBar(
+            allTasks: allTasks,
+            selectedTab: displayedTab,
+            dragCoordinator: dragCoordinator,
+            onAdd: createTaskFromPlus,
+            onFocus: { task in
+                AudioHapticEngine.shared.playSelectionTick()
+                focusedTaskID = task.id
+            },
+            onOpen: { task in
+                AudioHapticEngine.shared.playSelectionTick()
+                editorPresentation = TaskEditorPresentation(
+                    taskID: task.id,
+                    prefilledDayKey: DayKeyFormatter.string(from: Date())
+                )
+            },
+            onUndo: {
+                PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                    UndoCenter.shared.undo(in: modelContext)
+                }
+                AudioHapticEngine.shared.playSelectionTick()
+            }
+        )
+    }
+
+    /// The Week tab: seven days side by side. Tapping a day opens it on Today.
+    private var weekWorkspace: some View {
+        WeeklyPerspectiveView(
+            anchorDate: selectedDate,
+            allTasks: allTasks,
+            onSelectDay: { day in
+                AudioHapticEngine.shared.playSelectionTick()
+                dateTransitionForward = day >= selectedDate
+                selectedDate = Calendar.current.startOfDay(for: day)
+                selectedTab = .timeline
+            },
+            onShiftWeek: { delta in
+                guard let moved = Calendar.current.date(byAdding: .day, value: 7 * delta, to: selectedDate) else { return }
+                PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                    selectedDate = moved
+                }
+            },
+            // The week's own card and grid animate the move; this only records the day.
+            onFocusDay: { day in
+                selectedDate = day
+            }
+        )
+        .background(PlannerTheme.paperCanvas.ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
+        .toolbar { weekToolbar }
+    }
+
+    @ToolbarContentBuilder
+    private var weekToolbar: some ToolbarContent {
+        // A title, so it sits on the bar with no glass capsule of its own.
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarLeading) { weekTitle }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarLeading) { weekTitle }
+        }
+        ToolbarItem(placement: .topBarTrailing) { moreMenu }
+    }
+
+    private var weekTitle: some View {
+        Text("\(Text(selectedDate.formatted(.dateTime.month(.wide))).foregroundStyle(PlannerTheme.inkPrimary)) \(Text(selectedDate.formatted(.dateTime.year())).foregroundStyle(PlannerTheme.inkSecondary))")
+            .font(.title3.weight(.bold))
+            .lineLimit(1)
+            .fixedSize()
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The ••• menu: the places visited now and then.
+    private var moreMenu: some View {
+        Menu {
+            if pastIncompleteCount > 0 {
+                Button {
+                    showCatchUpSheet = true
+                } label: {
+                    Label(
+                        pastIncompleteCount == 1 ? "1 Unfinished Task" : "\(pastIncompleteCount) Unfinished Tasks",
+                        systemImage: "arrow.uturn.forward.circle"
+                    )
+                }
+            }
+            if preferences.energyMonitorEnabled {
+                Button {
+                    showEnergySheet = true
+                } label: {
+                    Label("Energy", systemImage: "bolt")
+                }
+            }
+            Button {
+                showSettings = true
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+            }
+        } label: {
+            Label("More", systemImage: "ellipsis")
+        }
+        .tint(PlannerTheme.inkPrimary)
     }
 
     /// The tab drawn as selected in the bottom bar: the screen actually showing, which a drag can
@@ -359,7 +480,7 @@ struct RootShellView: View {
     }
 
     /// An Inbox drag stays in the Inbox: drop on the Completed box to finish the task, on the trash to
-    /// delete it, or rest on the Timeline tab to open the timeline (drawn inside the Inbox tab so the
+    /// delete it, or rest on the Now bar to open Today (drawn inside the Inbox tab so the
     /// row's drag keeps tracking) and drop it at a time there.
     private func handleInboxDrag(task: PlannerTask, location: CGPoint) {
         if !dragCoordinator.isDragging {
@@ -396,7 +517,7 @@ struct RootShellView: View {
         }
         handleDropResult(result)
         if revealedTimeline, result.1 != .trash {
-            // Scheduled from the timeline: follow the task to the Timeline tab.
+            // Scheduled from the timeline: follow the task to Today.
             selectedTab = .timeline
         }
     }
@@ -419,16 +540,9 @@ struct RootShellView: View {
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
-                                selectedTab = .settings
+                                showSettings = true
                             } label: {
-                                Image(systemName: "gearshape")
-                            }
-                            .sheet(isPresented: Binding(
-                                get: { selectedTab == .settings },
-                                set: { if !$0 { selectedTab = .timeline } }
-                            )) {
-                                SettingsView(onSync: { await refreshExternalAndNotifications() })
-                                    .plannerSheetTint()
+                                Label("Settings", systemImage: "gearshape")
                             }
                         }
                     }
@@ -441,24 +555,6 @@ struct RootShellView: View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         return VStack(spacing: 0) {
-            // The one place to switch between day, week and month, always in view. (Pulling the day
-            // down still zooms out to the week.)
-            Picker("View", selection: Binding(
-                get: { perspective },
-                set: { mode in
-                    AudioHapticEngine.shared.playSelectionTick()
-                    PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) { perspective = mode }
-                }
-            )) {
-                ForEach(TimelinePerspective.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.top, 2)
-            .padding(.bottom, 8)
-
             if showsRecolorOffer {
                 recolorOffer(accent: accent)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
@@ -521,57 +617,8 @@ struct RootShellView: View {
                     }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
 
-                case .weekly:
-                    WeeklyPerspectiveView(
-                        anchorDate: selectedDate,
-                        allTasks: allTasks,
-                        onSelectDay: { day in
-                            AudioHapticEngine.shared.playSelectionTick()
-                            PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                                selectedDate = day
-                                perspective = .daily
-                            }
-                        },
-                        onShiftWeek: { delta in
-                            guard let moved = Calendar.current.date(byAdding: .day, value: 7 * delta, to: selectedDate) else { return }
-                            PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                                selectedDate = moved
-                            }
-                        },
-                        // The week's own card and grid animate the move; this only records the day.
-                        onFocusDay: { day in
-                            selectedDate = day
-                        }
-                    )
-                    .transition(.opacity)
-
-                case .monthly:
-                    MonthlyPerspectiveView(
-                        anchorDate: selectedDate,
-                        allTasks: allTasks,
-                        // A tap picks the day and lists its tasks below; the list opens it.
-                        onSelectDay: { day in
-                            AudioHapticEngine.shared.playSelectionTick()
-                            PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                                selectedDate = day
-                            }
-                        },
-                        // The toolbar already names the month, so the grid doesn't repeat it; its
-                        // arrows move the date the toolbar shows.
-                        onShiftMonth: { delta in
-                            if let moved = Calendar.current.date(byAdding: .month, value: delta, to: selectedDate) {
-                                selectedDate = moved
-                            }
-                        },
-                        onOpenDay: { day in
-                            AudioHapticEngine.shared.playSelectionTick()
-                            PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                                selectedDate = day
-                                perspective = .daily
-                            }
-                        }
-                    )
-                    .transition(.opacity)
+                default:
+                    EmptyView()
                 }
             }
         }
@@ -612,27 +659,7 @@ struct RootShellView: View {
             }
         }
 
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            if pastIncompleteCount > 0 {
-                Button {
-                    AudioHapticEngine.shared.playSelectionTick()
-                    showCatchUpSheet = true
-                } label: {
-                    Label("\(pastIncompleteCount)", systemImage: "arrow.uturn.forward.circle")
-                        .labelStyle(.titleAndIcon)
-                }
-                .tint(PlannerTheme.liveIndicator)
-                .accessibilityLabel("Catch up on \(pastIncompleteCount) unfinished tasks")
-            }
-
-            if preferences.energyMonitorEnabled {
-                EnergyToolbarButton(allTasks: allTasks, date: selectedDate) {
-                    AudioHapticEngine.shared.playSelectionTick()
-                    showEnergySheet = true
-                }
-            }
-
-        }
+        ToolbarItem(placement: .topBarTrailing) { moreMenu }
     }
 
     /// Moves to the next day or the one before, as a sideways swipe on the dial asks for. The day
@@ -701,33 +728,6 @@ struct RootShellView: View {
         .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 18, style: .continuous))
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
-    }
-
-    /// The ••• menu: how much each card on the day timeline shows. A system Menu in the toolbar gets
-    /// glass and 44pt for free.
-    private var timelineOptionsMenu: some View {
-        // An inline picker: the system draws the checkmark and VoiceOver reads "selected".
-        let densityBinding = Binding(
-            get: { preferences.densityMode },
-            set: { mode in
-                AudioHapticEngine.shared.playSelectionTick()
-                PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) { preferences.densityMode = mode }
-            }
-        )
-        return Menu {
-            Section("Timeline Density") {
-                Picker("Timeline Density", selection: densityBinding) {
-                    ForEach(TimelineDensityMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .pickerStyle(.inline)
-            }
-        } label: {
-            Label("Timeline Density", systemImage: "ellipsis")
-        }
-        .tint(PlannerTheme.inkPrimary)
-        .accessibilityLabel("Timeline density")
     }
 
     /// What the day on screen is called: Today, Tomorrow or Yesterday, and otherwise its weekday.
@@ -825,64 +825,8 @@ struct RootShellView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
                 }
-            } else {
-                // Tabs and + on one row at the bottom, where the system tab bar sat. It steps aside
-                // while the keyboard is up (as system tab bars do) instead of riding on top of it.
-                VStack {
-                    Spacer()
-                    undoToastView
-                    if !isKeyboardVisible || dragCoordinator.isDragging {
-                        AdaptiveGlassContainer(spacing: 10) {
-                            HStack(spacing: 10) {
-                                PlannerTabBar(
-                                    selection: $selectedTab,
-                                    displayedTab: displayedTab,
-                                    dragCoordinator: dragCoordinator,
-                                    accent: TaskColorStyle(token: preferences.defaultColorToken).badgeColor
-                                )
-                                // Settings has nothing to add to. The + is removed rather than faded (Liquid
-                                // Glass ignores .opacity), and the bar widens into the space it leaves.
-                                if showsFAB {
-                                    floatingActionFAB
-                                        .transition(fabTransition)
-                                }
-                            }
-                        }
-                        .animation(reduceMotion ? .easeInOut(duration: 0.16) : PlannerMotion.snappy, value: showsFAB)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, rootBottomInset > 0 ? max(8, rootBottomInset - 13) : 12)
-                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                    }
-                }
-                // Before Liquid Glass the bar is a thin material, and content scrolling under it stayed
-                // readable and collided with the tab labels, so it fades into the page colour first.
-                // With Liquid Glass there is no fade: the glass needs the content behind it to
-                // refract and blur, and over a flat page colour it only looked like a gray capsule.
-                .background(alignment: .bottom) {
-                    if !hasLiquidGlass, !isKeyboardVisible {
-                        LinearGradient(
-                            stops: [
-                                .init(color: PlannerTheme.paperCanvas.opacity(0), location: 0),
-                                .init(color: PlannerTheme.paperCanvas.opacity(0.92), location: 0.45),
-                                .init(color: PlannerTheme.paperCanvas, location: 1)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: PlannerTabBar.height + 76)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    }
-                }
-                .ignoresSafeArea(.container, edges: .bottom)
-                .ignoresSafeArea(.keyboard)
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) { isKeyboardVisible = true }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) { isKeyboardVisible = false }
-                }
             }
+            // On iPhone the undo line and the + live in the Now bar.
         }
     }
 
@@ -906,29 +850,14 @@ struct RootShellView: View {
         }
     }
 
-    /// Whether the + is on the bar: everywhere but Settings, and always while something is dragged
-    /// (it turns into the trash).
-    /// On iOS 26 the + and the tab capsule share a glass container, so with no transition of its
-    /// own the + flows into the capsule as the capsule widens. A scale here would shrink it to a
-    /// dot beside the bar instead. Earlier systems have no glass to merge and keep the scale.
-    private var fabTransition: AnyTransition {
-        if reduceMotion { return .opacity }
-        if #available(iOS 26.0, *) { return .opacity }
-        return .scale(scale: 0.6).combined(with: .opacity)
-    }
-
-    private var showsFAB: Bool {
-        selectedTab != .settings || dragCoordinator.isDragging
-    }
-
     private var floatingActionFAB: some View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
         let isTrash = dragCoordinator.isDraggingExistingTask
         let hoveringTrash = dragCoordinator.isHoveringTrash
 
         let fabColor = isTrash ? PlannerTheme.destructiveRed : accent
-        // On iPhone the + is as tall as the bar beside it.
-        let fabSize: CGFloat = horizontalSizeClass == .regular ? 56 : PlannerTabBar.height
+        // Only iPad shows this +; on iPhone it is in the Now bar.
+        let fabSize: CGFloat = 56
         // Hovering the trash grows it by scale only, never by frame, so the bar beside it stays put.
         let fabMotion: Animation? = reduceMotion ? nil : PlannerMotion.bouncy
         return Button(action: createTaskFromPlus) {
@@ -1290,33 +1219,20 @@ extension EnvironmentValues {
 }
 
 private extension View {
-    /// A tab's content on iPhone: the system tab bar is hidden (PlannerTabBar replaces it), and the
-    /// content keeps clear of that bar.
-    func compactTabContent() -> some View {
-        self
-            .toolbarVisibility(.hidden, for: .tabBar)
-            .safeAreaPadding(.bottom, RootShellView.tabBarClearance)
-            .environment(\.floatingChromeClearance, RootShellView.tabBarClearance)
-    }
-}
-
-/// The energy button works out the shown day's energy itself, so a redraw of the shell for anything
-/// else (the keyboard, a drag starting) doesn't recompute the day.
-private struct EnergyToolbarButton: View {
-    let allTasks: [PlannerTask]
-    let date: Date
-    let action: () -> Void
-
-    var body: some View {
-        let summary = TimelineLayoutEngine.computeEnergySummary(
-            forTimedBlocks: TimelineLayoutEngine.dayBlocks(from: allTasks, on: date),
-            dailyLimit: AppPreferences.shared.dailyEnergyLimit
-        )
-        Button(action: action) {
-            // The same bolt the cards use for energy; a meditating figure said "wellness", not "energy".
-            Image(systemName: summary.isOverloaded ? "bolt.trianglebadge.exclamationmark" : "bolt.fill")
-                .foregroundStyle(summary.isOverloaded ? PlannerTheme.destructiveRed : PlannerTheme.inkPrimary)
+    /// Before iOS 26 there is no slot above the tab bar, so the Now bar sits at the foot of each
+    /// tab's content, on the bar material, just above the tab bar.
+    @ViewBuilder
+    func nowBarBelow<Bar: View>(on: Bool, @ViewBuilder _ bar: () -> Bar) -> some View {
+        if on {
+            safeAreaInset(edge: .bottom, spacing: 0) {
+                bar()
+                    .frame(minHeight: 52)
+                    .background(.bar, in: .capsule)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+            }
+        } else {
+            self
         }
-        .accessibilityLabel("Energy: \(summary.netUsedPoints) of \(summary.dailyLimit) used")
     }
 }

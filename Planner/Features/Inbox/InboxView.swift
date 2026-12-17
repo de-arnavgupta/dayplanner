@@ -5,7 +5,7 @@ struct InboxView: View {
     let onCreateInboxTask: () -> Void
     let onEditTask: (PlannerTask) -> Void
     /// Long-press + drag on a row: reports the finger in global coordinates. The drag can end on the
-    /// Completed box, the trash, or (after resting on the Timeline tab) the timeline.
+    /// Completed box, the trash, or (after resting on the Now bar) Today.
     let onDragTask: (PlannerTask, CGPoint) -> Void
     let onDragTaskEnded: () -> Void
     var dragCoordinator: SpatialDragCoordinator? = nil
@@ -90,7 +90,7 @@ struct InboxView: View {
                         Text("Unscheduled")
                     } footer: {
                         // Neither way of planning a task is visible on the row itself.
-                        Text("To plan a task, tap its calendar button, swipe it left for today, or hold it and drag it onto the Timeline tab.")
+                        Text("To plan a task, tap its calendar button, swipe it left for today, or hold it and rest it on the bar above the tabs to open Today.")
                     }
                 }
 
