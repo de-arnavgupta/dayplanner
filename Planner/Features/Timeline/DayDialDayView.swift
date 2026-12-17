@@ -24,6 +24,9 @@ struct DayDialDayView: View {
     /// A pill is being held, or was during this touch: that touch is not a swipe to another day.
     @State private var swipeBlocked = false
     @State private var isHolding = false
+    /// Where this day's dial is on screen, kept so it can be told again to the drag coordinator
+    /// when the page comes back into view.
+    @State private var dialFrame = CGRect.zero
 
     private var preferences: AppPreferences { .shared }
     private var calendar: Calendar { .current }
@@ -207,10 +210,24 @@ struct DayDialDayView: View {
                 color: TaskColorStyle(token: block.colorToken).badgeColor
             )
         }
-        let nowMinute = nowSecond / 60
-        let running = relation == .today
-            ? tasks.first { !$0.isCompleted && $0.startMinute <= nowMinute && nowMinute < $0.startMinute + $0.durationMinutes }
+        // Something carried onto the dial from outside it (the +, or a task from the Inbox).
+        let restingScale = DayDialLayout(tasks: pills.map {
+            DayDialLayout.Task(id: $0.id, start: Double($0.startMinute), end: Double(max($0.endMinute, $0.startMinute + 1)))
+        }).resting()
+        let carried = carriedThing()
+        let arrival = dragCoordinator.isDragging
+            ? dragCoordinator.dialDropMinute.map {
+                DayDialArrival(startMinute: $0, length: dragCoordinator.draggedTaskDurationMinutes ?? 15, color: carried.color)
+            }
             : nil
+        let nowMinute = nowSecond / 60
+        // Every task under way; the one ending soonest is named, as in the bar above the tabs.
+        let underWay = relation == .today
+            ? tasks
+                .filter { !$0.isCompleted && $0.startMinute <= nowMinute && nowMinute < $0.startMinute + $0.durationMinutes }
+                .sorted { ($0.startMinute + $0.durationMinutes, $0.startMinute) < ($1.startMinute + $1.durationMinutes, $1.startMinute) }
+            : []
+        let running = underWay.first
         let next = relation == .today ? tasks.first { !$0.isCompleted && $0.startMinute > nowMinute } : nil
 
         DayDial(
@@ -228,17 +245,20 @@ struct DayDialDayView: View {
             onTap: { id in
                 if let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }) { onTapTask(task) }
             },
-            onHold: { isHolding = $0 }
+            onHold: { isHolding = $0 },
+            arriving: arrival
         ) { move in
             let moving = move.flatMap { move in blocks.first { $0.taskID.uuidString == move.id } }
             let done = tasks.filter(\.isCompleted).count
 
             VStack(spacing: 2) {
                 Group {
-                    if moving != nil {
+                    if arrival != nil {
+                        Text(carried.isNew ? "Add at" : "Move to")
+                    } else if moving != nil {
                         Text("Move to")
                     } else if running != nil {
-                        Text("Now")
+                        Text(underWay.count > 1 ? "\(underWay.count) under way" : "Now")
                     } else if next != nil {
                         Text("Next")
                     } else {
@@ -248,7 +268,14 @@ struct DayDialDayView: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(PlannerTheme.inkSecondary)
 
-                if let shown = moving ?? running ?? next {
+                if arrival != nil {
+                    Text(carried.title)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .multilineTextAlignment(.center)
+                } else if let shown = moving ?? running ?? next {
                     Text(shown.title)
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(.primary)
@@ -258,7 +285,9 @@ struct DayDialDayView: View {
                 }
 
                 Group {
-                    if let move, let moving {
+                    if let arrival {
+                        Text(DayKeyFormatter.formatTimeRange(startMinute: arrival.startMinute, durationMinutes: arrival.length))
+                    } else if let move, let moving {
                         Text(DayKeyFormatter.formatTimeRange(startMinute: move.startMinute, durationMinutes: moving.durationMinutes))
                     } else if let running {
                         Text("until \(DayKeyFormatter.formatTime(minuteOfDay: (running.startMinute + running.durationMinutes) % 1440))")
@@ -274,6 +303,25 @@ struct DayDialDayView: View {
                 .minimumScaleFactor(0.7)
             }
         }
+        // Tell the drag coordinator where the dial is and how it is stretched, so a task carried
+        // onto it lands at the time under the finger.
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            dialFrame = frame
+            dragCoordinator.dialFrame = frame
+            dragCoordinator.dialOwner = dayKey
+        }
+        .onChange(of: pills, initial: true) {
+            dragCoordinator.dialScale = restingScale
+        }
+        .onAppear {
+            dragCoordinator.dialOwner = dayKey
+            dragCoordinator.dialFrame = dialFrame
+            dragCoordinator.dialScale = restingScale
+        }
+        .onDisappear {
+            // Not if the next day's dial has already taken its place.
+            if dragCoordinator.dialOwner == dayKey { dragCoordinator.dialFrame = .zero }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("The day on a 24-hour circle")
         .accessibilityValue(
@@ -282,6 +330,16 @@ struct DayDialDayView: View {
                 : "\(tasks.count) tasks, \(tasks.filter(\.isCompleted).count) done. The tasks are listed below."
         )
     }
+
+    /// What is being carried in the drag, as the dial's middle and landing mark show it.
+    private func carriedThing() -> (title: String, color: Color, isNew: Bool) {
+        if case .movingTask(_, let title, _, let colorToken, _, _, _) = dragCoordinator.payload {
+            return (title, TaskColorStyle(token: colorToken).badgeColor, false)
+        }
+        return ("New Task", TaskColorStyle(token: preferences.defaultColorToken).badgeColor, true)
+    }
+
+    private var dayKey: String { DayKeyFormatter.string(from: date, calendar: calendar) }
 
     // MARK: The list
 

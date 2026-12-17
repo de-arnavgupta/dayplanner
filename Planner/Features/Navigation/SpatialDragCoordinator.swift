@@ -98,6 +98,16 @@ final class SpatialDragCoordinator {
     /// An Inbox drag is resting on the Now bar, about to open Today.
     var isHoveringTimelineTab = false
     var dayChipFrames: [String: CGRect] = [:]
+    /// Where the day dial is on screen, and how its circle is stretched as it rests, so a task
+    /// carried onto it (the +, or an Inbox task) lands at the time under the finger. Read only
+    /// while a drag is aimed, so they change nothing on screen when set.
+    @ObservationIgnored var dialFrame: CGRect = .zero
+    @ObservationIgnored var dialScale: DayDialScale?
+    /// The day whose dial last said where it is, so a day sliding away does not clear the place
+    /// of the day sliding in.
+    @ObservationIgnored var dialOwner: String?
+    /// The start a carried task would take if it were let go over the dial now.
+    var dialDropMinute: Int?
     // Scroll geometry & current day slots updated by TimelineDayView
     var timelineScrollOffsetY: CGFloat = 0
     var timelineContentTopPadding: CGFloat = 12
@@ -294,8 +304,10 @@ final class SpatialDragCoordinator {
         onOpenInbox: @escaping () -> Void,
         onOpenTimeline: @escaping () -> Void = {}
     ) {
+        var dialMinute: Int?
         // The bedtime tag and the nudged task only make sense while aiming at the timeline.
         defer {
+            setIfChanged(\.dialDropMinute, dialMinute)
             if case .timeline = currentTarget {} else {
                 setIfChanged(\.dayWindowEdge, nil)
                 setIfChanged(\.hoveredOccupiedTaskID, nil)
@@ -448,6 +460,28 @@ final class SpatialDragCoordinator {
                 AudioHapticEngine.shared.playSelectionTick()
             }
             currentTarget = .allDay
+            continuousTimelineY = nil
+            autoScrollVelocity = 0
+            return
+        }
+
+        // Over the day dial: the finger's angle is the middle of where the task would land.
+        if dialFrame.width > 0, let dialScale,
+           dialFrame.insetBy(dx: -12, dy: -12).contains(dragLocation) {
+            let dx = dragLocation.x - dialFrame.midX
+            let dy = dragLocation.y - dialFrame.midY
+            var degrees = atan2(dx, -dy) * 180 / .pi
+            if degrees < 0 { degrees += 360 }
+            let length = Double(max(1, draggedTaskDurationMinutes ?? 15))
+            let middle = dialScale.minute(at: degrees)
+            let start = Self.dropMinute(rawMinute: Int((middle - length / 2).rounded()), originalStartMinute: nil)
+            let snapped = max(0, min(1440 - Int(length), start))
+            if lastSnappedMinute != snapped {
+                lastSnappedMinute = snapped
+                AudioHapticEngine.shared.playSelectionTick()
+            }
+            dialMinute = snapped
+            currentTarget = .timeline(minuteOfDay: snapped)
             continuousTimelineY = nil
             autoScrollVelocity = 0
             return
@@ -647,5 +681,6 @@ final class SpatialDragCoordinator {
         autoScrollVelocity = 0
         setIfChanged(\.dayWindowEdge, nil)
         setIfChanged(\.hoveredOccupiedTaskID, nil)
+        setIfChanged(\.dialDropMinute, nil)
     }
 }

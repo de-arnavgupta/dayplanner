@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The strip above the tab bar, on every tab: the mini player of the day. It says what is on now
-/// and how long is left, or what comes next, with the + at its end. After a change it says what
+/// The strip above the tab bar, on every tab: the mini player of the day. It says what is under
+/// way at this moment and how long is left, whatever day the page shows, with the + at its end.
+/// It shows nothing ahead: the next task is on the dial. After a change it says what
 /// changed, with Undo. While a task is carried, it becomes the place to drop it on the other
 /// screen: the Inbox from Today, Today from the Inbox.
 ///
@@ -13,11 +14,15 @@ struct NowBar: View {
     let dragCoordinator: SpatialDragCoordinator
     /// The + was tapped.
     let onAdd: () -> Void
-    /// The running task was tapped: open Focus for it.
+    /// A running task was tapped: open Focus for it.
     let onFocus: (PlannerTask) -> Void
-    /// The next task was tapped: open it.
-    let onOpen: (PlannerTask) -> Void
     let onUndo: () -> Void
+    /// The + is being dragged, to the given place on screen.
+    let onPlusDrag: (CGPoint) -> Void
+    /// The + was let go after a drag.
+    let onPlusDragEnded: () -> Void
+    /// Where the + is on screen.
+    let onPlusFrame: (CGRect) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var preferences: AppPreferences { .shared }
@@ -52,8 +57,15 @@ struct NowBar: View {
                     .contentShape(.circle)
             }
             .buttonStyle(.pressScale(0.9))
+            // Held and dragged, the + carries a new task onto the dial, to the time it is let go at.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                    .onChanged { onPlusDrag($0.location) }
+                    .onEnded { _ in onPlusDragEnded() }
+            )
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onPlusFrame($0) }
             .accessibilityLabel("Add Task")
-            .disabled(dragCoordinator.isDragging)
+            .accessibilityHint("Or drag it onto the circle to start a task at that time.")
         }
         .padding(.leading, 16)
         .padding(.trailing, 4)
@@ -66,42 +78,48 @@ struct NowBar: View {
     @ViewBuilder
     private func nowLine(at now: Date) -> some View {
         let minute = DayKeyFormatter.minuteOfDay(from: now)
-        let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: now)
-            .filter { !$0.isBookendAnchor && !$0.isCompleted }
-            .sorted { $0.startMinute < $1.startMinute }
-        let running = blocks.first { $0.startMinute <= minute && minute < $0.endMinute }
-        let next = blocks.first { $0.startMinute > minute }
+        // Every task under way, the one ending soonest first.
+        let running = TimelineLayoutEngine.dayBlocks(from: allTasks, on: now)
+            .filter { !$0.isBookendAnchor && !$0.isCompleted && $0.startMinute <= minute && minute < $0.endMinute }
+            .sorted { ($0.endMinute, $0.startMinute) < ($1.endMinute, $1.startMinute) }
         let tasksByID = Dictionary(allTasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
-        if let running, let task = tasksByID[running.taskID] {
-            let done = Double(minute - running.startMinute) / Double(max(1, running.durationMinutes))
-            Button { onFocus(task) } label: {
-                line(
-                    progress: done,
-                    color: TaskColorStyle(token: running.colorToken).badgeColor,
-                    symbol: running.iconName,
-                    title: running.title,
-                    detail: Self.timeLeft(running.endMinute - minute)
-                )
+        if let first = running.first {
+            let label = line(
+                progress: Double(minute - first.startMinute) / Double(max(1, first.durationMinutes)),
+                color: TaskColorStyle(token: first.colorToken).badgeColor,
+                symbol: first.iconName,
+                title: first.title,
+                more: running.count - 1,
+                detail: Self.timeLeft(first.endMinute - minute)
+            )
+            if running.count == 1, let task = tasksByID[first.taskID] {
+                Button { onFocus(task) } label: { label }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Now: \(first.title), \(Self.timeLeft(first.endMinute - minute))")
+                    .accessibilityHint("Opens Focus.")
+            } else {
+                // Tasks that share this moment: the bar names the one ending soonest, and a tap
+                // lists them all to choose which to focus on.
+                Menu {
+                    ForEach(running) { block in
+                        if let task = tasksByID[block.taskID] {
+                            Button {
+                                onFocus(task)
+                            } label: {
+                                Label("\(block.title), \(Self.timeLeft(block.endMinute - minute))", systemImage: block.iconName)
+                            }
+                        }
+                    }
+                } label: {
+                    label
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Now: \(running.map(\.title).joined(separator: ", "))")
+                .accessibilityHint("Choose one to focus on.")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Now: \(running.title), \(Self.timeLeft(running.endMinute - minute))")
-            .accessibilityHint("Opens Focus.")
-        } else if let next, let task = tasksByID[next.taskID] {
-            Button { onOpen(task) } label: {
-                line(
-                    progress: 0,
-                    color: TaskColorStyle(token: next.colorToken).badgeColor,
-                    symbol: next.iconName,
-                    title: next.title,
-                    detail: "at \(DayKeyFormatter.formatTime(minuteOfDay: next.startMinute))"
-                )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Next: \(next.title) at \(DayKeyFormatter.formatTime(minuteOfDay: next.startMinute))")
         } else {
-            let hasAnyToday = allTasks.contains { !$0.isBookendAnchor && $0.occurs(on: now) && !$0.isAllDay }
-            Text(hasAnyToday ? "Nothing more today" : "Nothing planned today")
+            Text("Nothing under way")
                 .font(.subheadline)
                 .foregroundStyle(PlannerTheme.inkSecondary)
                 .lineLimit(1)
@@ -110,7 +128,7 @@ struct NowBar: View {
 
     /// A small ring that fills as the task runs, the task's symbol inside, its title, and a
     /// quieter detail: the time left, or when it starts.
-    private func line(progress: Double, color: Color, symbol: String, title: String, detail: String) -> some View {
+    private func line(progress: Double, color: Color, symbol: String, title: String, more: Int, detail: String) -> some View {
         HStack(spacing: 10) {
             ZStack {
                 Circle()
@@ -130,6 +148,16 @@ struct NowBar: View {
                 .foregroundStyle(PlannerTheme.inkPrimary)
                 .lineLimit(1)
                 .layoutPriority(1)
+
+            // How many more are under way at the same time.
+            if more > 0 {
+                Text("+\(more)")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(PlannerTheme.inkSecondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(PlannerTheme.inkPrimary.opacity(0.1), in: .capsule)
+            }
 
             Spacer(minLength: 4)
 

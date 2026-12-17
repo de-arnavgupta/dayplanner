@@ -16,10 +16,11 @@ struct PlannerApp: App {
         // -demoQuietDay: the in-memory demo with only two tasks in the day.
         // -demoStacked: a long task with four short ones inside it, two at the same minute.
         // -demoDialGallery: every made-up day the dial is tested on, each on a small dial.
+        // -demoNow: any sample day, plus two tasks under way at this moment, sharing their time.
         // -demoOnboarding: a first launch, every time. Nothing is kept: the tasks are in memory and
         // the settings go to a scratch store (see AppPreferences), so the real ones are untouched.
         let arguments = ProcessInfo.processInfo.arguments
-        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay", "-demoStacked", "-demoDialGallery"]
+        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay", "-demoStacked", "-demoDialGallery", "-demoNow"]
             .contains { arguments.contains($0) }
         let rehearsal = arguments.contains(AppPreferences.onboardingRehearsalFlag)
         #else
@@ -237,6 +238,20 @@ struct PlannerApp: App {
                 ]
             }
             for (title, icon, color, start, duration) in extras {
+                context.insert(PlannerTask(
+                    title: title, iconName: icon, colorToken: color.rawValue,
+                    dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration
+                ))
+            }
+        }
+        if demoArguments.contains("-demoNow") {
+            // Two tasks under way now, one ending sooner than the other, for the Now bar.
+            let minute = DayKeyFormatter.minuteOfDay(from: Date())
+            let underWay: [(String, String, TaskPaletteColor, Int, Int)] = [
+                ("Podcast", "headphones", .sky, max(0, minute - 10), 40),
+                ("Laundry", "washer.fill", .butter, max(0, minute - 5), 20)
+            ]
+            for (title, icon, color, start, duration) in underWay {
                 context.insert(PlannerTask(
                     title: title, iconName: icon, colorToken: color.rawValue,
                     dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration

@@ -63,6 +63,8 @@ struct RootShellView: View {
     @State private var pendingSingleDeleteTask: PlannerTask?
     @State private var showMonthCalendarSheet = false
     @State private var showSettings = false
+    /// Where the Now bar's + is on screen.
+    @State private var plusFrame = CGRect.zero
     /// Bottom safe-area inset inside a tab (includes the system tab bar) and at the root (home indicator only).
     /// The floating + row sits just above the tab bar using the difference.
     @State private var rootBottomInset: CGFloat = 0
@@ -362,19 +364,36 @@ struct RootShellView: View {
                 AudioHapticEngine.shared.playSelectionTick()
                 focusedTaskID = task.id
             },
-            onOpen: { task in
-                AudioHapticEngine.shared.playSelectionTick()
-                editorPresentation = TaskEditorPresentation(
-                    taskID: task.id,
-                    prefilledDayKey: DayKeyFormatter.string(from: Date())
-                )
-            },
             onUndo: {
                 PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
                     UndoCenter.shared.undo(in: modelContext)
                 }
                 AudioHapticEngine.shared.playSelectionTick()
-            }
+            },
+            onPlusDrag: { location in
+                fabDragStarted = true
+                if !dragCoordinator.isDragging {
+                    // Carried back onto the +, the new task is put away.
+                    dragCoordinator.fabTrashFrame = plusFrame
+                    dragCoordinator.beginFABDrag(at: location, inboxOnly: displayedTab == .inbox)
+                } else {
+                    dragCoordinator.updateDrag(to: location, onSwitchDay: switchDayDuringDrag, onOpenInbox: {})
+                }
+            },
+            onPlusDragEnded: {
+                if dragCoordinator.isDragging, let result = dragCoordinator.endDrag() {
+                    handleDropResult(result)
+                } else {
+                    dragCoordinator.cancelDrag()
+                }
+                dragCoordinator.fabTrashFrame = .zero
+                // The button may report its tap just after this; let it see the flag first.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    fabDragStarted = false
+                }
+            },
+            onPlusFrame: { plusFrame = $0 }
         )
     }
 

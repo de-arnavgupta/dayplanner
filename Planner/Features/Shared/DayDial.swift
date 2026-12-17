@@ -33,6 +33,14 @@ struct DayDialBand: Identifiable, Equatable {
     var color: Color
 }
 
+/// Something carried onto the dial from outside it (the +, or a task from the Inbox), and the
+/// stretch it would take if it were let go now.
+struct DayDialArrival: Equatable {
+    var startMinute: Int
+    var length: Int
+    var color: Color
+}
+
 /// A task that is being glided round the dial, and where it has got to.
 struct DayDialMove: Equatable {
     let id: String
@@ -70,6 +78,8 @@ struct DayDial<Center: View>: View {
     var onTap: ((_ id: String) -> Void)?
     /// Called with true when a pill is picked up and false when it is let go.
     var onHold: ((Bool) -> Void)?
+    /// Something carried onto the dial from outside it: where it would land is marked on the line.
+    var arriving: DayDialArrival?
     private let center: (DayDialMove?) -> Center
 
     /// - Parameter center: What stands in the middle. It is given the pill being glided, if any,
@@ -84,6 +94,7 @@ struct DayDial<Center: View>: View {
         onMove: ((_ id: String, _ startMinute: Int) -> Void)? = nil,
         onTap: ((_ id: String) -> Void)? = nil,
         onHold: ((Bool) -> Void)? = nil,
+        arriving: DayDialArrival? = nil,
         @ViewBuilder center: @escaping (DayDialMove?) -> Center
     ) {
         self.pills = pills
@@ -95,6 +106,7 @@ struct DayDial<Center: View>: View {
         self.onMove = onMove
         self.onTap = onTap
         self.onHold = onHold
+        self.arriving = arriving
         self.center = center
     }
 
@@ -163,6 +175,18 @@ struct DayDial<Center: View>: View {
                         radius: Self.lineRadius * scale
                     )
                     .stroke(held.pill.color, style: StrokeStyle(lineWidth: 8 * scale, lineCap: .round))
+                    .transition(.opacity)
+                }
+
+                // Where something carried in would land, marked the same way as a held pill's.
+                if glide == nil, let arriving {
+                    let start = Double(arriving.startMinute)
+                    DayDialArc(
+                        from: dayScale.angle(startingAt: start),
+                        to: dayScale.angle(at: start + Double(arriving.length)),
+                        radius: Self.lineRadius * scale
+                    )
+                    .stroke(arriving.color, style: StrokeStyle(lineWidth: 8 * scale, lineCap: .round))
                     .transition(.opacity)
                 }
 
