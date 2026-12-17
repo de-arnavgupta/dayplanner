@@ -1075,7 +1075,7 @@ struct RootShellView: View {
                 )
                 let note = outside == .wake ? ", before wake-up" : (outside == .sleep ? ", after bedtime" : "")
                 UndoCenter.shared.record("Moved to \(DayKeyFormatter.formatTime(minuteOfDay: minute))\(note)", before: [task])
-                task.dayKey = targetDayKey
+                task.dayKey = task.dayKey(afterDropOn: targetDayKey)
                 task.isAllDay = false
                 task.startMinuteOfDay = minute
                 try? modelContext.save()
@@ -1083,7 +1083,7 @@ struct RootShellView: View {
 
             case .allDay:
                 UndoCenter.shared.record("Moved to all-day", before: [task])
-                task.dayKey = targetDayKey
+                task.dayKey = task.dayKey(afterDropOn: targetDayKey)
                 task.isAllDay = true
                 task.startMinuteOfDay = nil
                 try? modelContext.save()
