@@ -254,9 +254,11 @@ final class SpatialDragCoordinator {
     /// The minute under the finger in the given layout, to keep it under the finger when the layout
     /// changes size around a drag (free time opening up or closing again).
     func minuteUnderFinger(in slots: [TimelineSlot]) -> Double? {
-        guard timelineViewportFrame.contains(dragLocation), !slots.isEmpty else { return nil }
+        // A finger below the timeline (over the tab bar) counts as on its last visible line.
+        let y = min(dragLocation.y, timelineViewportFrame.maxY - 1)
+        guard timelineViewportFrame.contains(CGPoint(x: dragLocation.x, y: y)), !slots.isEmpty else { return nil }
         return Double(TimelineLayoutEngine.snappedMinuteOfDay(
-            forLocalY: timelineLocalY(forGlobalY: dragLocation.y), in: slots, stepMinutes: 1
+            forLocalY: timelineLocalY(forGlobalY: y), in: slots, stepMinutes: 1
         ))
     }
 
@@ -322,6 +324,9 @@ final class SpatialDragCoordinator {
         lastDragEndedWithoutDrop = true
         cancelHoverTimersAndReset()
     }
+
+    /// How far below the timeline's frame a finger still counts as on it (the home-indicator strip).
+    static let reachBelowTimeline: CGFloat = 80
 
     private func evaluateTarget(
         onSwitchDay: @escaping (String) -> Void,
@@ -487,36 +492,24 @@ final class SpatialDragCoordinator {
             return
         }
 
-        if isDraggingExistingTask {
-            // Once armed, the drop stays "inside" while the finger is on that card, with a little
-            // slack so its edge doesn't flicker.
-            if case .nestAsSubtask(let armedID, _) = currentTarget,
-               let armed = nestCandidateFrames[armedID],
-               armed.frame.insetBy(dx: -12, dy: -12).contains(dragLocation) {
-                continuousTimelineY = nil
-                autoScrollVelocity = 0
-                return
-            }
-            // Passing over a card still moves the task to that time; holding still on it arms nesting.
-            if let (id, candidate) = nestCandidateFrames.first(where: { $0.key != draggedTaskID && $0.value.frame.contains(dragLocation) }) {
-                holdForNesting(parentID: id, parentTitle: candidate.title)
-            } else {
-                clearNestHold()
-            }
-        }
-
-        if timelineViewportFrame.contains(dragLocation) {
+        // The timeline stops a little short of the bottom of the screen, and the tab bar covers the
+        // last of it. A finger held down there is still asking to scroll down, so the day's reach
+        // runs to the screen's edge and the aim is taken at the timeline's last visible line.
+        var timelineReach = timelineViewportFrame
+        timelineReach.size.height += Self.reachBelowTimeline
+        if timelineViewportFrame.height > 0, timelineReach.contains(dragLocation) {
+            let aimFingerY = min(dragLocation.y, timelineViewportFrame.maxY - 1)
             // A task picked up off the timeline aims with its own start (where it was grabbed);
             // anything else (+, Inbox, All-Day) aims at the ghost floating above the finger.
             let localY: CGFloat
             let rawMinute: Int
             if let grabOffsetMinutes {
-                let fingerY = timelineLocalY(forGlobalY: dragLocation.y)
+                let fingerY = timelineLocalY(forGlobalY: aimFingerY)
                 let minuteUnderFinger = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: fingerY, in: currentSlots, stepMinutes: 1)
                 rawMinute = minuteUnderFinger - grabOffsetMinutes
                 localY = TimelineLayoutEngine.yOffset(forStartMinute: rawMinute, in: currentSlots) ?? fingerY
             } else {
-                let aimY = max(timelineViewportFrame.minY, dragLocation.y - Self.ghostLift)
+                let aimY = max(timelineViewportFrame.minY, aimFingerY - Self.ghostLift)
                 localY = timelineLocalY(forGlobalY: aimY)
                 rawMinute = TimelineLayoutEngine.snappedMinuteOfDay(forLocalY: localY, in: currentSlots, stepMinutes: 1)
             }

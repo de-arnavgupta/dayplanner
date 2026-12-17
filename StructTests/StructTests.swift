@@ -1200,6 +1200,7 @@ func edgeScrollSpeedGrowsTowardTheEdge() {
     #expect(speed(150) == -speed(850))
 }
 
+@MainActor
 @Test("The edge scroll moves by speed and time, eases in, and stops at the ends")
 func edgeScrollStepsEvenly() {
     let state = EdgeScrollState()
