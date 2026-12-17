@@ -12,8 +12,9 @@ struct MyApp: App {
     init() {
         #if DEBUG
         // -demoBusyDay: the same in-memory demo with a full day of tasks, for testing drags and scrolling.
+        // -demoOverlaps: the busy day plus tasks that share time, for checking how overlaps are drawn.
         let arguments = ProcessInfo.processInfo.arguments
-        let demo = arguments.contains("-demoTimeline") || arguments.contains("-demoBusyDay")
+        let demo = arguments.contains("-demoTimeline") || arguments.contains("-demoBusyDay") || arguments.contains("-demoOverlaps")
         #else
         let demo = false
         #endif
@@ -159,8 +160,9 @@ struct MyApp: App {
         for t in [allDay, rise, deepWork, review, walk, dinner, reading, windDown, inboxIdea, inboxGroceries] {
             context.insert(t)
         }
-        if ProcessInfo.processInfo.arguments.contains("-demoBusyDay") {
-            let extras: [(String, String, TaskPaletteColor, Int, Int)] = [
+        let demoArguments = ProcessInfo.processInfo.arguments
+        if demoArguments.contains("-demoBusyDay") || demoArguments.contains("-demoOverlaps") {
+            var extras: [(String, String, TaskPaletteColor, Int, Int)] = [
                 ("Emails", "envelope.fill", .sky, 495, 20),
                 ("Standup", "person.2.fill", .sky, 665, 15),
                 ("Code review", "laptopcomputer", .coral, 780, 45),
@@ -171,6 +173,17 @@ struct MyApp: App {
                 ("Plan tomorrow", "list.bullet", .butter, 1245, 15),
                 ("Read", "book.fill", .lavender, 1275, 30)
             ]
+            if demoArguments.contains("-demoOverlaps") {
+                extras += [
+                    // The same time as Standup, inside Workshop, across Workshop's end into Gym,
+                    // and two 5-minute tasks back to back.
+                    ("Quick sync", "bubble.left.fill", .peach, 665, 15),
+                    ("One to one", "person.fill", .butter, 870, 45),
+                    ("Design review", "paintbrush.fill", .coral, 990, 60),
+                    ("Coffee", "cup.and.saucer.fill", .peach, 515, 5),
+                    ("Stretch", "figure.walk", .sage, 520, 5)
+                ]
+            }
             for (title, icon, color, start, duration) in extras {
                 context.insert(PlannerTask(
                     title: title, iconName: icon, colorToken: color.rawValue,
