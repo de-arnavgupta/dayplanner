@@ -506,7 +506,7 @@ struct TimelineTaskCardView: View {
         progress: Double
     ) -> some View {
         let isPartiallyActive = progress > 0.01 && progress < 0.99 && !block.isCompleted
-        // Not started yet (later today, or a future day): a gray pill ringed in the task's colour.
+        // Not started yet (later today, or a future day): a plain gray pill.
         // The colour pours in from the top as the task runs, so "waiting", "running" and "done"
         // read apart at a glance and the pill never sinks into the canvas.
         let isUpcoming = progress <= 0.01 && !block.isCompleted
@@ -545,8 +545,6 @@ struct TimelineTaskCardView: View {
                         // from the top when the task is ticked off.
                         Capsule()
                             .fill(remainingColor)
-                        Capsule()
-                            .strokeBorder(style.badgeColor.opacity(0.8), lineWidth: 1.5)
                         Capsule()
                             .fill(filledColor)
                             .mask(alignment: .top) {
