@@ -105,10 +105,17 @@ struct SettingsView: View {
                                                 )
                                                 .frame(width: 48, height: 48)
                                                 .overlay(
-                                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                                        .fill(option.pillColor)
-                                                        .frame(width: 10, height: 22)
-                                                        .offset(x: -8)
+                                                    // The icon's ring of day blocks, with the chosen slot lit.
+                                                    ZStack {
+                                                        Circle()
+                                                            .trim(from: 0.30, to: 0.96)
+                                                            .stroke(option.trackColor, style: StrokeStyle(lineWidth: 5, lineCap: .round, dash: [9, 8]))
+                                                        Circle()
+                                                            .trim(from: 0.04, to: 0.22)
+                                                            .stroke(option.slotColor, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                                                    }
+                                                    .rotationEffect(.degrees(-90))
+                                                    .frame(width: 24, height: 24)
                                                 )
                                                 .overlay(
                                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -398,7 +405,7 @@ struct SettingsView: View {
 private enum AlternateAppIcon: String, CaseIterable, Identifiable {
     case warmIvory
     case espressoDark
-    case coralRose
+    case dustyLilac
     case sageMint
     case skyCerulean
 
@@ -408,7 +415,7 @@ private enum AlternateAppIcon: String, CaseIterable, Identifiable {
         switch self {
         case .warmIvory: nil
         case .espressoDark: "EspressoDark"
-        case .coralRose: "CoralRose"
+        case .dustyLilac: "DustyLilac"
         case .sageMint: "SageMint"
         case .skyCerulean: "SkyCerulean"
         }
@@ -418,37 +425,50 @@ private enum AlternateAppIcon: String, CaseIterable, Identifiable {
         switch self {
         case .warmIvory: "Warm Ivory"
         case .espressoDark: "Espresso"
-        case .coralRose: "Coral Rose"
+        case .dustyLilac: "Dusty Lilac"
         case .sageMint: "Sage Mint"
         case .skyCerulean: "Sky Blue"
         }
     }
 
+    // These follow Support/Tools/make_icons.swift, which draws the icon files.
     var topColor: Color {
         switch self {
-        case .warmIvory: Color(red: 0.98, green: 0.96, blue: 0.93)
-        case .espressoDark: Color(red: 0.14, green: 0.12, blue: 0.11)
-        case .coralRose: Color(red: 0.94, green: 0.47, blue: 0.38)
-        case .sageMint: Color(red: 0.29, green: 0.68, blue: 0.54)
-        case .skyCerulean: Color(red: 0.25, green: 0.56, blue: 0.90)
+        case .warmIvory: Color(hex: "FBF8F2")
+        case .espressoDark: Color(hex: "262220")
+        case .dustyLilac: Color(hex: "9D90D8")
+        case .sageMint: Color(hex: "6FB592")
+        case .skyCerulean: Color(hex: "5FA2E0")
         }
     }
 
     var bottomColor: Color {
         switch self {
-        case .warmIvory: Color(red: 0.94, green: 0.90, blue: 0.85)
-        case .espressoDark: Color(red: 0.09, green: 0.08, blue: 0.07)
-        case .coralRose: Color(red: 0.82, green: 0.32, blue: 0.28)
-        case .sageMint: Color(red: 0.19, green: 0.52, blue: 0.41)
-        case .skyCerulean: Color(red: 0.16, green: 0.40, blue: 0.76)
+        case .warmIvory: Color(hex: "EFE6DA")
+        case .espressoDark: Color(hex: "151311")
+        case .dustyLilac: Color(hex: "7466B8")
+        case .sageMint: Color(hex: "3F8A68")
+        case .skyCerulean: Color(hex: "2F6BBF")
         }
     }
 
-    var pillColor: Color {
+    /// The other blocks of the day.
+    var trackColor: Color {
         switch self {
-        case .warmIvory: Color(red: 0.92, green: 0.45, blue: 0.36)
-        case .espressoDark: Color(red: 0.95, green: 0.50, blue: 0.40)
-        case .coralRose, .sageMint, .skyCerulean: .white
+        case .warmIvory: Color(hex: "D8CDBF")
+        case .espressoDark: Color(hex: "4B443E")
+        case .dustyLilac: Color(hex: "B4A9E3")
+        case .sageMint: Color(hex: "93C9AD")
+        case .skyCerulean: Color(hex: "8DBDEA")
+        }
+    }
+
+    /// The slot the app picked.
+    var slotColor: Color {
+        switch self {
+        case .warmIvory: Color(hex: "4E9A77")
+        case .espressoDark: Color(hex: "7FC49D")
+        case .dustyLilac, .sageMint, .skyCerulean: .white
         }
     }
 }
