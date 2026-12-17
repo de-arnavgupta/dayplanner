@@ -50,24 +50,8 @@ struct DragGhostOverlay: View {
     var body: some View {
         ZStack {
             draggingGhost
-            if let landing = dragCoordinator.landing {
-                NestLandingGhost(landing: landing, rootOrigin: dragCoordinator.rootGlobalFrame.origin) {
-                    if dragCoordinator.landing?.id == landing.id { dragCoordinator.landing = nil }
-                }
-                .id(landing.id)
-            }
         }
         .allowsHitTesting(false)
-    }
-
-    /// Once a hold has armed "put it inside", the ghost shrinks and leans a little toward the row it
-    /// will become, so the drop reads as going into the card.
-    private var nestLean: CGSize {
-        guard dragCoordinator.isNestArmed, !reduceMotion else { return .zero }
-        let target = dragCoordinator.nestPreviewFrame
-        guard target != .zero else { return .zero }
-        let ghost = CGPoint(x: dragCoordinator.dragLocation.x, y: dragCoordinator.dragLocation.y - SpatialDragCoordinator.ghostLift)
-        return CGSize(width: (target.minX + 14 - ghost.x) * 0.18, height: (target.midY - ghost.y) * 0.18)
     }
 
     @ViewBuilder
@@ -123,8 +107,7 @@ struct DragGhostOverlay: View {
                             .font(.system(size: 21, weight: .semibold))
                             .foregroundStyle(.white)
                     }
-                    .scaleEffect(dragCoordinator.isHoveringTrash ? 0.82 : (dragCoordinator.isNestArmed ? 0.78 : 1.08))
-                    .offset(nestLean)
+                    .scaleEffect(dragCoordinator.isHoveringTrash ? 0.82 : 1.08)
                     .opacity(dragCoordinator.isHoveringTrash ? 0.78 : 0.98)
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
                 }
@@ -137,40 +120,6 @@ struct DragGhostOverlay: View {
             // hiding the floating copy avoids two competing targets.
             .opacity(isOverTimeline ? 0 : 1)
             .animation(reduceMotion ? nil : StructMotion.snappy, value: dragCoordinator.isHoveringTrash)
-            .animation(reduceMotion ? .easeInOut(duration: 0.16) : StructMotion.snappy, value: dragCoordinator.isNestArmed)
         }
-    }
-}
-
-/// A task just dropped into another: its ghost flies from where it was let go into the new row,
-/// shrinking to the size of a subtask's circle, then fades.
-private struct NestLandingGhost: View {
-    let landing: NestLanding
-    let rootOrigin: CGPoint
-    let onLanded: () -> Void
-    @State private var hasLanded = false
-
-    var body: some View {
-        let style = TaskColorStyle(token: landing.colorToken)
-        let point = hasLanded ? landing.to : landing.from
-        Circle()
-            .fill(style.badgeColor)
-            .frame(width: 52, height: 52)
-            .overlay {
-                Image(systemName: landing.iconName)
-                    .font(.system(size: 21, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-            .shadow(color: style.badgeColor.opacity(0.35), radius: 12, y: 5)
-            .scaleEffect(hasLanded ? 0.3 : 0.78)
-            .opacity(hasLanded ? 0 : 1)
-            .position(x: point.x - rootOrigin.x, y: point.y - rootOrigin.y)
-            .onAppear {
-                withAnimation(.snappy(duration: 0.34), completionCriteria: .logicallyComplete) {
-                    hasLanded = true
-                } completion: {
-                    onLanded()
-                }
-            }
     }
 }

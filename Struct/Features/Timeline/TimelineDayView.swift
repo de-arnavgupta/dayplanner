@@ -137,12 +137,6 @@ struct TimelineDayView: View {
                                                 secondOfDay: nowSecond
                                             )
                                             let isDragged = isTaskCurrentlyDragged(block.taskID)
-                                            let subtaskEligible = dragCoordinator.canNestIntoTask(
-                                                id: block.taskID,
-                                                durationMinutes: block.durationMinutes,
-                                                isBookendAnchor: block.isBookendAnchor
-                                            )
-                                            let subtaskTargeted = dragCoordinator.nestTargetTaskID == block.taskID
                                             let outsideDay: DayWindowEdge? = edgeOutsideDay(block, wake: dayWindow.wake, sleep: dayWindow.sleep)
 
                                             TimelineTaskCardView(
@@ -156,22 +150,7 @@ struct TimelineDayView: View {
                                                 isNudgedByDrop: dragCoordinator.hoveredOccupiedTaskID == block.taskID,
                                                 joinFromAbove: followsTask ? (joinIsPast ? .past : .ahead) : nil,
                                                 accentColor: accent,
-                                                isSubtaskDropEligible: subtaskEligible,
-                                                nestPreview: subtaskTargeted ? nestPreview(tasksByID: tasksByID) : nil,
                                                 nestTargets: nestTargets(for: block, among: layoutSlots),
-                                                onSubtaskDropFrameChanged: { frame in
-                                                    if let frame {
-                                                        dragCoordinator.nestCandidateFrames[block.taskID] = NestCandidate(
-                                                            frame: frame,
-                                                            title: block.title
-                                                        )
-                                                    } else {
-                                                        dragCoordinator.nestCandidateFrames.removeValue(forKey: block.taskID)
-                                                    }
-                                                },
-                                                onNestPreviewFrameChanged: { frame in
-                                                    dragCoordinator.nestPreviewFrame = frame
-                                                },
                                                 outsideDay: outsideDay,
                                                 onNestInto: { parentID in
                                                     guard let modelTask, let parent = tasksByID[parentID] else { return }
@@ -451,14 +430,6 @@ struct TimelineDayView: View {
         .background(StructTheme.elevatedSurface, in: .rect(cornerRadius: 24, style: .continuous))
     }
 
-    /// What the card being held over shows as the row the dragged task would become.
-    private func nestPreview(tasksByID: [UUID: PlannerTask]) -> NestPreview? {
-        guard case .movingTask(let id, let title, _, _, _, _, _)? = dragCoordinator.payload else { return nil }
-        let start = tasksByID[id]?.startMinuteOfDay
-        return NestPreview(title: title, timeText: start.map { DayKeyFormatter.formatTime(minuteOfDay: $0) })
-    }
-
-    /// The other tasks on this day that `block` could go inside, for its VoiceOver actions.
     private func edgeOutsideDay(_ block: TimelineRenderBlock, wake: Int, sleep: Int) -> DayWindowEdge? {
         guard !block.isBookendAnchor else { return nil }
         return SpatialDragCoordinator.outsideDay(
@@ -469,6 +440,7 @@ struct TimelineDayView: View {
         )
     }
 
+    /// The other tasks on this day that `block` could go inside, for its VoiceOver actions.
     private func nestTargets(for block: TimelineRenderBlock, among slots: [TimelineSlot]) -> [NestTarget] {
         guard !block.isBookendAnchor else { return [] }
         return slots.compactMap { slot in

@@ -465,67 +465,6 @@ struct StructDomainTests {
         #expect(WidgetSnapshotStore.consumePendingToggles().isEmpty)
     }
 
-    @Test("Holding a drag over a longer task arms nesting; passing over it still moves to that time")
-    @MainActor
-    func subtaskNestingEligibilityAndTargeting() async throws {
-        let coordinator = SpatialDragCoordinator()
-        let academy = PlannerTask(
-            title: "Academy",
-            dayKey: "2026-12-14",
-            startMinuteOfDay: 540,
-            durationMinutes: 240
-        )
-        let workshop = PlannerTask(
-            title: "Workshop",
-            dayKey: "2026-12-14",
-            startMinuteOfDay: 660,
-            durationMinutes: 45
-        )
-        let bookend = PlannerTask(
-            title: "Rise & Shine",
-            dayKey: "2026-12-14",
-            startMinuteOfDay: 420,
-            durationMinutes: 300,
-            isBookendAnchor: true
-        )
-
-        coordinator.timelineViewportFrame = CGRect(x: 0, y: 100, width: 393, height: 600)
-        coordinator.beginTaskDrag(task: workshop, at: CGPoint(x: 100, y: 200))
-
-        #expect(coordinator.canNestIntoTask(id: academy.id, durationMinutes: academy.durationMinutes, isBookendAnchor: false) == true)
-        #expect(coordinator.canNestIntoTask(id: workshop.id, durationMinutes: workshop.durationMinutes, isBookendAnchor: false) == false)
-        #expect(coordinator.canNestIntoTask(id: bookend.id, durationMinutes: bookend.durationMinutes, isBookendAnchor: true) == false)
-
-        // The whole Academy card is the target.
-        coordinator.nestCandidateFrames[academy.id] = NestCandidate(
-            frame: CGRect(x: 60, y: 240, width: 320, height: 120),
-            title: "Academy"
-        )
-
-        // Passing over the card is still a move to that time.
-        coordinator.updateDrag(to: CGPoint(x: 150, y: 270), onSwitchDay: { _ in }, onOpenInbox: {})
-        if case .timeline = coordinator.currentTarget {
-            #expect(true)
-        } else {
-            Issue.record("Expected a timeline target while passing over a card")
-        }
-
-        // Holding still on it switches the drop to "put it inside".
-        // The hold timer runs on the main actor, which a busy test run can delay: wait for it
-        // rather than for a fixed time.
-        for _ in 0..<60 where !coordinator.isNestArmed {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        #expect(coordinator.currentTarget == .nestAsSubtask(parentTaskID: academy.id, parentTitle: "Academy"))
-        #expect(coordinator.isNestArmed)
-
-        // Small drift on the card keeps it armed; leaving the card drops back to the timeline.
-        coordinator.updateDrag(to: CGPoint(x: 170, y: 290), onSwitchDay: { _ in }, onOpenInbox: {})
-        #expect(coordinator.isNestArmed)
-        coordinator.updateDrag(to: CGPoint(x: 150, y: 520), onSwitchDay: { _ in }, onOpenInbox: {})
-        #expect(!coordinator.isNestArmed)
-    }
-
     @Test("Subtasks sort chronologically by startMinuteOfDay ahead of untimed subtasks")
     @MainActor
     func chronologicalSubtaskSorting() throws {
