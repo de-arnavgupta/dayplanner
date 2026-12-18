@@ -22,7 +22,6 @@ struct SettingsView: View {
     @State private var deniedAccessSource: String?
     @State private var pendingRestoreURL: URL?
     @State private var backupStatus: String?
-    @Environment(\.floatingChromeClearance) private var floatingChromeClearance
     @State private var selectedAppIcon: String? = UIApplication.shared.alternateIconName
     @State private var isConfirmingRecolor = false
 
@@ -271,7 +270,6 @@ struct SettingsView: View {
                     }
                 }
             }
-            .contentMargins(.bottom, floatingChromeClearance, for: .scrollContent)
             // Same warm canvas as the timeline so tabs don't jump between backgrounds.
             .scrollContentBackground(.hidden)
             .background(PlannerTheme.paperCanvas)
@@ -296,7 +294,7 @@ struct SettingsView: View {
                 isPresented: $showExporter,
                 document: exportDocument,
                 contentType: .json,
-                defaultFilename: "struct-backup-\(DayKeyFormatter.string(from: Date()))"
+                defaultFilename: "\(BackupExportService.dailyBackupPrefix)\(DayKeyFormatter.string(from: Date()))"
             ) { _ in }
         }
     }
