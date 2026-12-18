@@ -42,7 +42,7 @@ struct InboxView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "tray.and.arrow.down.fill")
                             .foregroundStyle(accent)
-                        TextField("Quick capture to Inbox…", text: $quickCaptureText)
+                        TextField("Add a task to Inbox", text: $quickCaptureText)
                             .focused($isCaptureFocused)
                             // "Next": the field stays ready for the next idea. An empty Return puts it away.
                             .submitLabel(.next)
@@ -71,9 +71,9 @@ struct InboxView: View {
                     // Quick capture stays available above; the empty state just explains the Inbox.
                     Section {
                         ContentUnavailableView {
-                            Label("Inbox Zero", systemImage: "tray")
+                            Label("Nothing waiting", systemImage: "tray")
                         } description: {
-                            Text("Capture ideas here, then long-press and drag one onto your timeline when you're ready to schedule it.")
+                            Text("Tasks without a day wait here. Hold one and drag it onto Today to give it a time.")
                         }
                         .listRowBackground(Color.clear)
                     }
@@ -141,7 +141,7 @@ struct InboxView: View {
                     Button {
                         onCreateInboxTask()
                     } label: {
-                        Label("New Inbox Task", systemImage: "plus")
+                        Label("Add Task", systemImage: "plus")
                     }
                 }
             }
@@ -199,12 +199,12 @@ struct InboxView: View {
                 Text("Completed")
                 Spacer()
                 if !completedTasks.isEmpty {
-                    Button("Clear") { isConfirmingClearCompleted = true }
+                    Button("Delete") { isConfirmingClearCompleted = true }
                         .font(.subheadline.weight(.semibold))
                         .textCase(nil)
                         .tint(accent.readable())
-                        .accessibilityLabel("Clear completed tasks")
-                        // Attached here so on iPad and iOS 26 the dialog points at Clear.
+                        .accessibilityLabel("Delete completed tasks")
+                        // Attached here so on iPad and iOS 26 the dialog points at Delete.
                         .confirmationDialog(
                             completedTasks.count == 1
                                 ? "Delete 1 completed task?"

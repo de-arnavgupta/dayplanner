@@ -1129,6 +1129,8 @@ func tasksTakeTheirCategoryColour() {
     #expect(TaskCategory.guess(title: "Lecture on design") == .productivity)
     #expect(TaskCategory.guess(title: "Design the Timeline") == .productivity)
     #expect(TaskCategory.guess(title: "paint") == .leisure)
+    #expect(TaskCategory.guess(title: "Workshop") == .productivity)
+    #expect(TaskCategory.guess(title: "Team meetings") == .productivity)
     #expect(TaskCategory.guess(title: "qzxv") == .misc)
     #expect(TaskCategory.guess(title: "Bedtime", isBookendAnchor: true) == .routines)
     // Seven different colours, none of them an app colour choice made only for tasks.
@@ -1855,4 +1857,20 @@ func paletteMeetsContrast() {
             #expect(fill.contrastRatio(with: .white) >= floor - 0.01, "\(palette) under white")
         }
     }
+}
+
+@Test("Lengths are written by the system, and dates show the year only when it is another year")
+func lengthsAndDatesReadPlainly() {
+    // Whatever the phone's language, the system's own words: never the app's "1h 30m".
+    let expected = Duration.seconds(90 * 60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+    #expect(DayKeyFormatter.formatDuration(minutes: 90) == expected)
+    #expect(DayKeyFormatter.formatDuration(minutes: 0) == Duration.seconds(60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))
+
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 12))!
+    let sameYear = calendar.date(from: DateComponents(year: 2026, month: 3, day: 4, hour: 12))!
+    let lastYear = calendar.date(from: DateComponents(year: 2025, month: 3, day: 4, hour: 12))!
+    #expect(!DayKeyFormatter.shortDate(sameYear, now: now, calendar: calendar).contains("2026"))
+    #expect(DayKeyFormatter.shortDate(lastYear, now: now, calendar: calendar).contains("2025"))
 }

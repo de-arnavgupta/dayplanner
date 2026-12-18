@@ -3,8 +3,8 @@ import SwiftData
 import SwiftUI
 
 private enum TaskScheduleMode: String, CaseIterable, Identifiable {
-    case timeline = "Timeline"
-    case allDay = "All-Day"
+    case timeline = "At a Time"
+    case allDay = "All Day"
     case inbox = "Inbox"
 
     var id: String { rawValue }
@@ -154,7 +154,7 @@ struct TaskEditorSheet: View {
                             requestDelete(existing)
                         } label: {
                             Label(
-                                existing.isExternal ? "Hide from Timeline" : "Delete Task",
+                                existing.isExternal ? "Hide" : "Delete Task",
                                 systemImage: existing.isExternal ? "eye.slash" : "trash"
                             )
                             .font(.subheadline.weight(.semibold))
@@ -388,13 +388,13 @@ struct TaskEditorSheet: View {
             let duration = parsed.durationMinutes ?? Int(durationMinutes)
             let endMin = min(1440, startMin + duration)
             parts.append("\(DayKeyFormatter.formatTime(minuteOfDay: startMin))–\(DayKeyFormatter.formatTime(minuteOfDay: endMin)) (\(DayKeyFormatter.formatDuration(minutes: duration)))")
-            return parts.joined(separator: " · ")
+            return parts.joined(separator: ", ")
         }
         switch scheduleMode {
         case .inbox:
-            return "Inbox · Unscheduled"
+            return "Inbox, no time yet"
         case .allDay:
-            return "\(selectedDate.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))) · All-Day"
+            return "\(selectedDate.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))), all day"
         case .timeline:
             let startMin = DayKeyFormatter.minuteOfDay(from: startTime)
             let endMin = min(1440, startMin + Int(durationMinutes))
@@ -458,7 +458,7 @@ struct TaskEditorSheet: View {
 
     private func scheduleGroupCard(accent: Color) -> some View {
         VStack(spacing: 0) {
-            Picker("Schedule", selection: $scheduleMode) {
+            Picker("When", selection: $scheduleMode) {
                 ForEach(TaskScheduleMode.allCases) { mode in
                     Text(mode.rawValue).tag(mode)
                 }
@@ -474,7 +474,7 @@ struct TaskEditorSheet: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(accent)
                         .frame(width: 24)
-                    DatePicker("Date", selection: $selectedDate, displayedComponents: .date)
+                    DatePicker("Day", selection: $selectedDate, displayedComponents: .date)
                         .font(.subheadline.weight(.medium))
                 }
                 .padding(.horizontal, 14)
@@ -526,7 +526,7 @@ struct TaskEditorSheet: View {
                             .foregroundStyle(PlannerTheme.inkSecondary)
 
                         HStack {
-                            Text("Duration")
+                            Text("Length")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(PlannerTheme.inkSecondary)
                             Spacer()
@@ -599,17 +599,13 @@ struct TaskEditorSheet: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(accent)
                             .frame(width: 24)
-                        Text("^[\(count) Alert](inflect: true)")
+                        Text(count == 0 ? "No Alerts" : "^[\(count) Alert](inflect: true)")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(PlannerTheme.inkPrimary)
                         Spacer()
-                        HStack(spacing: 4) {
-                            Text(count > 0 ? "Nudge" : "Off")
-                                .font(.subheadline)
-                            Image(systemName: showAlertsTray ? "chevron.down" : "chevron.right")
-                                .font(.caption2.weight(.bold))
-                        }
-                        .foregroundStyle(PlannerTheme.inkSecondary)
+                        Image(systemName: showAlertsTray ? "chevron.down" : "chevron.right")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(PlannerTheme.inkSecondary)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
@@ -620,9 +616,9 @@ struct TaskEditorSheet: View {
                 if showAlertsTray {
                     VStack(spacing: 6) {
                         Toggle("At Start", isOn: $alertAtStart).tint(accent)
-                        Toggle("At End (Time's Up)", isOn: $alertAtEnd).tint(accent)
-                        Toggle("5 minutes before", isOn: $alert5MinBefore).tint(accent)
-                        Toggle("15 minutes before", isOn: $alert15MinBefore).tint(accent)
+                        Toggle("At End", isOn: $alertAtEnd).tint(accent)
+                        Toggle("5 Minutes Before", isOn: $alert5MinBefore).tint(accent)
+                        Toggle("15 Minutes Before", isOn: $alert15MinBefore).tint(accent)
                     }
                     .font(.subheadline)
                     .padding(.horizontal, 14)
@@ -881,7 +877,7 @@ struct TaskEditorSheet: View {
         if let duration = parsed.durationMinutes {
             parts.append(DayKeyFormatter.formatDuration(minutes: duration))
         }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 
     /// Sorts a new task into the category its title suggests, crossfading the banner to its colour.

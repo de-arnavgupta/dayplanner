@@ -30,7 +30,7 @@ struct SettingsView: View {
                 // Five groups, by what they are about: your day, how Planner looks, what it tells you,
                 // what it imports, and your data.
                 Section {
-                    DatePicker("Wake-up", selection: dayTimeBinding(\.wakeMinuteOfDay), displayedComponents: .hourAndMinute)
+                    DatePicker("Wake Up", selection: dayTimeBinding(\.wakeMinuteOfDay), displayedComponents: .hourAndMinute)
                     DatePicker("Bedtime", selection: dayTimeBinding(\.sleepMinuteOfDay), displayedComponents: .hourAndMinute)
                     Toggle("Track Energy", isOn: $preferences.energyMonitorEnabled)
                     if preferences.energyMonitorEnabled {
@@ -187,7 +187,7 @@ struct SettingsView: View {
                                 Link("Open Settings", destination: url)
                             }
                         }
-                        Text("One-way import only: external events appear on your timeline and can be hidden locally without changing your source calendars.")
+                        Text("Events are copied in, never changed in your calendars. Hiding one here leaves it in the calendar.")
                             .settingsNote()
                     }
                 }

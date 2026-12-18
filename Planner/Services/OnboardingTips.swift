@@ -3,11 +3,11 @@ import TipKit
 
 struct DragPlusFABTip: Tip {
     var title: Text {
-        Text("Drag + directly onto your timeline")
+        Text("Drag + onto the day")
     }
 
     var message: Text? {
-        Text("Hold and drag + onto any time slot, All-Day, or Inbox.")
+        Text("Hold + and drag it to a time on the circle, to All-day, or to Inbox.")
     }
 
     var image: Image? {

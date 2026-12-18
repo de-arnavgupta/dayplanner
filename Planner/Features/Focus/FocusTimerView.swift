@@ -4,7 +4,7 @@ import TipKit
 import UIKit
 
 enum FocusIntervalPreset: String, CaseIterable, Identifiable {
-    case block = "Full Block"
+    case block = "Whole Task"
     case pomodoro = "Pomodoro (25/5)"
     case deepWork = "Deep Focus (50/10)"
 

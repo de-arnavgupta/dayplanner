@@ -51,7 +51,7 @@ nonisolated enum IconSuggestionEngine {
         CuratedIcon(symbol: "pencil.and.outline", label: "Write", category: .work, keywords: ["write", "essay", "journal", "draft", "blog"]),
         CuratedIcon(symbol: "envelope.fill", label: "Email", category: .work, keywords: ["email", "inbox", "mail", "reply", "messages"]),
         CuratedIcon(symbol: "video.fill", label: "Call / Meeting", category: .work, keywords: ["meeting", "zoom", "video call", "facetime", "teams", "sync", "standup", "interview"]),
-        CuratedIcon(symbol: "graduationcap.fill", label: "Class / Lecture", category: .work, keywords: ["class", "lecture", "school", "university", "course"]),
+        CuratedIcon(symbol: "graduationcap.fill", label: "Class / Lecture", category: .work, keywords: ["class", "lecture", "school", "university", "course", "workshop", "seminar"]),
         CuratedIcon(symbol: "checklist", label: "Checklist", category: .work, keywords: ["todo", "tasks", "admin", "organize", "list"]),
         CuratedIcon(symbol: "dollarsign.circle.fill", label: "Finance", category: .work, keywords: ["pay", "bill", "rent", "bank", "budget", "tax", "invoice"]),
 
@@ -124,7 +124,11 @@ nonisolated enum IconSuggestionEngine {
                 } else if tokens.contains(keyword) {
                     score += 6
                     matched = true
-                } else if trimmed.contains(keyword) {
+                } else if keyword.contains(" ")
+                            ? trimmed.contains(keyword)
+                            : tokens.contains(where: { $0.hasPrefix(keyword) }) {
+                    // A word that starts with the keyword ("meetings", "gymnastics"), never one
+                    // with it inside: "workshop" is not shopping.
                     score += 3
                     matched = true
                 } else {

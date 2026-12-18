@@ -184,7 +184,7 @@ struct OnboardingView: View {
 
     private var daySection: some View {
         Section {
-            DatePicker("Wake-up", selection: $wakeDate, displayedComponents: .hourAndMinute)
+            DatePicker("Wake Up", selection: $wakeDate, displayedComponents: .hourAndMinute)
             DatePicker("Bedtime", selection: $sleepDate, displayedComponents: .hourAndMinute)
             LabeledContent("Your Day") {
                 Text(DayKeyFormatter.formatDuration(minutes: DayWindow.sleepMinuteAfterWake(wake: wakeMinute, sleep: sleepMinute) - wakeMinute))

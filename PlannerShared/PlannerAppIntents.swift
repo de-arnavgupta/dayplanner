@@ -26,8 +26,8 @@ final class PendingIntentActionStore {
 }
 
 struct OpenNewTimelineTaskIntent: AppIntent {
-    static var title: LocalizedStringResource = "Add Timeline Task"
-    static var description = IntentDescription("Opens the app to add a new scheduled task on today's timeline.")
+    static var title: LocalizedStringResource = "Add Task"
+    static var description = IntentDescription("Opens the app to add a task to today.")
     static var openAppWhenRun: Bool = true
 
     @MainActor
@@ -38,8 +38,8 @@ struct OpenNewTimelineTaskIntent: AppIntent {
 }
 
 struct OpenNewInboxTaskIntent: AppIntent {
-    static var title: LocalizedStringResource = "Add Inbox Task"
-    static var description = IntentDescription("Opens the app to quickly capture an untimed task in your Inbox.")
+    static var title: LocalizedStringResource = "Add to Inbox"
+    static var description = IntentDescription("Opens the app to add a task to Inbox, without a day or time.")
     static var openAppWhenRun: Bool = true
 
     @MainActor
@@ -62,8 +62,8 @@ struct StartFocusQuickIntent: LiveActivityIntent {
 }
 
 struct ShowTodayScheduleIntent: AppIntent {
-    static var title: LocalizedStringResource = "Today's Schedule"
-    static var description = IntentDescription("Summarizes your upcoming tasks scheduled for today.")
+    static var title: LocalizedStringResource = "What's Left Today"
+    static var description = IntentDescription("Reads out the tasks still ahead today.")
     static var openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -71,7 +71,7 @@ struct ShowTodayScheduleIntent: AppIntent {
         let snapshot = WidgetSnapshotStore.loadLive() ?? .empty
         let upcoming = snapshot.upcoming(at: Date())
         if upcoming.isEmpty {
-            return .result(dialog: "Your timeline is clear for the rest of today.")
+            return .result(dialog: "Nothing is left today.")
         }
         let summary = upcoming.prefix(4).map { item in
             if let minute = item.startMinute {
@@ -79,7 +79,7 @@ struct ShowTodayScheduleIntent: AppIntent {
             }
             return item.title
         }.joined(separator: ", ")
-        return .result(dialog: "Upcoming today: \(summary).")
+        return .result(dialog: "Still ahead today: \(summary).")
     }
 
     private static func formatClock(minute: Int) -> String {
@@ -163,18 +163,18 @@ struct PlannerShortcuts: AppShortcutsProvider {
             intent: ShowTodayScheduleIntent(),
             phrases: [
                 "Show today's schedule in \(.applicationName)",
-                "What's on my timeline in \(.applicationName)"
+                "What's left today in \(.applicationName)"
             ],
-            shortTitle: "Today's Schedule",
+            shortTitle: "What's Left Today",
             systemImageName: "calendar.day.timeline.left"
         )
         AppShortcut(
             intent: OpenNewTimelineTaskIntent(),
             phrases: [
                 "Add a task in \(.applicationName)",
-                "Schedule a block in \(.applicationName)"
+                "Plan a task in \(.applicationName)"
             ],
-            shortTitle: "New Timeline Task",
+            shortTitle: "Add Task",
             systemImageName: "plus.circle.fill"
         )
         AppShortcut(
@@ -183,7 +183,7 @@ struct PlannerShortcuts: AppShortcutsProvider {
                 "Add an inbox task in \(.applicationName)",
                 "Capture a task in \(.applicationName)"
             ],
-            shortTitle: "New Inbox Task",
+            shortTitle: "Add to Inbox",
             systemImageName: "tray.and.arrow.down.fill"
         )
         AppShortcut(

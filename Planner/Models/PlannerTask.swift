@@ -48,7 +48,7 @@ nonisolated enum EnergyImpact: String, CaseIterable, Codable, Identifiable, Send
     var menuLabel: String {
         switch self {
         case .neutral: displayName
-        default: "\(displayName) · \(hourlyDelta < 0 ? "+" : "−")\(Int(abs(hourlyDelta))) per hour"
+        default: "\(displayName), \(hourlyDelta < 0 ? "+" : "−")\(Int(abs(hourlyDelta))) per hour"
         }
     }
 
@@ -375,16 +375,16 @@ nonisolated enum DayKeyFormatter {
         return "\(start)–\(end) (\(formatDuration(minutes: durationMinutes)))"
     }
 
+    /// A length the way the system writes one in the phone's language: "15 min", "1 hr, 30 min".
     static func formatDuration(minutes: Int) -> String {
-        let total = max(1, minutes)
-        let hours = total / 60
-        let mins = total % 60
-        if hours > 0 && mins > 0 {
-            return "\(hours)h \(mins)m"
-        } else if hours > 0 {
-            return "\(hours)h"
-        } else {
-            return "\(mins)m"
-        }
+        Duration.seconds(max(1, minutes) * 60)
+            .formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+    }
+
+    /// A day with its month, and the year only when it is not this year: "18 Dec", "3 Jan 2025".
+    static func shortDate(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        let style = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        return date.formatted(sameYear ? style : style.year())
     }
 }

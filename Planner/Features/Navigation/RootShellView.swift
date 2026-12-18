@@ -264,7 +264,7 @@ struct RootShellView: View {
         }
         .background {
             Group {
-                Button("New Timeline Task") {
+                Button("Add Task") {
                     AudioHapticEngine.shared.playSelectionTick()
                     selectedTab = .timeline
                     editorPresentation = TaskEditorPresentation(
@@ -274,7 +274,7 @@ struct RootShellView: View {
                 }
                 .keyboardShortcut("n", modifiers: .command)
 
-                Button("New Inbox Task") {
+                Button("Add Task to Inbox") {
                     AudioHapticEngine.shared.playSelectionTick()
                     editorPresentation = TaskEditorPresentation(prefilledInbox: true)
                 }
@@ -1002,7 +1002,7 @@ struct RootShellView: View {
                 }
         )
         .accessibilityLabel("Add task")
-        .accessibilityHint("Or press and drag onto your timeline.")
+        .accessibilityHint("Or hold and drag it onto the day.")
     }
 
 
@@ -1073,7 +1073,7 @@ struct RootShellView: View {
                     wakeMinute: window.wake,
                     sleepMinute: window.sleep
                 )
-                let note = outside == .wake ? ", before wake-up" : (outside == .sleep ? ", after bedtime" : "")
+                let note = outside == .wake ? ", before Wake Up" : (outside == .sleep ? ", after bedtime" : "")
                 // Dropped on the day on screen. A repeating task (an all-day chip) changes on this
                 // day only; an Inbox task takes this day.
                 TaskQuickActions.change(

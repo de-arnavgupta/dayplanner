@@ -57,8 +57,8 @@ final class NotificationScheduler {
             comps.hour = morningHour
             comps.minute = morningMinute
             let content = UNMutableNotificationContent()
-            content.title = "Good morning — shape your day"
-            content.body = "Open your visual timeline to place today's tasks."
+            content.title = "Plan today"
+            content.body = "Open Today to give your tasks a time."
             content.sound = .default
             let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
             try? await center.add(UNNotificationRequest(identifier: "planner-morning-planning", content: content, trigger: trigger))
@@ -128,8 +128,8 @@ final class NotificationScheduler {
                         when: comps,
                         title: isEnd ? "Time's up: \(block.title)" : block.title,
                         body: isEnd
-                            ? "Tap to check it off or adjust your timeline."
-                            : (offset == 0 ? "Starting now (\(DayKeyFormatter.formatDuration(minutes: block.durationMinutes)))" : "Starts in \(abs(offset)) min"),
+                            ? "Open Today to tick it off or move it."
+                            : (offset == 0 ? "Starts now, for \(DayKeyFormatter.formatDuration(minutes: block.durationMinutes))" : "Starts in \(abs(offset)) min"),
                         isStart: offset == 0
                     ))
                 }

@@ -59,13 +59,10 @@ enum WidgetTheme {
         return date.formatted(date: .omitted, time: .shortened)
     }
 
+    /// Written as the app writes it, by the system: "15 min", "1 hr, 30 min".
     static func formatDuration(minutes: Int) -> String {
-        let total = max(1, minutes)
-        let hours = total / 60
-        let mins = total % 60
-        if hours > 0 && mins > 0 { return "\(hours)h \(mins)m" }
-        if hours > 0 { return "\(hours)h" }
-        return "\(mins)m"
+        Duration.seconds(max(1, minutes) * 60)
+            .formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
     }
 }
 

@@ -9,9 +9,9 @@ enum RecurringDeleteScope: CaseIterable {
 
     var title: String {
         switch self {
-        case .thisOccurrence: "Delete This Occurrence Only"
-        case .futureOccurrences: "Delete All Future Occurrences"
-        case .entireSeries: "Delete Entire Series"
+        case .thisOccurrence: "Delete This One"
+        case .futureOccurrences: "Delete This and Later Ones"
+        case .entireSeries: "Delete All"
         }
     }
 }
@@ -59,7 +59,7 @@ private struct RecurringDeleteDialog: ViewModifier {
 
     func body(content: Content) -> some View {
         content.confirmationDialog(
-            "Delete Recurring Task",
+            "Delete Repeating Task",
             isPresented: $isPresented,
             titleVisibility: .visible
         ) {

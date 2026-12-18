@@ -57,7 +57,7 @@ struct CatchUpSheetView: View {
                                 }
                         )
 
-                    Text("Swipe right for \(targetDayName) · Swipe left for Inbox")
+                    Text("Swipe right for \(targetDayName), left for Inbox")
                         .plannerText(.caption)
                         .foregroundStyle(PlannerTheme.inkSecondary)
 
@@ -75,14 +75,14 @@ struct CatchUpSheetView: View {
                             actionButton(title: "To Inbox", icon: "tray.and.arrow.down.fill", color: TaskPaletteColor.sky.baseColor) {
                                 flyOff(.left) { moveToInbox(current) }
                             }
-                            actionButton(title: "Pick Day", icon: "calendar.badge.plus", color: TaskPaletteColor.lavender.baseColor) {
+                            actionButton(title: "Other Day", icon: "calendar.badge.plus", color: TaskPaletteColor.lavender.baseColor) {
                                 showDatePicker = true
                             }
                         }
                         Button(role: .destructive) {
                             pendingDeleteTask = current
                         } label: {
-                            Text("Let It Go (Delete)")
+                            Text("Delete")
                                 .plannerText(.subheadline, weight: .semibold)
                                 .foregroundStyle(PlannerTheme.destructiveRed)
                                 .padding(.vertical, 8)
@@ -113,19 +113,19 @@ struct CatchUpSheetView: View {
                     }
                 } else {
                     Spacer()
-                    Image(systemName: "sparkles")
+                    Image(systemName: "checkmark.circle")
                         .font(.system(size: 52))
                         .foregroundStyle(accent)
-                    Text("All caught up!")
+                    Text("All caught up")
                         .plannerText(.title2, weight: .bold)
                         .foregroundStyle(PlannerTheme.inkPrimary)
-                    Text("Every missed block has found a home. Enjoy your fresh slate.")
+                    Text("Nothing from earlier days is left to plan.")
                         .plannerText(.subheadline)
                         .foregroundStyle(PlannerTheme.inkSecondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 32)
                     Spacer()
-                    Button("Back to Timeline") {
+                    Button("Back to Today") {
                         dismiss()
                     }
                     .plannerText(.headline, weight: .semibold)
@@ -186,7 +186,7 @@ struct CatchUpSheetView: View {
                 .multilineTextAlignment(.center)
 
             if let dayKey = task.dayKey, let oldDate = DayKeyFormatter.date(from: dayKey) {
-                Text("Planned for \(oldDate.formatted(date: .abbreviated, time: .omitted)) · \(DayKeyFormatter.formatDuration(minutes: task.durationMinutes))")
+                Text("Planned for \(DayKeyFormatter.shortDate(oldDate)), \(DayKeyFormatter.formatDuration(minutes: task.durationMinutes))")
                     .plannerText(.subheadline, monospacedDigits: true)
                     .foregroundStyle(PlannerTheme.inkSecondary)
             }

@@ -192,7 +192,7 @@ enum BackupExportService {
             for format in ["yyyy-MM-dd-HHmmss", "yyyy-MM-dd-HHmm"] {
                 parser.dateFormat = format
                 if let date = parser.date(from: stamp) {
-                    return "Saved before restore · \(date.formatted(date: .abbreviated, time: .shortened))"
+                    return "Saved before restore, \(date.formatted(date: .abbreviated, time: .shortened))"
                 }
             }
         } else if let prefix = [dailyBackupPrefix, legacyDailyPrefix].first(where: name.hasPrefix) {

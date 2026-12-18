@@ -34,7 +34,7 @@ struct InboxPlanSheet: View {
                         Text("Length: \(DayKeyFormatter.formatDuration(minutes: durationMinutes))")
                     }
                 } footer: {
-                    Text("The task moves from the Inbox to that day's timeline.")
+                    Text("The task moves from Inbox to that day.")
                 }
             }
             .scrollContentBackground(.hidden)

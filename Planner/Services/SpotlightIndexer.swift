@@ -67,7 +67,7 @@ enum SpotlightIndexer {
         if !task.notes.isEmpty {
             subtitleParts.append(task.notes)
         }
-        attrs.contentDescription = subtitleParts.joined(separator: " · ")
+        attrs.contentDescription = subtitleParts.joined(separator: ", ")
 
         return CSSearchableItem(
             uniqueIdentifier: task.id.uuidString,
