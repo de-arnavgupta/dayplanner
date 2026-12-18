@@ -195,20 +195,6 @@ struct DayDialDayView: View {
             case .today: return nowSecond >= block.startMinute * 60 ? .done : .upcoming
             }
         }
-        // Neither is a calendar event: it is over once its time has passed, never missed.
-        if block.isExternal {
-            switch relation {
-            case .past: return .done
-            case .future: return .upcoming
-            case .today:
-                let now = Double(nowSecond) / 60
-                let start = Double(block.startMinute)
-                let length = Double(max(1, block.durationMinutes))
-                if now >= start + length { return .done }
-                if now > start { return .running(fraction: (now - start) / length) }
-                return .upcoming
-            }
-        }
         if block.isCompleted { return .done }
         switch relation {
         case .past: return .missed
@@ -233,7 +219,7 @@ struct DayDialDayView: View {
     ) -> some View {
         // Everything in the list beneath is on the circle. Wake Up and Bedtime are pills like any
         // other, at the two ends of the bright part of the line, but they are not counted as tasks.
-        let tasks = blocks.filter { !$0.isBookendAnchor && !$0.isExternal }
+        let tasks = blocks.filter { !$0.isBookendAnchor }
         // Calendar events are pills like tasks, and are glided like them.
         let pills = blocks.map { block in
             let style = TaskColorStyle(token: block.colorToken)
@@ -401,8 +387,8 @@ struct DayDialDayView: View {
         let nowMinute = nowSecond / 60
         let isRunning = relation == .today && !block.isCompleted
             && block.startMinute <= nowMinute && nowMinute < block.startMinute + block.durationMinutes
-        // Only the app's own tasks are ticked: a calendar event is over when its time has passed.
-        let canTick = !block.isBookendAnchor && !block.isExternal
+        // Every task is ticked, calendar events too; only Wake Up and Bedtime, which mark the day's ends, are not.
+        let canTick = !block.isBookendAnchor
         // Everything but Wake Up and Bedtime is moved, duplicated and deleted alike.
         let canMove = !block.isBookendAnchor
         // Wake Up and Bedtime mark the day's ends: they are never struck through.

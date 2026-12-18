@@ -69,8 +69,6 @@ struct WeekCirclesView: View {
         let tasks: Int
         let done: Int
         let allDay: Int
-        /// Calendar events with a time: on the circle, but not tasks to tick.
-        var events = 0
         var id: Date { day }
     }
 
@@ -86,7 +84,7 @@ struct WeekCirclesView: View {
             fallbackWake: preferences.wakeMinuteOfDay,
             fallbackSleep: preferences.sleepMinuteOfDay
         )
-        let tasks = blocks.filter { !$0.isBookendAnchor && !$0.isExternal }
+        let tasks = blocks.filter { !$0.isBookendAnchor }
         let allDay = allTasks.filter { $0.isAllDay && !$0.isHiddenLocally && $0.occurs(on: day, calendar: calendar) }.count
         return DaySummary(
             day: day,
@@ -94,8 +92,7 @@ struct WeekCirclesView: View {
             window: window,
             tasks: tasks.count,
             done: tasks.filter(\.isCompleted).count,
-            allDay: allDay,
-            events: blocks.filter(\.isExternal).count
+            allDay: allDay
         )
     }
 
@@ -165,7 +162,6 @@ struct WeekCirclesView: View {
         if day.tasks > 0 {
             parts.append(day.done > 0 ? "\(day.done) of \(day.tasks) done" : day.tasks == 1 ? "1 task" : "\(day.tasks) tasks")
         }
-        if day.events > 0 { parts.append(day.events == 1 ? "1 event" : "\(day.events) events") }
         if day.allDay > 0 { parts.append("\(day.allDay) all-day") }
         return parts.isEmpty ? "Nothing planned" : parts.joined(separator: ", ")
     }
