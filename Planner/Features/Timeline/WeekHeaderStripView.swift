@@ -37,7 +37,11 @@ struct WeekHeaderStripView: View {
         .background(PlannerTheme.paperCanvas)
         // The strip is rebuilt when coming back from the week or month view; start it on the
         // selected day's week, not this week.
-        .onAppear { syncWeekOffset(to: selectedDate) }
+        .onAppear {
+            syncWeekOffset(to: selectedDate)
+            dragCoordinator.isDayStripShowing = true
+        }
+        .onDisappear { dragCoordinator.isDayStripShowing = false }
         .onChange(of: selectedDate) { _, newDate in syncWeekOffset(to: newDate) }
     }
 
@@ -123,8 +127,6 @@ struct WeekHeaderStripView: View {
                         dragCoordinator.dayChipFrames[dayKey] = newFrame
                     }
                 }
-                // A week paged away is no drop target; don't leave its frames for the drag to search.
-                .onDisappear { dragCoordinator.dayChipFrames[dayKey] = nil }
                 .contextMenu {
                     Button {
                         onOpenCatchUp()

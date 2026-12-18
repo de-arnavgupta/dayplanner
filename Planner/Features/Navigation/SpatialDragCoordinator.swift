@@ -97,7 +97,12 @@ final class SpatialDragCoordinator {
     var isHoveringInboxTab = false
     /// An Inbox drag is resting on the Today tab, about to open Today.
     var isHoveringTimelineTab = false
+    /// Where each day of the week strip was last seen. Kept when a week pages away: its frames are
+    /// then off screen, so no drop can land on them. Clearing them as a week left the screen also
+    /// cleared them for good when it came back at the same place, since nothing had moved (B10).
     var dayChipFrames: [String: CGRect] = [:]
+    /// The strip is on screen (Today is open), so its days are drop targets.
+    var isDayStripShowing = false
     /// Where the day dial is on screen, and how its circle is stretched as it rests, so a task
     /// carried onto it (the +, or an Inbox task) lands at the time under the finger. Read only
     /// while a drag is aimed, so they change nothing on screen when set.
@@ -446,7 +451,7 @@ final class SpatialDragCoordinator {
         }
         clearInboxHover()
 
-        if let (dayKey, _) = dayChipFrames.first(where: { $0.value.insetBy(dx: -4, dy: -6).contains(dragLocation) }) {
+        if isDayStripShowing, let (dayKey, _) = dayChipFrames.first(where: { $0.value.insetBy(dx: -4, dy: -6).contains(dragLocation) }) {
             currentTarget = .dayChip(dayKey: dayKey)
             continuousTimelineY = nil
             autoScrollVelocity = 0
