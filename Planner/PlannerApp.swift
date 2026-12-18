@@ -18,10 +18,11 @@ struct PlannerApp: App {
         // -demoDialGallery: every made-up day the dial is tested on, each on a small dial.
         // -demoNow: any sample day, plus two tasks under way at this moment, sharing their time.
         // -demoCalendar: any sample day, plus made-up calendar events, one under way now.
+        // -demoGuide: the guide's practice page on its own, to try the glide with it.
         // -demoOnboarding: a first launch, every time. Nothing is kept: the tasks are in memory and
         // the settings go to a scratch store (see AppPreferences), so the real ones are untouched.
         let arguments = ProcessInfo.processInfo.arguments
-        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay", "-demoStacked", "-demoDialGallery", "-demoNow", "-demoCalendar"]
+        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay", "-demoStacked", "-demoDialGallery", "-demoNow", "-demoCalendar", "-demoGuide"]
             .contains { arguments.contains($0) }
         let rehearsal = arguments.contains(AppPreferences.onboardingRehearsalFlag)
         #else
@@ -54,6 +55,8 @@ struct PlannerApp: App {
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-demoDialGallery") {
                     DayDialGallery()
+                } else if ProcessInfo.processInfo.arguments.contains("-demoGuide") {
+                    GuideGlidePractice()
                 } else {
                     shell
                 }
