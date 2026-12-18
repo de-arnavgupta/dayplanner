@@ -1289,18 +1289,31 @@ func olderTasksGetCategories() throws {
     #expect(TaskCategorizing.needingCategory(in: [old, chosen, event]).isEmpty)
 }
 
-@Test("The Inbox plan sheet opens on the next quarter hour")
-func planSheetStartsAhead() {
+@Test("A line typed in the Inbox goes where its day and time say, or waits in the Inbox")
+func inboxCaptureLanding() {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "UTC")!
-    let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9, minute: 7, second: 30))!
-    let next = InboxPlanSheet.nextQuarterHour(after: now, calendar: calendar)
-    #expect(calendar.component(.hour, from: next) == 9)
-    #expect(calendar.component(.minute, from: next) == 15)
-    #expect(calendar.component(.second, from: next) == 0)
-    // On the quarter hour it moves to the next one, so the time is always ahead.
-    let onTheDot = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9, minute: 45))!
-    #expect(calendar.component(.minute, from: InboxPlanSheet.nextQuarterHour(after: onTheDot, calendar: calendar)) == 0)
+    let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 21, minute: 30))!
+    let today = calendar.startOfDay(for: now)
+    let tomorrow = calendar.date(byAdding: .day, value: 1, to: today)!
+
+    let milk = TaskTitleParser.parse("Buy milk tomorrow 5pm", now: now, calendar: calendar)
+    #expect(milk?.cleanedTitle == "Buy milk")
+    #expect(InboxActions.landing(for: milk, now: now, calendar: calendar) == .timed(day: tomorrow, minute: 17 * 60))
+
+    // 18 December 2026 is a Friday, so Saturday is the next day.
+    let gym = TaskTitleParser.parse("Gym saturday 9am", now: now, calendar: calendar)
+    #expect(InboxActions.landing(for: gym, now: now, calendar: calendar) == .timed(day: tomorrow, minute: 9 * 60))
+
+    let call = TaskTitleParser.parse("Call the bank tomorrow", now: now, calendar: calendar)
+    #expect(InboxActions.landing(for: call, now: now, calendar: calendar) == .allDay(tomorrow))
+
+    // A length alone keeps it in the Inbox, with that length.
+    let read = TaskTitleParser.parse("Read chapter 30 min", now: now, calendar: calendar)
+    #expect(read?.durationMinutes == 30)
+    #expect(InboxActions.landing(for: read, now: now, calendar: calendar) == .inbox)
+
+    #expect(InboxActions.landing(for: TaskTitleParser.parse("Plan the trip", now: now, calendar: calendar), now: now, calendar: calendar) == .inbox)
 }
 
 @MainActor

@@ -1,377 +1,605 @@
 import SwiftData
 import SwiftUI
 
+/// How the Inbox is ordered (MED-8.3).
+enum InboxSort: String, CaseIterable, Identifiable {
+    case added, title, length
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .added: "Date Added"
+        case .title: "Title"
+        case .length: "Length"
+        }
+    }
+}
+
+/// Tasks without a time, waiting to be planned (section 8). A system list: a line to type into,
+/// each task with its length and a Plan button, the done ones beneath. Search, Sort and Select
+/// for a long list; every change can be undone.
 struct InboxView: View {
     let onCreateInboxTask: () -> Void
     let onEditTask: (PlannerTask) -> Void
-    /// Long-press + drag on a row: reports the finger in global coordinates. The drag can end on the
-    /// Completed box, the trash, or (after resting on the Now bar) Today.
+    /// Hold and drag on a row: reports the finger in global coordinates, so the task can be rested
+    /// on the Today tab and dropped at a time there.
     let onDragTask: (PlannerTask, CGPoint) -> Void
     let onDragTaskEnded: () -> Void
-    var dragCoordinator: SpatialDragCoordinator? = nil
+    /// Told when choosing several starts and ends, so the bar above the tabs can step aside for
+    /// the selection's own bar.
+    var onSelectingChanged: (Bool) -> Void = { _ in }
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var isCaptureFocused: Bool
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     /// Inbox tasks only (no day), filtered by the store rather than in Swift over every task.
     @Query(
         filter: #Predicate<PlannerTask> { $0.dayKey == nil && !$0.isHiddenLocally },
         sort: \PlannerTask.createdAt,
-        order: .reverse
+        order: .reverse,
+        animation: PlannerMotion.quick
     ) private var inboxTasks: [PlannerTask]
+
+    @AppStorage("inboxSort") private var sort: InboxSort = .added
     @State private var quickCaptureText = ""
-    @State private var pendingDeleteTask: PlannerTask?
-    @State private var isConfirmingClearCompleted = false
-    /// The task whose day-and-time sheet is open.
+    @State private var searchText = ""
+    @State private var editMode: EditMode = .inactive
+    @State private var selection: Set<UUID> = []
+    /// The task whose Plan sheet is open.
     @State private var planningTask: PlannerTask?
-    @Environment(\.colorScheme) private var colorScheme
+    /// Rows just ticked: their circle fills at once, and the row moves to Completed a moment later.
+    @State private var ticked: Set<UUID> = []
+    /// Set for a moment after a line is added: the list's update takes the field's focus, and this
+    /// hands it straight back so the keyboard stays for the next line.
+    @State private var keepTyping = false
 
-    private var preferences: AppPreferences { .shared }
+    private var isSelecting: Bool { editMode.isEditing }
 
-    private var openTasks: [PlannerTask] { inboxTasks.filter { !$0.isCompleted } }
-    private var completedTasks: [PlannerTask] { inboxTasks.filter(\.isCompleted) }
+    private func matches(_ task: PlannerTask) -> Bool {
+        let query = searchText.trimmingCharacters(in: .whitespaces)
+        return query.isEmpty || task.title.localizedStandardContains(query)
+    }
+
+    private var openTasks: [PlannerTask] {
+        let open = inboxTasks.filter { !$0.isCompleted && matches($0) }
+        switch sort {
+        case .added:
+            return open
+        case .title:
+            return open.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .length:
+            return open.sorted { ($0.durationMinutes, $1.createdAt) < ($1.durationMinutes, $0.createdAt) }
+        }
+    }
+
+    private var completedTasks: [PlannerTask] { inboxTasks.filter { $0.isCompleted && matches($0) } }
+    private var waitingCount: Int { inboxTasks.filter { !$0.isCompleted }.count }
 
     var body: some View {
-        let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
+        let open = openTasks
+        let completed = completedTasks
+        let chosen = inboxTasks.filter { selection.contains($0.id) }
 
         NavigationStack {
-            List {
-                Section {
-                    HStack(spacing: 10) {
-                        Image(systemName: "tray.and.arrow.down.fill")
-                            .foregroundStyle(accent)
-                        TextField("Add a task to Inbox", text: $quickCaptureText)
-                            .focused($isCaptureFocused)
-                            // "Next": the field stays ready for the next idea. An empty Return puts it away.
-                            .submitLabel(.next)
-                            .onSubmit {
-                                if quickCaptureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    isCaptureFocused = false
-                                } else {
-                                    quickAdd()
-                                    isCaptureFocused = true
-                                }
-                            }
-
-                        if !quickCaptureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Button {
-                                quickAdd()
-                            } label: {
-                                Image(systemName: "arrow.up.circle.fill")
-                                    .font(.title3)
-                            }
-                            .tint(accent)
-                        }
-                    }
+            List(selection: $selection) {
+                if !isSelecting && searchText.isEmpty {
+                    Section { captureRow }
                 }
 
                 if inboxTasks.isEmpty {
-                    // Quick capture stays available above; the empty state just explains the Inbox.
                     Section {
                         ContentUnavailableView {
-                            Label("Nothing waiting", systemImage: "tray")
+                            Label("Nothing Waiting", systemImage: "tray")
                         } description: {
-                            Text("Tasks without a day wait here. Hold one and drag it onto Today to give it a time.")
+                            Text("Tasks without a time wait here until you plan them. Type one above, or tap +.")
                         }
                         .listRowBackground(Color.clear)
+                    }
+                } else if open.isEmpty && completed.isEmpty {
+                    Section {
+                        ContentUnavailableView.search(text: searchText)
+                            .listRowBackground(Color.clear)
                     }
                 }
 
                 // An empty section still leaves its header's gap, so leave it out.
-                if !openTasks.isEmpty {
+                if !open.isEmpty {
                     Section {
-                        ForEach(openTasks) { task in
-                            inboxRow(task)
+                        ForEach(open) { task in
+                            row(task)
+                                .tag(task.id)
                         }
-                    } header: {
-                        Text("Unscheduled")
                     } footer: {
-                        // Neither way of planning a task is visible on the row itself.
-                        Text("To plan a task, tap its calendar button, swipe it left for today, or hold it and rest it on the Today tab.")
+                        if !isSelecting && searchText.isEmpty {
+                            // The one way of planning that the row cannot show.
+                            Text("Plan finds the next free time. You can also hold a task and drag it onto Today.")
+                        }
                     }
                 }
 
-                // The drop box is for a drag in progress; with nothing completed and no drag it is
-                // only an empty frame.
-                if !completedTasks.isEmpty || dragCoordinator?.isDraggingFromInbox == true {
-                    completedSection(accent: accent)
+                if !completed.isEmpty {
+                    Section("Completed") {
+                        ForEach(completed) { task in
+                            row(task)
+                                .tag(task.id)
+                        }
+                    }
                 }
             }
             .listStyle(.insetGrouped)
+            .environment(\.editMode, $editMode)
             // Swipe the list down to put the keyboard away.
             .scrollDismissesKeyboard(.interactively)
-            .animation(reduceMotion ? nil : PlannerMotion.quick, value: completedTasks.map(\.id))
-            .animation(reduceMotion ? nil : PlannerMotion.quick, value: openTasks.map(\.id))
             // Same warm canvas as the timeline so tabs don't jump between backgrounds.
             .scrollContentBackground(.hidden)
             .background(PlannerTheme.paperCanvas)
-            .navigationTitle("Inbox")
-            .sheet(item: $planningTask) { task in
-                InboxPlanSheet(task: task)
-                    .plannerSheetTint()
-                    .presentationDetents([.height(330), .large])
-                    .presentationCornerRadius(28)
-            }
-            .confirmationDialog(
-                "Delete this task?",
-                isPresented: Binding(
-                    get: { pendingDeleteTask != nil },
-                    set: { if !$0 { pendingDeleteTask = nil } }
-                ),
-                titleVisibility: .visible,
-                presenting: pendingDeleteTask
-            ) { task in
-                Button("Delete Task", role: .destructive) {
-                    UndoCenter.shared.record("Deleted \(task.title)", before: [task])
-                    modelContext.delete(task)
-                    try? modelContext.save()
-                    AudioHapticEngine.shared.playDeleteFeedback()
-                    pendingDeleteTask = nil
-                }
-                Button("Cancel", role: .cancel) { pendingDeleteTask = nil }
-            } message: { task in
-                Text("\"\(task.title)\" will be removed.")
-            }
-
-            .toolbar {
-                // The + in the top bar, as on Today and Week: here it adds to the Inbox.
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        onCreateInboxTask()
-                    } label: {
-                        Label("Add Task", systemImage: "plus")
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Completed box
-
-    /// Shown while an Inbox task is being dragged or once something is completed: a box to drop a
-    /// task on to mark it done, then the completed tasks (struck through; tap the circle to bring one
-    /// back), with Clear in the header.
-    @ViewBuilder
-    private func completedSection(accent: Color) -> some View {
-        let isDragging = dragCoordinator?.isDraggingFromInbox == true
-            && dragCoordinator?.isTimelineRevealedForInboxDrag == false
-        let isTargeted = dragCoordinator?.currentTarget == .completeInboxTask
-        Section {
-            HStack(spacing: 10) {
-                Image(systemName: isTargeted ? "checkmark.circle.fill" : "checkmark.circle")
-                    .font(.title3)
-                    .foregroundStyle(isTargeted || isDragging ? PlannerTheme.energyRecharge : Color(uiColor: .tertiaryLabel))
-                    .symbolEffect(.bounce, value: isTargeted)
-                Text(isTargeted ? "Release to complete" : (isDragging ? "Drop here to complete" : "Drag a task here to complete it"))
-                    .font(.subheadline.weight(isDragging ? .semibold : .regular))
-                    .foregroundStyle(isDragging ? PlannerTheme.inkPrimary : PlannerTheme.inkSecondary)
-                Spacer()
-            }
-            .frame(minHeight: 44)
-            .padding(.horizontal, 12)
-            .background {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(PlannerTheme.energyRecharge.opacity(isTargeted ? 0.18 : (isDragging ? 0.08 : 0)))
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(
-                        isTargeted || isDragging ? PlannerTheme.energyRecharge.opacity(0.8) : PlannerTheme.spineLine,
-                        style: StrokeStyle(lineWidth: 1.5, dash: isTargeted ? [] : [5, 4])
-                    )
-            }
-            .scaleEffect(isTargeted && !reduceMotion ? 1.02 : 1)
-            .animation(reduceMotion ? nil : PlannerMotion.quick, value: isTargeted)
-            .animation(reduceMotion ? nil : PlannerMotion.quick, value: isDragging)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                dragCoordinator?.inboxCompleteFrame = frame
-            }
-            .onDisappear { dragCoordinator?.inboxCompleteFrame = .zero }
-            .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
-            .accessibilityElement(children: .combine)
-            .accessibilityHint("Drag an Inbox task here, or swipe right on a task, to complete it.")
-
-            ForEach(completedTasks) { task in
-                inboxRow(task)
-            }
-        } header: {
-            HStack {
-                Text("Completed")
-                Spacer()
-                if !completedTasks.isEmpty {
-                    Button("Delete") { isConfirmingClearCompleted = true }
-                        .font(.subheadline.weight(.semibold))
-                        .textCase(nil)
-                        .tint(accent.readable())
-                        .accessibilityLabel("Delete completed tasks")
-                        // Attached here so on iPad and iOS 26 the dialog points at Delete.
-                        .confirmationDialog(
-                            completedTasks.count == 1
-                                ? "Delete 1 completed task?"
-                                : "Delete \(completedTasks.count) completed tasks?",
-                            isPresented: $isConfirmingClearCompleted,
-                            titleVisibility: .visible
-                        ) {
-                            Button(completedTasks.count == 1 ? "Delete Task" : "Delete Tasks", role: .destructive) {
-                                clearCompleted()
+            .searchable(text: $searchText, prompt: "Search Inbox")
+            .navigationTitle(isSelecting && !chosen.isEmpty ? "\(chosen.count) Selected" : "Inbox")
+            // Always a line, so the title never changes height under the search field.
+            .inboxSubtitle(waitingCount == 0 ? "None waiting" : "\(waitingCount) waiting")
+            // While choosing several, the actions take the tab bar's place, as in Mail and Photos.
+            .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
+            .toolbar { toolbar(chosen) }
+            // While typing, the keyboard covers the bar where Undo usually shows, so it shows here,
+            // above the keys: a line that went to another day says so where it was typed (OBS-8.2).
+            // While choosing several, that bar is put away, and Undo shows above the selection's bar.
+            .safeAreaInset(edge: .bottom) {
+                if isCaptureFocused || isSelecting, let entry = UndoCenter.shared.entry {
+                    UndoToast(
+                        entry: entry,
+                        onUndo: {
+                            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+                                UndoCenter.shared.undo(in: modelContext)
                             }
-                            Button("Cancel", role: .cancel) {}
-                        } message: {
-                            Text("You can undo this right after.")
+                            AudioHapticEngine.shared.playSelectionTick()
+                        },
+                        onExpire: {
+                            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+                                UndoCenter.shared.dismiss(entry.id)
+                            }
                         }
+                    )
+                    .padding(.bottom, 8)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .onChange(of: isSelecting) { _, selecting in
+                onSelectingChanged(selecting)
+            }
+            .onChange(of: open.isEmpty && completed.isEmpty) { _, nothing in
+                if nothing { editMode = .inactive }
+            }
+            // Planning is done with the line: the keyboard should not come back when the sheet goes.
+            .onChange(of: planningTask) { _, task in
+                if task != nil { isCaptureFocused = false }
+            }
+            .sheet(item: $planningTask) { task in
+                PickTimeSheet(title: task.title, startingAt: planStart(for: task), pickTime: true, purpose: .plan) { day, minute in
+                    PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+                        InboxActions.plan(task, day: day, minute: minute, in: modelContext)
+                    }
                 }
             }
         }
     }
 
-    private func clearCompleted() {
-        let tasks = completedTasks
-        guard !tasks.isEmpty else { return }
-        UndoCenter.shared.record(
-            tasks.count == 1 ? "Deleted \(tasks[0].title)" : "Deleted \(tasks.count) completed tasks",
-            before: tasks
-        )
-        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
-            tasks.forEach(modelContext.delete)
-            try? modelContext.save()
+    // MARK: Toolbar
+
+    @ToolbarContentBuilder
+    private func toolbar(_ chosen: [PlannerTask]) -> some ToolbarContent {
+        if isSelecting {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Done") { setSelecting(false) }
+                    .fontWeight(.semibold)
+            }
+            ToolbarItemGroup(placement: .bottomBar) {
+                selectionBar(chosen)
+            }
+        } else {
+            // The + in the top bar, as on Today and Week: here it adds to the Inbox.
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    onCreateInboxTask()
+                } label: {
+                    Label("Add Task", systemImage: "plus")
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Select", systemImage: "checkmark.circle") { setSelecting(true) }
+                        .disabled(inboxTasks.isEmpty)
+                    Picker(selection: $sort) {
+                        ForEach(InboxSort.allCases) { Text($0.name).tag($0) }
+                    } label: {
+                        Label("Sort By", systemImage: "arrow.up.arrow.down")
+                    }
+                    .pickerStyle(.menu)
+                    Divider()
+                    let done = inboxTasks.filter(\.isCompleted)
+                    Button("Delete Completed", systemImage: "trash", role: .destructive) {
+                        PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+                            InboxActions.delete(done, completed: true, in: modelContext)
+                        }
+                    }
+                    .disabled(done.isEmpty)
+                } label: {
+                    Label("More", systemImage: "ellipsis")
+                }
+            }
         }
-        AudioHapticEngine.shared.playDeleteFeedback()
     }
 
-    // MARK: - Row
+    /// Done, Plan (Today, Tomorrow) and Delete for every task chosen.
+    @ViewBuilder
+    private func selectionBar(_ chosen: [PlannerTask]) -> some View {
+        Button("Mark Done", systemImage: "checkmark.circle") {
+            act { InboxActions.setDone(true, chosen, in: modelContext) }
+        }
+        .disabled(chosen.isEmpty || chosen.allSatisfy(\.isCompleted))
 
-    private func inboxRow(_ task: PlannerTask) -> some View {
+        Spacer()
+
+        Menu {
+            Button("Today", systemImage: "clock") { act { plan(chosen, daysFromToday: 0) } }
+            Button("Tomorrow", systemImage: "arrow.right") { act { plan(chosen, daysFromToday: 1) } }
+        } label: {
+            Label("Plan", systemImage: "calendar.badge.plus")
+        }
+        .disabled(chosen.filter { !$0.isCompleted }.isEmpty)
+
+        Spacer()
+
+        Button("Delete", systemImage: "trash", role: .destructive) {
+            act { InboxActions.delete(chosen, in: modelContext) }
+        }
+        .disabled(chosen.isEmpty)
+    }
+
+    private func setSelecting(_ on: Bool) {
+        isCaptureFocused = false
+        withAnimation(reduceMotion ? nil : PlannerMotion.quick) {
+            editMode = on ? .active : .inactive
+            selection = []
+        }
+    }
+
+    private func act(_ change: () -> Void) {
+        PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+            change()
+            selection = []
+        }
+    }
+
+    // MARK: Capture
+
+    /// The line to type into. A day or a time typed in it is read, as in the add sheet, and shown
+    /// beneath before Return, so where the task will go is never a surprise (MED-8.1).
+    private var captureRow: some View {
+        let accent = TaskColorStyle(token: AppPreferences.shared.defaultColorToken).badgeColor
+        let parse = TaskTitleParser.parse(quickCaptureText)
+        let landing = InboxActions.landing(for: parse)
+        let hasText = !quickCaptureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Image(systemName: "tray.and.arrow.down.fill")
+                    .foregroundStyle(accent)
+                    .accessibilityHidden(true)
+                // Several lines, so Return arrives as a new line and the keyboard stays up for the
+                // next idea; a one-line field would put it away and bring it back each time.
+                TextField("Add a task to Inbox", text: $quickCaptureText, axis: .vertical)
+                    .lineLimit(1...4)
+                    .focused($isCaptureFocused)
+                    .submitLabel(.next)
+                    .onChange(of: quickCaptureText) { _, typed in
+                        takeLines(typed)
+                    }
+                    .onChange(of: isCaptureFocused) { _, focused in
+                        if !focused && keepTyping { isCaptureFocused = true }
+                    }
+
+                if hasText {
+                    Button(action: quickAdd) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.title3)
+                    }
+                    .tint(accent)
+                    .accessibilityLabel("Add")
+                }
+            }
+
+            // A plain stack, not a Label: in a list a Label sets its icon in a wide column of its own.
+            if hasText, let words = landing.words {
+                HStack(spacing: 5) {
+                    Image(systemName: "calendar")
+                    Text("Goes to \(words)")
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(accent.readable())
+                .padding(.leading, 30)
+                .transition(.opacity)
+            } else if hasText, let length = parse?.durationMinutes {
+                HStack(spacing: 5) {
+                    Image(systemName: "timer")
+                    Text(DayKeyFormatter.formatDuration(minutes: length))
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(PlannerTheme.inkSecondary)
+                .padding(.leading, 30)
+                .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : PlannerMotion.quick, value: landing)
+    }
+
+    /// Return adds the line and leaves the field ready; an empty Return puts the keyboard away. A
+    /// pasted list adds a task for each of its lines.
+    private func takeLines(_ typed: String) {
+        guard typed.contains(where: \.isNewline) else { return }
+        var lines = typed.components(separatedBy: .newlines)
+        let rest = lines.removeLast()
+        let complete = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        quickCaptureText = rest
+        if complete.isEmpty {
+            if rest.trimmingCharacters(in: .whitespaces).isEmpty { isCaptureFocused = false }
+            return
+        }
+        keepTyping = true
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+            for line in complete { InboxActions.capture(line, in: modelContext) }
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            keepTyping = false
+        }
+    }
+
+    private func quickAdd() {
+        let line = quickCaptureText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return }
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+            InboxActions.capture(line, in: modelContext)
+        }
+        quickCaptureText = ""
+    }
+
+    // MARK: Rows
+
+    @ViewBuilder
+    private func row(_ task: PlannerTask) -> some View {
+        if isSelecting {
+            // Choosing: a tap picks the row, so nothing inside it answers a touch.
+            rowContent(task)
+        } else {
+            // The row is a button, so the list highlights it on touch like any other row.
+            Button { onEditTask(task) } label: {
+                rowContent(task)
+                    .contentShape(Rectangle())
+            }
+            .gesture(LongPressDragRecognizer(
+                onDragChanged: { location in onDragTask(task, location) },
+                onDragEnded: onDragTaskEnded
+            ))
+            .accessibilityActions {
+                if !task.isCompleted {
+                    Button("Plan for Today") { planToday(task) }
+                    Button("Plan…") { planningTask = task }
+                }
+                Button(task.isCompleted ? "Mark incomplete" : "Mark complete") { tick(task) }
+                Button("Delete") { delete(task) }
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                if task.isCompleted {
+                    Button {
+                        tick(task)
+                    } label: {
+                        Label("Not Done", systemImage: "arrow.uturn.backward")
+                    }
+                    .tint(TaskPaletteColor.sky.baseColor.fillUnderWhite)
+                } else {
+                    Button {
+                        planToday(task)
+                    } label: {
+                        Label("Today", systemImage: "calendar")
+                    }
+                    .tint(Color.plannerAppTint.fillUnderWhite)
+
+                    Button {
+                        tick(task)
+                    } label: {
+                        Label("Done", systemImage: "checkmark")
+                    }
+                    // Swipe buttons have white labels: colours deepened until they read.
+                    .tint(TaskColorStyle(token: task.colorToken).badgeColor.fillUnderWhite)
+                }
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                // Deleted at once, with Undo, and red whatever the app's colour (B33).
+                Button(role: .destructive) {
+                    delete(task)
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+                .tint(.red)
+            }
+        }
+    }
+
+    /// Icon, title with its length, then Plan and the tick.
+    private func rowContent(_ task: PlannerTask) -> some View {
         let style = TaskColorStyle(token: task.colorToken)
-        // The row is a button, so the list highlights it on touch like any other row.
-        return Button { onEditTask(task) } label: {
-            HStack(spacing: 12) {
-                // The pill the task will have on the timeline's spine.
-                Image(systemName: task.iconName)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
-                    .frame(width: 30, height: 40)
-                    .background(style.badgeColor.opacity(task.isCompleted ? 0.5 : 1), in: .capsule)
+        let isDone = task.isCompleted || ticked.contains(task.id)
+        let steps = task.subtasks.count
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(task.title)
-                        .font(.body.weight(.medium))
-                        // Explicit ink: inside a button, .primary would take the tint.
-                        .foregroundStyle(task.isCompleted ? PlannerTheme.inkSecondary : PlannerTheme.inkPrimary)
-                        .strikethrough(task.isCompleted)
+        return HStack(spacing: 12) {
+            // The pill the task will have on the dial.
+            Image(systemName: task.iconName)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
+                .frame(width: 30, height: 40)
+                .background(style.badgeColor.opacity(task.isCompleted ? 0.5 : 1), in: .capsule)
+                .accessibilityHidden(true)
 
-                    if !task.sortedSubtasks.isEmpty {
-                        Text("^[\(task.sortedSubtasks.count) subtask](inflect: true)")
-                            .font(.caption)
-                            .foregroundStyle(PlannerTheme.inkSecondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(task.title)
+                    .font(.body.weight(.medium))
+                    // Explicit ink: inside a button, .primary would take the tint.
+                    .foregroundStyle(isDone ? PlannerTheme.inkSecondary : PlannerTheme.inkPrimary)
+                    .strikethrough(task.isCompleted)
+
+                HStack(spacing: 6) {
+                    if task.isCompleted || isSelecting {
+                        Text(DayKeyFormatter.formatDuration(minutes: task.durationMinutes))
+                    } else {
+                        lengthChip(task)
+                    }
+                    if steps > 0 {
+                        Text("^[\(steps) step](inflect: true)")
                     }
                 }
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(PlannerTheme.inkSecondary)
+            }
 
-                Spacer()
+            Spacer(minLength: 0)
 
+            if !isSelecting {
                 if !task.isCompleted {
-                    Button {
+                    Button("Plan") {
                         AudioHapticEngine.shared.playSelectionTick()
                         planningTask = task
-                    } label: {
-                        Image(systemName: "calendar.badge.plus")
-                            .font(.body)
-                            .foregroundStyle(TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable(against: PlannerTheme.elevatedSurface))
-                            .frame(width: 36, height: 44)
-                            .contentShape(.rect)
                     }
-                    .buttonStyle(.borderless)
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    // The app colour, as Move on a late task: the row's one action.
+                    .tint(Color.plannerAppTint)
+                    .disabled(ticked.contains(task.id))
                     .accessibilityLabel("Plan \(task.title)")
-                    .accessibilityHint("Pick a day and time")
+                    .accessibilityHint("Picks a day and a time")
                 }
 
                 Button {
-                    toggleCompleted(task)
+                    tick(task)
                 } label: {
-                    Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
+                    Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(task.isCompleted ? style.badgeColor : Color(uiColor: .tertiaryLabel))
+                        .foregroundStyle(isDone ? style.badgeColor : Color(uiColor: .tertiaryLabel))
+                        .contentTransition(.symbolEffect(.replace))
                         // 44pt to touch, without making the row taller.
                         .contentShape(.circle.inset(by: -10))
                 }
                 // Borderless keeps it a separate target inside the row's button.
                 .buttonStyle(.borderless)
+                .disabled(ticked.contains(task.id))
                 .accessibilityLabel(task.isCompleted ? "Mark incomplete" : "Mark complete")
             }
-            .contentShape(Rectangle())
-        }
-        .gesture(LongPressDragRecognizer(
-            onDragChanged: { location in onDragTask(task, location) },
-            onDragEnded: onDragTaskEnded
-        ))
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            Button {
-                toggleCompleted(task)
-            } label: {
-                Label(task.isCompleted ? "Undo" : "Done", systemImage: "checkmark")
-            }
-            // Swipe buttons have white labels: colours deepened until they read.
-            .tint(style.badgeColor.fillUnderWhite)
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) {
-                pendingDeleteTask = task
-            } label: {
-                Label("Delete", systemImage: "trash")
-            }
-            // Destructive is red, whatever the app's color.
-            .tint(.red)
-
-            Button {
-                planForToday(task)
-            } label: {
-                Label("Today", systemImage: "calendar")
-            }
-            .tint(TaskPaletteColor.sky.baseColor.fillUnderWhite)
         }
     }
 
-    /// Today, at the first free time from now, so it lands on nothing (B14), with Undo.
-    private func planForToday(_ task: PlannerTask) {
-        let today = Date()
+    /// "30 min ⌃⌄": how long the task takes, so Plan knows how much room to find (MED-8.2).
+    private func lengthChip(_ task: PlannerTask) -> some View {
+        let lengths = Set(InboxActions.lengths + [task.durationMinutes]).sorted()
+        return Menu {
+            Picker("Length", selection: Binding(
+                get: { task.durationMinutes },
+                set: { InboxActions.setLength($0, of: task, in: modelContext) }
+            )) {
+                ForEach(lengths, id: \.self) { minutes in
+                    Text(DayKeyFormatter.formatDuration(minutes: minutes)).tag(minutes)
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(DayKeyFormatter.formatDuration(minutes: task.durationMinutes))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(PlannerTheme.inkSecondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color(uiColor: .tertiarySystemFill), in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Length, \(DayKeyFormatter.formatDuration(minutes: task.durationMinutes))")
+        .accessibilityHint("Changes how long it takes")
+    }
+
+    // MARK: Changes
+
+    /// The circle fills in the task's colour with the haptic at once; a moment later the row moves
+    /// to Completed. A done task comes back at once.
+    private func tick(_ task: PlannerTask) {
+        isCaptureFocused = false
+        guard !task.isCompleted else {
+            PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+                InboxActions.setDone(false, [task], in: modelContext)
+            }
+            return
+        }
+        withAnimation(reduceMotion ? nil : PlannerMotion.crispTap) {
+            _ = ticked.insert(task.id)
+        }
+        AudioHapticEngine.shared.playCompletionFeedback()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+                InboxActions.setDone(true, [task], in: modelContext, feedback: false)
+                ticked.remove(task.id)
+            }
+        }
+    }
+
+    private func delete(_ task: PlannerTask) {
+        PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+            InboxActions.delete([task], in: modelContext)
+        }
+    }
+
+    private func planToday(_ task: PlannerTask) {
+        PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+            plan([task], daysFromToday: 0)
+        }
+    }
+
+    private func plan(_ tasks: [PlannerTask], daysFromToday: Int) {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let day = calendar.date(byAdding: .day, value: daysFromToday, to: today) ?? today
         let everything = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
-        let minute = FreeTime.start(for: task, on: today, among: everything)
-        UndoCenter.shared.record("Planned for today, \(DayKeyFormatter.formatTime(minuteOfDay: minute))", before: [task])
-        task.dayKey = DayKeyFormatter.string(from: today)
-        task.isAllDay = false
-        task.startMinuteOfDay = minute
-        try? modelContext.save()
-        AudioHapticEngine.shared.playSelectionTick()
+        InboxActions.plan(tasks.filter { !$0.isCompleted }, on: day, among: everything, in: modelContext)
     }
 
-    /// The circle and the leading swipe share this: the chime only when a task is done, a tick
-    /// when it is brought back.
-    private func toggleCompleted(_ task: PlannerTask) {
-        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
-            task.isCompleted.toggle()
-            try? modelContext.save()
+    /// Where the Plan sheet opens: today's next free time that fits, or tomorrow's when today is full.
+    private func planStart(for task: PlannerTask) -> Date {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let everything = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
+        if let minute = FreeTime.slot(length: task.durationMinutes, on: today, among: everything, ignoring: task.id) {
+            return calendar.date(byAdding: .minute, value: minute, to: today) ?? today
         }
-        if task.isCompleted {
-            AudioHapticEngine.shared.playCompletionFeedback()
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
+        let minute = FreeTime.start(length: task.durationMinutes, on: tomorrow, among: everything, ignoring: task.id)
+        return calendar.date(byAdding: .minute, value: minute, to: tomorrow) ?? tomorrow
+    }
+}
+
+private extension View {
+    /// "3 waiting" beneath the title, where the system puts a subtitle (MIN-8.6). Not on iOS 18,
+    /// where Today's last line still gives the count.
+    @ViewBuilder
+    func inboxSubtitle(_ text: String) -> some View {
+        if #available(iOS 26.0, *) {
+            navigationSubtitle(text)
         } else {
-            AudioHapticEngine.shared.playSelectionTick()
+            self
         }
-    }
-
-    private func quickAdd() {
-        let trimmed = quickCaptureText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let task = PlannerTask(
-            title: trimmed,
-            iconName: IconSuggestionEngine.suggestSymbol(for: trimmed),
-            dayKey: nil,
-            startMinuteOfDay: nil,
-            durationMinutes: 15,
-            energyImpact: preferences.energyImpact(forNewTaskTitled: trimmed)
-        )
-        modelContext.insert(task)
-        try? modelContext.save()
-        quickCaptureText = ""
-        // Capturing isn't finishing anything: a light tick, not the completion chime.
-        AudioHapticEngine.shared.playSelectionTick()
     }
 }

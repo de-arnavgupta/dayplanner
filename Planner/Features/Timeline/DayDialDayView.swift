@@ -20,6 +20,8 @@ struct DayDialDayView: View {
     var revealTaskID: Binding<UUID?> = .constant(nil)
     /// Opens Unfinished Tasks from the "not done from earlier" row, shown on today only.
     var onOpenUnfinished: (() -> Void)? = nil
+    /// Opens the Inbox tab, from "3 waiting in Inbox" at the end of today.
+    var onOpenInbox: (() -> Void)? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -119,7 +121,7 @@ struct DayDialDayView: View {
                         let earlier = LateTasks.earlier(from: allTasks, before: context.date, calendar: calendar)
                         if !earlier.isEmpty {
                             Section {
-                                earlierRow(count: earlier.count, open: onOpenUnfinished)
+                                linkRow("\(earlier.count) not done from earlier", systemImage: "arrow.uturn.forward", hint: "Opens Unfinished Tasks", open: onOpenUnfinished)
                             }
                         }
                     }
@@ -166,6 +168,16 @@ struct DayDialDayView: View {
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    // What waits for a time, named once, quietly, at the end of today (Q-8.1).
+                    if relation == .today, let onOpenInbox {
+                        let waiting = allTasks.filter { $0.isInbox && !$0.isHiddenLocally && !$0.isCompleted }.count
+                        if waiting > 0 {
+                            Section {
+                                linkRow("\(waiting) waiting in Inbox", systemImage: "tray", hint: "Opens the Inbox", open: onOpenInbox)
                             }
                         }
                     }
@@ -585,15 +597,16 @@ struct DayDialDayView: View {
         }
     }
 
-    /// "7 not done from earlier", at the top of today, opening Unfinished Tasks.
-    private func earlierRow(count: Int, open: @escaping () -> Void) -> some View {
+    /// A row that opens somewhere else: "7 not done from earlier" at the top of today, opening
+    /// Unfinished Tasks, and "3 waiting in Inbox" at its end.
+    private func linkRow(_ text: String, systemImage: String, hint: String, open: @escaping () -> Void) -> some View {
         Button(action: open) {
             HStack(spacing: 12) {
-                Image(systemName: "arrow.uturn.forward")
+                Image(systemName: systemImage)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(PlannerTheme.inkSecondary)
                     .frame(width: 30, height: 30)
-                Text("\(count) not done from earlier")
+                Text(text)
                     .font(.body)
                     .foregroundStyle(PlannerTheme.inkPrimary)
                 Spacer(minLength: 0)
@@ -604,7 +617,7 @@ struct DayDialDayView: View {
             .contentShape(Rectangle())
         }
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens Unfinished Tasks")
+        .accessibilityHint(hint)
     }
 
     // MARK: Steps

@@ -54,6 +54,8 @@ struct RootShellView: View {
     @Query(sort: \PlannerTask.createdAt) private var allTasks: [PlannerTask]
 
     @State private var selectedTab: RootTab = .timeline
+    /// The Inbox is choosing several: its own bar of actions takes the bottom, so the Now bar waits.
+    @State private var isInboxSelecting = false
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: Date())
     @State private var dateTransitionForward: Bool = true
     /// Set while a sideways drag on the day turned out to be a task being moved.
@@ -404,7 +406,8 @@ struct RootShellView: View {
     /// The bar above the tabs is shown while a task is under way, and after a change (with Undo).
     /// Something carried goes to the other screen by resting on its tab in the tab bar.
     private var showsNowBar: Bool {
-        UndoCenter.shared.entry != nil
+        guard !(isInboxSelecting && selectedTab == .inbox) else { return false }
+        return UndoCenter.shared.entry != nil
             || !NowBar.underWay(in: allTasks, at: nowTick).isEmpty
     }
 
@@ -616,7 +619,7 @@ struct RootShellView: View {
             },
             onDragTask: handleInboxDrag,
             onDragTaskEnded: endInboxDrag,
-            dragCoordinator: dragCoordinator
+            onSelectingChanged: { isInboxSelecting = $0 }
         )
     }
 
@@ -740,7 +743,8 @@ struct RootShellView: View {
                             },
                             onDropComplete: handleDropResult,
                             isCurrent: isCurrent,
-                            onOpenUnfinished: { showCatchUpSheet = true }
+                            onOpenUnfinished: { showCatchUpSheet = true },
+                            onOpenInbox: { selectedTab = .inbox }
                         )
                     }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
