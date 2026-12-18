@@ -91,6 +91,8 @@ struct GuideTour: View {
             }
         }
         .environment(director)
+        // A page's hint holds on to the page; let both go with the tour.
+        .onDisappear { director.stopHints() }
         .onAppear { director.reduceMotion = reduceMotion }
         .onChange(of: reduceMotion) { director.reduceMotion = reduceMotion }
     }
@@ -141,6 +143,7 @@ struct GuideTour: View {
             return
         }
         director.isDone = false
+        director.stopHints()
         PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) { page = following }
     }
 }
@@ -274,6 +277,70 @@ final class GuideDirector {
             beat = GuideBuddy.Beat(kind: .jump, count: beat.count + 1)
             await pause(GuideBuddy.duration(.jump) + 0.18)
         }
+    }
+
+    // MARK: The hint after a quiet spell
+
+    /// A page's hint: the guide looks at what to touch and the thing nudges, once, briefly.
+    private var hint: (@MainActor () async -> Void)?
+    private var hintsGiven = 0
+    private var quiet: Task<Void, Never>?
+
+    /// The page has handed the move over. If nothing is touched for a while, the hint plays: after
+    /// 8 seconds, and once more 12 seconds after that, and then not again on this page.
+    func awaitTurn(hint: @escaping @MainActor () async -> Void) {
+        self.hint = hint
+        hintsGiven = 0
+        listen()
+    }
+
+    /// The person touched the move's piece. While they hold it there is no hint; when they let
+    /// go, the quiet spell starts over.
+    func stirred(holding: Bool = false) {
+        quiet?.cancel()
+        if !holding { listen() }
+    }
+
+    /// No more hints on this page: it is done, being shown again, or gone.
+    func stopHints() {
+        quiet?.cancel()
+        quiet = nil
+        hint = nil
+    }
+
+    private func listen() {
+        quiet?.cancel()
+        guard hint != nil, hintsGiven < 2, !isDone else { return }
+        let wait = hintsGiven == 0 ? 8.0 : 12.0
+        quiet = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self, !Task.isCancelled, !self.isDone, !self.isShowing, let hint = self.hint else { return }
+            self.hintsGiven += 1
+            await hint()
+            guard !Task.isCancelled else { return }
+            self.listen()
+        }
+    }
+
+    /// Turns to look at a place and gives a small hop on the spot, to draw the eye there.
+    func attend(to point: CGPoint) async {
+        let dx = point.x - position.x
+        let dy = point.y - position.y
+        let distance = max(hypot(dx, dy), 1)
+        mood = .watching
+        look = CGSize(width: dx / distance * 0.9, height: dy / distance * 0.6)
+        if !reduceMotion {
+            withAnimation(.spring(duration: 0.3)) { lean = Double(dx / distance) * 5 }
+            beat = GuideBuddy.Beat(kind: .hop, count: beat.count + 1)
+        }
+        await pause(GuideBuddy.duration(.hop) + 0.1)
+        withAnimation(.spring(duration: 0.35)) { lean = 0 }
+    }
+
+    /// Says the reminder, and reads it out when VoiceOver is on.
+    func remind(_ text: String) {
+        caption = text
+        AccessibilityNotification.Announcement(text).post()
     }
 
     /// Waits for a page that has just come in to be laid out where it will stay, so that the

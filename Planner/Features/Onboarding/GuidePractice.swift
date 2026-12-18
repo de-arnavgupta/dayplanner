@@ -109,6 +109,8 @@ struct GuideGlidePage: View {
     /// The copy of the walk the guide carries round while it shows the move.
     @State private var ghostShown = false
     @State private var ghostShift = 0.0
+    /// The copy is only a hint of the move, after a quiet spell, so it is drawn faint.
+    @State private var ghostFaint = false
     @State private var showing: Task<Void, Never>?
 
     private static let diameter: CGFloat = 280
@@ -132,6 +134,7 @@ struct GuideGlidePage: View {
 
             if ghostShown {
                 ghost
+                    .opacity(ghostFaint ? 0.55 : 1)
                     .transition(.opacity)
                     .allowsHitTesting(false)
             }
@@ -149,11 +152,13 @@ struct GuideGlidePage: View {
         .onAppear { show() }
     }
 
-    /// The walk lifted onto the outer lane, as a held pill rides, and carried round.
+    /// A copy of the walk: lifted onto the outer lane and carried round, or a faint hint on the line.
     private var ghost: some View {
         let place = DayDialPill.degrees(of: "walk", among: pills)
         let scale = Self.diameter / 260
-        let radius = GuideDialSpot.outerLaneRadius * scale
+        // Carried, it rides the outer lane, as a held pill does; as a hint it slides along the line
+        // itself, off the walk, clear of the guide standing beside it.
+        let radius = (ghostFaint ? GuideDialSpot.lineRadius : GuideDialSpot.outerLaneRadius) * scale
         let half = (place.to - place.from) / 2
         let middle = place.middle + ghostShift
         return ZStack {
@@ -175,6 +180,8 @@ struct GuideGlidePage: View {
             show()
         }
         director.isDone = false
+        director.stopHints()
+        ghostFaint = false
         director.caption = "Hold a task, then glide it round the circle to a new time."
         showing = Task { @MainActor in
             director.isShowing = true
@@ -213,11 +220,39 @@ struct GuideGlidePage: View {
             await director.walk(through: dial.path(from: middle + shift, to: middle))
             guard !Task.isCancelled else { return }
             director.caption = "Your turn. Hold the walk, then glide it round to the evening."
+            director.awaitTurn(hint: hint)
         }
+    }
+
+    /// After a quiet spell: the guide looks at the walk, and a faint copy of it slides a little
+    /// way round and back, the way it glides.
+    private func hint() async {
+        guard let dial else { return }
+        let middle = DayDialPill.degrees(of: "walk", among: pills).middle
+        director.remind("Hold the walk, then glide it round to the evening.")
+        await director.attend(to: dial.point(at: middle, radius: GuideDialSpot.lineRadius * dial.scale))
+        guard !Task.isCancelled else { return }
+        ghostShift = 0
+        ghostFaint = true
+        withAnimation(.easeOut(duration: 0.2)) { ghostShown = true }
+        defer { withAnimation(.easeIn(duration: 0.25)) { ghostShown = false } }
+        if reduceMotion {
+            await director.pause(1.0)
+        } else {
+            withAnimation(.smooth(duration: 0.5)) { ghostShift = 16 }
+            await director.pause(0.55)
+            guard !Task.isCancelled else { return }
+            withAnimation(.smooth(duration: 0.45)) { ghostShift = 0 }
+            await director.pause(0.45)
+        }
+        guard !Task.isCancelled else { return }
+        director.mood = .idle
+        director.look = .zero
     }
 
     private func held(_ isHolding: Bool) {
         guard !director.isDone else { return }
+        director.stirred(holding: isHolding)
         if isHolding {
             showing?.cancel()
             withAnimation(PlannerMotion.quick) { ghostShown = false }
@@ -256,6 +291,7 @@ struct GuideGlidePage: View {
 
 struct GuideCarryPage: View {
     @Environment(GuideDirector.self) private var director
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var walkStart = GuideSample.walkStart
@@ -271,6 +307,11 @@ struct GuideCarryPage: View {
     @State private var hovered: Int?
     /// Where the carried walk is, on the stage, while a finger carries it.
     @State private var carriedAt: CGPoint?
+    /// A faint copy of the walk that drifts toward the days, as the hint after a quiet spell.
+    @State private var hintAt: CGPoint?
+    @State private var hintFading = false
+    /// The day to let go on, lit as part of the hint.
+    @State private var hintsDay = false
     @State private var showing: Task<Void, Never>?
 
     private static let diameter: CGFloat = 270
@@ -323,6 +364,12 @@ struct GuideCarryPage: View {
                     .allowsHitTesting(false)
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
             }
+            if let hintAt {
+                carriedPill
+                    .opacity(hintFading ? 0 : 0.55)
+                    .position(x: hintAt.x - pageFrame.minX, y: hintAt.y - pageFrame.minY)
+                    .allowsHitTesting(false)
+            }
         }
         .onStageFrame { pageFrame = $0 }
         .onAppear { show() }
@@ -359,7 +406,7 @@ struct GuideCarryPage: View {
                         .background {
                             if index == 0 {
                                 Circle().fill(PlannerTheme.inkPrimary).padding(6)
-                            } else if hovered == index {
+                            } else if hovered == index || (hintsDay && index == Self.target) {
                                 Circle().fill(accent.opacity(0.3)).padding(4)
                             }
                         }
@@ -375,6 +422,7 @@ struct GuideCarryPage: View {
             }
         }
         .animation(PlannerMotion.quick, value: hovered)
+        .animation(.easeInOut(duration: 0.3), value: hintsDay)
         .animation(.spring(duration: 0.4, bounce: 0.4), value: marked)
     }
 
@@ -391,6 +439,7 @@ struct GuideCarryPage: View {
             show()
         }
         director.isDone = false
+        director.stopHints()
         director.caption = "A task can go to another day. Glide it out past the circle, onto a day."
         showing = Task { @MainActor in
             director.isShowing = true
@@ -430,11 +479,43 @@ struct GuideCarryPage: View {
             withAnimation(PlannerMotion.quick) { lifted = false }
             guard !Task.isCancelled else { return }
             director.caption = "Your turn. Glide the walk out past the circle, and let go on \(targetName)."
+            director.awaitTurn(hint: hint)
         }
+    }
+
+    /// After a quiet spell: the guide looks at the walk, a faint copy of it drifts up toward the
+    /// days, and the day to let go on lights up.
+    private func hint() async {
+        guard let dial, let day = dayFrames[Self.target] else { return }
+        let middle = DayDialPill.degrees(of: "walk", among: pills).middle
+        let walk = dial.point(at: middle, radius: GuideDialSpot.lineRadius * dial.scale)
+        director.remind("Hold the walk, glide it out past the circle, and let go on \(targetName).")
+        await director.attend(to: walk)
+        guard !Task.isCancelled else { return }
+        hintsDay = true
+        defer {
+            hintsDay = false
+            hintAt = nil
+        }
+        if !reduceMotion {
+            hintFading = false
+            hintAt = walk
+            let toward = CGPoint(x: walk.x + (day.midX - walk.x) * 0.3, y: walk.y + (day.midY - walk.y) * 0.3)
+            withAnimation(.easeOut(duration: 0.9)) {
+                hintAt = toward
+                hintFading = true
+            }
+        }
+        await director.pause(1.1)
+        guard !Task.isCancelled else { return }
+        director.mood = .idle
+        director.look = .zero
     }
 
     private func held(_ isHolding: Bool) {
         guard !director.isDone else { return }
+        // A carry that is under way keeps the quiet spell off until it ends.
+        director.stirred(holding: isHolding || carriedAt != nil)
         if isHolding {
             showing?.cancel()
             withAnimation(PlannerMotion.quick) { lifted = false }
@@ -451,6 +532,7 @@ struct GuideCarryPage: View {
         case .began(let id, let point):
             guard id == "walk" else { return }
             showing?.cancel()
+            director.stirred(holding: true)
             withAnimation(PlannerMotion.quick) { carriedAt = director.onStage(point) }
             director.look = CGSize(width: 0, height: -0.8)
             director.caption = "Now let go on \(targetName)."
@@ -482,6 +564,7 @@ struct GuideCarryPage: View {
                 withAnimation(PlannerMotion.quick) { carriedAt = nil }
                 director.mood = .idle
                 director.caption = "Let go on \(targetName), in the row of days at the top."
+                director.stirred()
             }
         }
     }
@@ -491,6 +574,7 @@ struct GuideCarryPage: View {
 
 struct GuideAddPage: View {
     @Environment(GuideDirector.self) private var director
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var dial: GuideDialSpot?
@@ -502,6 +586,10 @@ struct GuideAddPage: View {
     @State private var added: Int?
     /// Where the + is, on the stage, while a finger drags it.
     @State private var draggedAt: CGPoint?
+    /// Counts the +'s bounces, as the hint after a quiet spell.
+    @State private var plusBounces = 0
+    /// A ring round the +, as the hint after a quiet spell.
+    @State private var plusRinged = false
     @State private var showing: Task<Void, Never>?
 
     private static let diameter: CGFloat = 280
@@ -564,7 +652,15 @@ struct GuideAddPage: View {
         Image(systemName: "plus")
             .font(.title3.weight(.medium))
             .foregroundStyle(accent.readable())
+            .symbolEffect(.bounce.up, options: .nonRepeating, value: plusBounces)
             .frame(width: 48, height: 48)
+            .overlay {
+                Circle()
+                    .stroke(accent, lineWidth: 2)
+                    .padding(-4)
+                    .opacity(plusRinged ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.3), value: plusRinged)
+            }
             .background {
                 if #available(iOS 26.0, *) {
                     Color.clear.glassEffect(.regular.interactive(), in: .circle)
@@ -577,6 +673,7 @@ struct GuideAddPage: View {
             .onTapGesture {
                 AudioHapticEngine.shared.playSelectionTick()
                 director.caption = "A tap opens the add sheet, to type a task. Here, drag the + onto the circle."
+                director.stirred()
             }
             .highPriorityGesture(
                 DragGesture(minimumDistance: 10, coordinateSpace: .global)
@@ -618,6 +715,7 @@ struct GuideAddPage: View {
             show()
         }
         director.isDone = false
+        director.stopHints()
         director.caption = "The + adds a task. Drag it onto the circle to add it at a time."
         showing = Task { @MainActor in
             director.isShowing = true
@@ -663,7 +761,29 @@ struct GuideAddPage: View {
             await director.leap(to: besidePlus)
             guard !Task.isCancelled else { return }
             director.caption = "Your turn. Drag the + onto the circle, at the time you want."
+            director.awaitTurn(hint: hint)
         }
+    }
+
+    /// After a quiet spell: the guide looks up at the +, which gets a ring and gives two little
+    /// bounces.
+    private func hint() async {
+        guard plusFrame.width > 0 else { return }
+        director.remind("Hold the + and drag it down onto the circle.")
+        await director.attend(to: CGPoint(x: plusFrame.midX, y: plusFrame.midY))
+        guard !Task.isCancelled else { return }
+        plusRinged = true
+        defer { plusRinged = false }
+        if !reduceMotion {
+            plusBounces += 1
+            await director.pause(0.5)
+            guard !Task.isCancelled else { return }
+            plusBounces += 1
+        }
+        await director.pause(0.9)
+        guard !Task.isCancelled else { return }
+        director.mood = .idle
+        director.look = .zero
     }
 
     private func dragged(to point: CGPoint) {
@@ -671,6 +791,7 @@ struct GuideAddPage: View {
         let place = director.onStage(point)
         if draggedAt == nil {
             showing?.cancel()
+            director.stirred(holding: true)
             withAnimation(PlannerMotion.quick) { added = nil }
             director.carried = nil
             director.mood = .watching
@@ -695,6 +816,7 @@ struct GuideAddPage: View {
         guard let landing = arrival, let dial else {
             director.mood = .idle
             director.caption = "Let go over the circle, to add it there."
+            director.stirred()
             return
         }
         withAnimation(PlannerMotion.settle) {
@@ -726,8 +848,14 @@ struct GuideTickPage: View {
     @Environment(GuideDirector.self) private var director
     @Environment(\.colorScheme) private var colorScheme
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @State private var ticked: Set<String> = []
     @State private var tickFrames: [String: CGRect] = [:]
+    /// Counts the walk's tick bounces, as the hint after a quiet spell.
+    @State private var tickBounces = 0
+    /// A ring round the walk's tick, as the hint after a quiet spell.
+    @State private var tickRinged = false
     @State private var showing: Task<Void, Never>?
 
     private static let diameter: CGFloat = 220
@@ -798,6 +926,14 @@ struct GuideTickPage: View {
                     .font(.title3)
                     .foregroundStyle(isDone ? style.badgeColor : Color(uiColor: .tertiaryLabel))
                     .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, options: .nonRepeating, value: id == "walk" ? tickBounces : 0)
+                    .overlay {
+                        Circle()
+                            .stroke(style.badgeColor, lineWidth: 2)
+                            .padding(-5)
+                            .opacity(id == "walk" && tickRinged ? 1 : 0)
+                            .animation(.easeInOut(duration: 0.3), value: tickRinged)
+                    }
                     .contentShape(.circle.inset(by: -10))
             }
             .buttonStyle(.borderless)
@@ -820,6 +956,7 @@ struct GuideTickPage: View {
             show()
         }
         director.isDone = false
+        director.stopHints()
         director.caption = "When a task is done, tick it. Its pill takes its colour."
         showing = Task { @MainActor in
             director.isShowing = true
@@ -847,7 +984,28 @@ struct GuideTickPage: View {
             director.mood = .idle
             director.look = .zero
             director.caption = "Your turn. Tick the walk."
+            director.awaitTurn(hint: hint)
         }
+    }
+
+    /// After a quiet spell: the guide looks at the walk's tick, which gets a ring and bounces.
+    private func hint() async {
+        guard let tick = tickFrames["walk"], !ticked.contains("walk") else { return }
+        director.remind("Tap the circle beside Walk to tick it.")
+        await director.attend(to: CGPoint(x: tick.midX, y: tick.midY))
+        guard !Task.isCancelled else { return }
+        tickRinged = true
+        defer { tickRinged = false }
+        if !reduceMotion {
+            tickBounces += 1
+            await director.pause(0.5)
+            guard !Task.isCancelled else { return }
+            tickBounces += 1
+        }
+        await director.pause(0.9)
+        guard !Task.isCancelled else { return }
+        director.mood = .idle
+        director.look = .zero
     }
 
     private func tapped(_ id: String) {
@@ -856,6 +1014,7 @@ struct GuideTickPage: View {
             if ticking { ticked.insert(id) } else { ticked.remove(id) }
         }
         if ticking { AudioHapticEngine.shared.playCompletionFeedback() } else { AudioHapticEngine.shared.playSelectionTick() }
+        director.stirred()
         guard id == "walk", ticking, !director.isDone else { return }
         showing?.cancel()
         director.caption = "Done. A swipe to the right on a row ticks it too."
