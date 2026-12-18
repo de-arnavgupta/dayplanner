@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct MonthlyPerspectiveView: View {
+    /// The day circle, sized with the text so a large text size never cuts a date short.
+    @ScaledMetric(relativeTo: .subheadline) private var dayCircle: CGFloat = 28
     let anchorDate: Date
     let allTasks: [PlannerTask]
     let onSelectDay: (Date) -> Void
@@ -97,7 +99,12 @@ struct MonthlyPerspectiveView: View {
                                                 ? PlannerTheme.paperCanvas
                                                 : (isToday ? accent.readable() : PlannerTheme.inkPrimary)
                                         )
-                                        .frame(width: 28, height: 28)
+                                        // Two digits always fit: the circle grows with the text up to
+                                        // the column's width, then the digits shrink a little rather
+                                        // than lose one (B19).
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.6)
+                                        .frame(width: min(dayCircle, 42), height: min(dayCircle, 42))
                                         .background {
                                             if isSelected {
                                                 Circle().fill(PlannerTheme.inkPrimary)
@@ -123,6 +130,9 @@ struct MonthlyPerspectiveView: View {
                                 .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityShowsLargeContentViewer {
+                                Text(dayDate.formatted(.dateTime.day().month(.wide)))
+                            }
                             .accessibilityLabel(dayDate.formatted(.dateTime.weekday(.wide).day().month(.wide)))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
