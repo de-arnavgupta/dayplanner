@@ -123,8 +123,13 @@ struct TaskEditorSheet: View {
                         colorTrayCard(accent: style.badgeColor)
                     }
 
-                    // Only for a block on today: a future day's block can't be focused on now.
-                    if editingTask != nil && scheduleMode == .timeline && Calendar.current.isDateInToday(selectedDate) {
+                    // Only for a block under way or about to start today.
+                    if editingTask != nil && scheduleMode == .timeline && FocusTimerView.isFocusable(
+                        startMinute: DayKeyFormatter.minuteOfDay(from: startTime),
+                        durationMinutes: Int(durationMinutes),
+                        isToday: Calendar.current.isDateInToday(selectedDate),
+                        nowSecond: DayKeyFormatter.secondOfDay(from: Date())
+                    ) {
                         Button {
                             AudioHapticEngine.shared.playSelectionTick()
                             showFocusCover = true
@@ -146,6 +151,10 @@ struct TaskEditorSheet: View {
                     subtasksAndNotesCard(accent: style.badgeColor)
 
                     if let existing = editingTask {
+                        // Duplicate and Move Into sit here, beside Delete, rather than in a ••• menu
+                        // that usually held one item and opened over Cancel (B28).
+                        moreActions(for: existing)
+
                         Button(role: .destructive) {
                             requestDelete(existing)
                         } label: {
@@ -160,6 +169,29 @@ struct TaskEditorSheet: View {
                             .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        // The questions open from the button that asked them, not the top of the
+                        // sheet (B29).
+                        .confirmationDialog(
+                            "Delete this task?",
+                            isPresented: $showDeleteConfirmation,
+                            titleVisibility: .visible
+                        ) {
+                            Button("Delete Task", role: .destructive) {
+                                UndoCenter.shared.record("Deleted \(existing.title)", before: [existing])
+                                modelContext.delete(existing)
+                                try? modelContext.save()
+                                AudioHapticEngine.shared.playDeleteFeedback()
+                                dismiss()
+                            }
+                            Button("Cancel", role: .cancel) {}
+                        }
+                        .recurringDeleteDialog(
+                            isPresented: $showRecurringDeleteDialog,
+                            task: existing,
+                            on: selectedDate
+                        ) {
+                            dismiss()
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -233,29 +265,6 @@ struct TaskEditorSheet: View {
             } else {
                 detectedParse = nil
             }
-        }
-        .confirmationDialog(
-            "Delete this task?",
-            isPresented: $showDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            if let existing = editingTask {
-                Button("Delete Task", role: .destructive) {
-                    UndoCenter.shared.record("Deleted \(existing.title)", before: [existing])
-                    modelContext.delete(existing)
-                    try? modelContext.save()
-                    AudioHapticEngine.shared.playDeleteFeedback()
-                    dismiss()
-                }
-                Button("Cancel", role: .cancel) {}
-            }
-        }
-        .recurringDeleteDialog(
-            isPresented: $showRecurringDeleteDialog,
-            task: editingTask,
-            on: selectedDate
-        ) {
-            dismiss()
         }
     }
 
@@ -852,6 +861,34 @@ struct TaskEditorSheet: View {
 
     // MARK: - Toolbar
 
+    /// Duplicate, and Move Into when another task that day can hold this one, as one row of the
+    /// same quiet buttons as Delete.
+    @ViewBuilder
+    private func moreActions(for existing: PlannerTask) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                duplicateTask(existing)
+            } label: {
+                Label("Duplicate", systemImage: "plus.square.on.square")
+                    .moreActionStyle()
+            }
+            .buttonStyle(.plain)
+
+            if !nestCandidates.isEmpty {
+                // The same as holding it over another task on the timeline, without dragging.
+                Menu {
+                    ForEach(nestCandidates) { target in
+                        Button(target.title) { moveInto(target.id, existing) }
+                    }
+                } label: {
+                    Label("Move Into", systemImage: "arrow.turn.down.right")
+                        .moreActionStyle()
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
     @ToolbarContentBuilder
     private var editorToolbar: some ToolbarContent {
         let isEmptyTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -867,31 +904,6 @@ struct TaskEditorSheet: View {
                 }
             }
             .tint(barInk)
-        }
-
-        if let existing = editingTask {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button {
-                        duplicateTask(existing)
-                    } label: {
-                        Label("Duplicate", systemImage: "doc.on.doc")
-                    }
-                    if !nestCandidates.isEmpty {
-                        // The same as holding it over another task on the timeline, without dragging.
-                        Menu {
-                            ForEach(nestCandidates) { target in
-                                Button(target.title) { moveInto(target.id, existing) }
-                            }
-                        } label: {
-                            Label("Move Into", systemImage: "arrow.turn.down.right")
-                        }
-                    }
-                } label: {
-                    Label("More", systemImage: "ellipsis")
-                }
-                .tint(barInk)
-            }
         }
 
         ToolbarItem(placement: .confirmationAction) {
@@ -1019,7 +1031,13 @@ struct TaskEditorSheet: View {
             } else {
                 scheduleMode = .timeline
                 selectedDate = DayKeyFormatter.date(from: presentation.prefilledDayKey ?? "") ?? Date()
-                let startMin = presentation.prefilledStartMinute ?? TimelineLayoutEngine.nextStartMinute(after: Date())
+                // Without a time from where it was opened, the first free stretch that day: after now
+                // on today, from Wake Up on any other day, never the clock time on another day.
+                let startMin = presentation.prefilledStartMinute ?? FreeTime.start(
+                    length: max(5, presentation.prefilledDuration),
+                    on: selectedDate,
+                    among: (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
+                )
                 startTime = Self.dateForMinute(startMin)
                 durationMinutes = Double(max(5, presentation.prefilledDuration))
             }
@@ -1217,5 +1235,18 @@ struct TaskEditorSheet: View {
         comps.hour = minute / 60
         comps.minute = minute % 60
         return Calendar.current.date(from: comps) ?? Date()
+    }
+}
+
+private extension View {
+    /// The look of the editor's secondary actions: a full-width quiet button on the raised surface.
+    func moreActionStyle() -> some View {
+        self
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(PlannerTheme.inkPrimary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
+            .contentShape(.rect(cornerRadius: 16, style: .continuous))
     }
 }

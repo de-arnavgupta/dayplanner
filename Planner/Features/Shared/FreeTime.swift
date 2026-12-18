@@ -34,6 +34,18 @@ enum FreeTime {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> Int {
+        start(length: task.durationMinutes, on: day, among: tasks, ignoring: task.id, now: now, calendar: calendar)
+    }
+
+    /// The same for a task not made yet, `length` minutes long: what the + proposes (MIN-7.2).
+    static func start(
+        length: Int,
+        on day: Date,
+        among tasks: [PlannerTask],
+        ignoring ignoredID: UUID? = nil,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Int {
         let blocks = TimelineLayoutEngine.dayBlocks(from: tasks, on: day, calendar: calendar)
         let window = SpatialDragCoordinator.dayWindow(
             in: TimelineLayoutEngine.buildSlots(blocks: blocks, includeGaps: false),
@@ -42,12 +54,11 @@ enum FreeTime {
             fallbackSleep: AppPreferences.shared.sleepMinuteOfDay
         )
         let busy = blocks
-            .filter { !$0.isBookendAnchor && $0.taskID != task.id }
+            .filter { !$0.isBookendAnchor && $0.taskID != ignoredID }
             .map { (start: $0.startMinute, end: $0.startMinute + max($0.durationMinutes, 1)) }
         let nowMinute = calendar.isDate(day, inSameDayAs: now) ? DayKeyFormatter.minuteOfDay(from: now) : 0
         let wake = window.wake
         let sleep = window.sleep > wake ? window.sleep : 1440
-        let length = task.durationMinutes
         return firstStart(length: length, busy: busy, notBefore: max(nowMinute, wake), notAfter: sleep)
             ?? firstStart(length: length, busy: busy, notBefore: max(nowMinute, wake), notAfter: 1440)
             ?? min(1440 - max(1, length), roundUp(nowMinute, to: 15))
