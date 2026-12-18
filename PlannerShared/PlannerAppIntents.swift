@@ -67,8 +67,9 @@ struct ShowTodayScheduleIntent: AppIntent {
     static var openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let snapshot = WidgetSnapshotStore.load()
-        let upcoming = snapshot.upcomingBlocks.filter { !$0.isCompleted }
+        // Never the sample tasks: with nothing saved yet, the day is simply clear.
+        let snapshot = WidgetSnapshotStore.loadLive() ?? .empty
+        let upcoming = snapshot.upcoming(at: Date())
         if upcoming.isEmpty {
             return .result(dialog: "Your timeline is clear for the rest of today.")
         }
@@ -107,7 +108,7 @@ struct ToggleWidgetTaskCompletionIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         guard let uuid = UUID(uuidString: taskID) else { return .result() }
-        var snapshot = WidgetSnapshotStore.load()
+        var snapshot = WidgetSnapshotStore.loadLive() ?? .empty
         var toggledState: Bool?
         snapshot.upcomingBlocks = snapshot.upcomingBlocks.map { item in
             guard item.id == uuid else { return item }

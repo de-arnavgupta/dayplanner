@@ -641,6 +641,37 @@ struct PlannerDomainTests {
         #expect(TaskEditorSheet.seriesDayKey(for: nil, openedOccurrence: opened, keepsRepeating: true) == nil)
     }
 
+    @Test("Widgets and Shortcuts read today's tasks in order of time, without the markers, and only what is still ahead")
+    func widgetFeedIsSortedAndCurrent() {
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: Date())
+        let key = DayKeyFormatter.string(from: day)
+        // Made in the wrong order on purpose: Bedtime first, then a late task, then an early one.
+        let tasks = [
+            PlannerTask(title: "Bedtime", dayKey: key, startMinuteOfDay: 1380, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily),
+            PlannerTask(title: "Call mom", dayKey: key, startMinuteOfDay: 1080, durationMinutes: 30),
+            PlannerTask(title: "Write report", dayKey: key, startMinuteOfDay: 540, durationMinutes: 120)
+        ]
+        let blocks = WidgetDaySnapshot.todayItems(from: TimelineLayoutEngine.dayBlocks(from: tasks, on: day))
+        #expect(blocks.map(\.title) == ["Write report", "Call mom"])
+
+        let items = blocks.map {
+            WidgetTaskItem(id: $0.taskID, title: $0.title, iconName: "", colorToken: "sage",
+                           startMinute: $0.startMinute, durationMinutes: $0.durationMinutes, isCompleted: false, isAllDay: false)
+        }
+        let snapshot = WidgetDaySnapshot(upcomingBlocks: items.reversed(), inboxItems: [], dailyEnergyUsed: 0,
+                                         dailyEnergyLimit: 100, updatedAt: day, day: day)
+        func at(_ minute: Int) -> Date { calendar.date(byAdding: .minute, value: minute, to: day)! }
+        #expect(snapshot.upcoming(at: at(480)).map(\.title) == ["Write report", "Call mom"])
+        // Under way still counts; over does not.
+        #expect(snapshot.upcoming(at: at(600)).map(\.title) == ["Write report", "Call mom"])
+        #expect(snapshot.upcoming(at: at(700)).map(\.title) == ["Call mom"])
+        // The next day, yesterday's list shows nothing.
+        #expect(snapshot.upcoming(at: at(1440 + 480)).isEmpty)
+        // The widget redraws at each start and end still to come, and at midnight.
+        #expect(snapshot.changeTimes(after: at(600)) == [at(660), at(1080), at(1110), at(1440)])
+    }
+
     @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")
     @MainActor
     func duplicateCleanupRemovesRepeatedAnchorsAndImports() throws {

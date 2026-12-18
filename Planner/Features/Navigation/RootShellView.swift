@@ -1241,9 +1241,9 @@ struct RootShellView: View {
     private func syncWidgetAndSpotlight() {
         let today = Date()
         let dayBlocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: today)
-        let currentMinute = DayKeyFormatter.minuteOfDay(from: today)
-        let upcoming = dayBlocks
-            .filter { !$0.isCompleted && $0.endMinute >= currentMinute }
+        // The whole day in order of time, done or not, without Wake Up and Bedtime. The widgets
+        // and Shortcuts take what is still ahead at their own moment.
+        let upcoming = WidgetDaySnapshot.todayItems(from: dayBlocks)
             .map { block in
                 WidgetTaskItem(
                     id: block.taskID,
@@ -1280,7 +1280,8 @@ struct RootShellView: View {
                 inboxItems: inbox,
                 dailyEnergyUsed: energy.netUsedPoints,
                 dailyEnergyLimit: energy.dailyLimit,
-                updatedAt: Date()
+                updatedAt: Date(),
+                day: Calendar.current.startOfDay(for: today)
             )
         )
         Task {

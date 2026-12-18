@@ -13,11 +13,16 @@ nonisolated struct WidgetTaskItem: Codable, Identifiable, Equatable, Sendable {
 }
 
 nonisolated struct WidgetDaySnapshot: Codable, Equatable, Sendable {
+    /// The day's timed tasks, done or not, in order of time, without Wake Up and Bedtime. Readers
+    /// take what is still ahead at their own moment with `upcoming(at:)`.
     var upcomingBlocks: [WidgetTaskItem]
     var inboxItems: [WidgetTaskItem]
     var dailyEnergyUsed: Int
     var dailyEnergyLimit: Int
     var updatedAt: Date
+    /// The day the list is for (its start). A list from another day shows nothing, rather than
+    /// yesterday's tasks under today's date. Missing in snapshots saved before it was added.
+    var day: Date? = nil
 
     static let empty = WidgetDaySnapshot(
         upcomingBlocks: [],
@@ -89,8 +94,33 @@ nonisolated struct WidgetDaySnapshot: Codable, Equatable, Sendable {
 }
 
 extension WidgetDaySnapshot {
+    /// The tasks not done and not over at `date`, in order of time. Nothing if the list is for
+    /// another day.
+    nonisolated func upcoming(at date: Date, calendar: Calendar = .current) -> [WidgetTaskItem] {
+        if let day, !calendar.isDate(day, inSameDayAs: date) { return [] }
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        let minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+        return upcomingBlocks
+            .filter { !$0.isCompleted && ($0.startMinute ?? 0) + max($0.durationMinutes, 1) > minute }
+            .sorted { ($0.startMinute ?? 0, $0.durationMinutes) < ($1.startMinute ?? 0, $1.durationMinutes) }
+    }
+
+    /// When what `upcoming(at:)` says next changes after `date`: each task's start and end on the
+    /// list's day, and the midnight that ends it. For a widget's timeline.
+    nonisolated func changeTimes(after date: Date, calendar: Calendar = .current) -> [Date] {
+        let start = calendar.startOfDay(for: day ?? date)
+        guard let midnight = calendar.date(byAdding: .day, value: 1, to: start) else { return [] }
+        let minutes = upcomingBlocks.flatMap { item -> [Int] in
+            guard let begin = item.startMinute else { return [] }
+            return [begin, begin + max(item.durationMinutes, 1)]
+        }
+        let times = Set(minutes).compactMap { calendar.date(byAdding: .minute, value: $0, to: start) }
+        return (times + [midnight]).filter { $0 > date && $0 <= midnight }.sorted()
+    }
+
     nonisolated func hasSameContent(as other: WidgetDaySnapshot) -> Bool {
-        upcomingBlocks == other.upcomingBlocks
+        day == other.day
+            && upcomingBlocks == other.upcomingBlocks
             && inboxItems == other.inboxItems
             && dailyEnergyUsed == other.dailyEnergyUsed
             && dailyEnergyLimit == other.dailyEnergyLimit

@@ -23,16 +23,15 @@ struct PlannerSnapshotProvider: TimelineProvider {
         }
     }
 
+    /// One entry now and one at every start and end left today, so a task leaves the widget when it
+    /// ends, and at midnight the day's list goes. The app sends a new timeline whenever it saves.
     func getTimeline(in context: Context, completion: @escaping (Timeline<PlannerTimelineEntry>) -> Void) {
         let live = WidgetSnapshotStore.loadLive()
+        let snapshot = live ?? .empty
         let now = Date()
-        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: now) ?? now.addingTimeInterval(900)
-        let entry = PlannerTimelineEntry(
-            date: now,
-            snapshot: live ?? .empty,
-            hasLiveSnapshot: live != nil
-        )
-        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+        let dates = [now] + snapshot.changeTimes(after: now).prefix(60)
+        let entries = dates.map { PlannerTimelineEntry(date: $0, snapshot: snapshot, hasLiveSnapshot: live != nil) }
+        completion(Timeline(entries: entries, policy: .atEnd))
     }
 }
 
@@ -55,7 +54,7 @@ struct TimelineWidgetView: View {
     let entry: PlannerTimelineEntry
 
     var body: some View {
-        let upcoming = entry.snapshot.upcomingBlocks.filter { !$0.isCompleted }
+        let upcoming = entry.snapshot.upcoming(at: entry.date)
         let limit = family == .systemLarge ? 5 : (family == .systemMedium ? 3 : 2)
 
         VStack(alignment: .leading, spacing: 8) {
@@ -155,7 +154,7 @@ struct SingleTaskWidgetView: View {
     let entry: PlannerTimelineEntry
 
     var body: some View {
-        let nextItem = entry.snapshot.upcomingBlocks.first(where: { !$0.isCompleted })
+        let nextItem = entry.snapshot.upcoming(at: entry.date).first
 
         switch family {
         case .accessoryCircular:
