@@ -85,17 +85,17 @@ final class SpatialDragCoordinator {
     var fabTrashFrame: CGRect = .zero
     /// The Inbox's Completed box, while it's on screen.
     var inboxCompleteFrame: CGRect = .zero
-    /// Where the Now bar offers Today: holding an Inbox drag over it opens Today.
+    /// The Today tab in the tab bar: holding an Inbox drag over it opens Today.
     var timelineTabFrame: CGRect = .zero
     /// True once an Inbox drag has opened the timeline; from then on it drops like any timeline drag.
     var isTimelineRevealedForInboxDrag = false
-    /// Where the Now bar offers the Inbox. Resting a task from Today on it opens the Inbox, the
-    /// reverse of resting an Inbox task on the Now bar.
+    /// The Inbox tab in the tab bar. Resting a task from Today on it opens the Inbox, the
+    /// reverse of resting an Inbox task on the Today tab.
     var inboxTabFrame: CGRect = .zero
     /// Set once the Inbox has opened under a timeline drag: any drop over it moves the task to the Inbox.
     var isInboxRevealedForTimelineDrag = false
     var isHoveringInboxTab = false
-    /// An Inbox drag is resting on the Now bar, about to open Today.
+    /// An Inbox drag is resting on the Today tab, about to open Today.
     var isHoveringTimelineTab = false
     var dayChipFrames: [String: CGRect] = [:]
     /// Where the day dial is on screen, and how its circle is stretched as it rests, so a task
@@ -360,7 +360,7 @@ final class SpatialDragCoordinator {
         }
 
         // Dragging inside the Inbox: the task doesn't drop onto the timeline from here. It can go to
-        // the Completed box, to the trash (above), or rest on the Now bar to open Today;
+        // the Completed box, to the trash (above), or rest on the Today tab to open Today;
         // once that's open it drops like any timeline drag.
         if isDraggingFromInbox && !isTimelineRevealedForInboxDrag {
             continuousTimelineY = nil

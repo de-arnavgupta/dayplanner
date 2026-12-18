@@ -32,9 +32,7 @@ struct NowBar: View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         Group {
-                if dragCoordinator.isDragging {
-                    dropTarget(accent: accent)
-                } else if let entry = UndoCenter.shared.entry {
+                if let entry = UndoCenter.shared.entry {
                     undoLine(entry, accent: accent)
                 } else {
                     // Twice a minute is often enough for "36 min left" to keep pace.
@@ -197,42 +195,6 @@ struct NowBar: View {
             let seconds = UIAccessibility.isVoiceOverRunning ? 12 : 6
             try? await Task.sleep(for: .seconds(seconds))
             if !Task.isCancelled { UndoCenter.shared.dismiss(entry.id) }
-        }
-    }
-
-    // MARK: While a task is carried
-
-    /// The other screen, named, for a carried task to rest on: resting opens that screen under the
-    /// finger, as the tab bar used to.
-    private func dropTarget(accent: Color) -> some View {
-        let toToday = selectedTab == .inbox
-        let hovering = toToday ? dragCoordinator.isHoveringTimelineTab : dragCoordinator.isHoveringInboxTab
-        // The + has nothing to open: let go on the bar and the new task goes to the Inbox.
-        let addingToInbox = !toToday && dragCoordinator.payload == .creatingFromFAB
-        return HStack(spacing: 8) {
-            Image(systemName: toToday ? RootTab.timeline.iconName : RootTab.inbox.iconName)
-            Text(toToday ? "Rest here to open Today" : addingToInbox ? "Let go here to add to Inbox" : "Rest here to open Inbox")
-                .lineLimit(1)
-        }
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(hovering ? accent.readable() : PlannerTheme.inkPrimary)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .background(hovering ? accent.opacity(0.22) : Color.clear, in: .capsule)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-            // Only the screen named is a target; the other is cleared, since both share this place.
-            if toToday {
-                dragCoordinator.timelineTabFrame = frame
-                dragCoordinator.inboxTabFrame = .zero
-            } else {
-                dragCoordinator.inboxTabFrame = frame
-                dragCoordinator.timelineTabFrame = .zero
-            }
-        }
-        // A new target when the screen it names changes, so its place is measured afresh.
-        .id(toToday)
-        .onDisappear {
-            dragCoordinator.timelineTabFrame = .zero
-            dragCoordinator.inboxTabFrame = .zero
         }
     }
 }

@@ -90,7 +90,7 @@ struct InboxView: View {
                         Text("Unscheduled")
                     } footer: {
                         // Neither way of planning a task is visible on the row itself.
-                        Text("To plan a task, tap its calendar button, swipe it left for today, or hold it and rest it on the bar above the tabs to open Today.")
+                        Text("To plan a task, tap its calendar button, swipe it left for today, or hold it and rest it on the Today tab.")
                     }
                 }
 

@@ -67,6 +67,8 @@ struct RootShellView: View {
     @State private var plusFrame = CGRect.zero
     /// The present minute, so the Now bar comes and goes as tasks start and end.
     @State private var nowTick = Date()
+    /// The window the tabs are in, kept to find where each tab sits while something is carried.
+    @State private var windowBox = WindowBox()
     /// Bottom safe-area inset inside a tab (includes the system tab bar) and at the root (home indicator only).
     /// The floating + row sits just above the tab bar using the difference.
     @State private var rootBottomInset: CGFloat = 0
@@ -366,13 +368,35 @@ struct RootShellView: View {
                 nowTick = Date()
             }
         }
+        .background(WindowReader { windowBox.window = $0 })
+        // While something is carried, the tabs themselves are the places to rest it on: Inbox opens
+        // the Inbox, Today opens Today. Measured when the carry starts and when the screen changes.
+        .onChange(of: dragCoordinator.isDragging) { _, dragging in
+            measureTabs(dragging)
+        }
+        .onChange(of: displayedTab) { _, _ in
+            measureTabs(dragCoordinator.isDragging)
+        }
     }
 
-    /// The bar above the tabs is shown while a task is under way, after a change (with Undo), and
-    /// while something is carried (as the place to drop it on the other screen).
+    private func measureTabs(_ dragging: Bool) {
+        guard dragging else {
+            dragCoordinator.timelineTabFrame = .zero
+            dragCoordinator.inboxTabFrame = .zero
+            return
+        }
+        let frames = TabBarItemLocator.frames(
+            titles: RootTab.allCases.map(\.title),
+            in: windowBox.window
+        )
+        dragCoordinator.timelineTabFrame = frames[RootTab.timeline.title] ?? .zero
+        dragCoordinator.inboxTabFrame = frames[RootTab.inbox.title] ?? .zero
+    }
+
+    /// The bar above the tabs is shown while a task is under way, and after a change (with Undo).
+    /// Something carried goes to the other screen by resting on its tab in the tab bar.
     private var showsNowBar: Bool {
-        dragCoordinator.isDragging
-            || UndoCenter.shared.entry != nil
+        UndoCenter.shared.entry != nil
             || !NowBar.underWay(in: allTasks, at: nowTick).isEmpty
     }
 
@@ -1309,4 +1333,9 @@ private extension View {
             self
         }
     }
+}
+
+/// Holds the window without making the view redraw when it is set.
+final class WindowBox {
+    weak var window: UIWindow?
 }
