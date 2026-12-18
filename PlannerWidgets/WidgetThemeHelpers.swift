@@ -9,8 +9,30 @@ enum WidgetTheme {
         traits.userInterfaceStyle == .dark ? UIColor(hex: "F4EFE8") : UIColor(hex: "2B2825")
     })
     static let inkSecondary = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(hex: "A1998E") : UIColor(hex: "7B746B")
+        let high = traits.accessibilityContrast == .high
+        if traits.userInterfaceStyle == .dark { return UIColor(hex: high ? "C9C4BD" : "A1998E") }
+        return UIColor(hex: high ? "4E4A45" : "6E6963")
     })
+
+    /// A task colour deepened until white on it reads: the circles with a white symbol.
+    static func fillUnderWhite(for token: String) -> Color {
+        let base = UIColor(badgeColor(for: token))
+        return Color(uiColor: UIColor { traits in
+            base.adjusted(toContrast: traits.accessibilityContrast == .high ? 7 : 4.5, against: .white)
+        })
+    }
+
+    /// A task colour as text, or a small mark, on the widget's background.
+    static func text(for token: String) -> Color {
+        let base = UIColor(badgeColor(for: token))
+        let canvas = UIColor(paperCanvas)
+        return Color(uiColor: UIColor { traits in
+            base.adjusted(
+                toContrast: traits.accessibilityContrast == .high ? 7 : 4.5,
+                against: canvas.resolvedColor(with: traits)
+            )
+        })
+    }
 
     static func badgeColor(for token: String) -> Color {
         switch token {

@@ -9,20 +9,20 @@ struct FocusLiveActivityWidget: Widget {
             VStack(spacing: 10) {
                 HStack(spacing: 12) {
                     Circle()
-                        .fill(accent)
+                        .fill(WidgetTheme.fillUnderWhite(for: context.attributes.colorToken))
                         .frame(width: 40, height: 40)
                         .overlay {
                             Image(systemName: context.state.isBreakPhase ? "cup.and.saucer.fill" : context.attributes.iconName)
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.system(.callout, weight: .semibold))
                                 .foregroundStyle(.white)
                         }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(context.state.isBreakPhase ? "BREAK" : "FOCUSING")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(accent)
+                        Text(context.state.isBreakPhase ? "Break" : "Focusing")
+                            .font(.system(.caption, design: .rounded, weight: .bold))
+                            .foregroundStyle(WidgetTheme.text(for: context.attributes.colorToken))
                         Text(context.attributes.taskTitle)
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .font(.system(.subheadline, design: .rounded, weight: .bold))
                             .foregroundStyle(WidgetTheme.inkPrimary)
                             .lineLimit(1)
                     }
@@ -31,12 +31,12 @@ struct FocusLiveActivityWidget: Widget {
 
                     if context.state.isPaused {
                         Text(pausedText(seconds: context.state.pausedRemainingSeconds))
-                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .font(.system(.body, design: .rounded, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(WidgetTheme.inkSecondary)
                     } else {
                         Text(timerInterval: context.state.timerInterval, countsDown: true)
-                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                            .font(.system(.title3, design: .rounded, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(WidgetTheme.inkPrimary)
                     }
@@ -52,6 +52,8 @@ struct FocusLiveActivityWidget: Widget {
                 }
             }
             .padding(16)
+            // The Lock Screen gives a Live Activity a fixed height: text grows, up to where it fits.
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .activityBackgroundTint(WidgetTheme.paperCanvas)
             .activitySystemActionForegroundColor(accent)
         } dynamicIsland: { context in
@@ -59,27 +61,27 @@ struct FocusLiveActivityWidget: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     Circle()
-                        .fill(accent)
+                        .fill(WidgetTheme.fillUnderWhite(for: context.attributes.colorToken))
                         .frame(width: 34, height: 34)
                         .overlay {
                             Image(systemName: context.state.isBreakPhase ? "cup.and.saucer.fill" : context.attributes.iconName)
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.system(.subheadline, weight: .semibold))
                                 .foregroundStyle(.white)
                         }
                 }
                 DynamicIslandExpandedRegion(.center) {
                     Text(context.attributes.taskTitle)
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
                         .lineLimit(1)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if context.state.isPaused {
                         Text("Paused")
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .font(.system(.caption, design: .rounded, weight: .semibold))
                             .foregroundStyle(.secondary)
                     } else {
                         Text(timerInterval: context.state.timerInterval, countsDown: true)
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .font(.system(.callout, design: .rounded, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(accent)
                     }
@@ -103,7 +105,7 @@ struct FocusLiveActivityWidget: Widget {
                         .foregroundStyle(.secondary)
                 } else {
                     Text(timerInterval: context.state.timerInterval, countsDown: true)
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .font(.system(.caption, design: .rounded, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(accent)
                         .frame(maxWidth: 46)

@@ -43,28 +43,39 @@ struct TimelineWidget: Widget {
             TimelineWidgetView(entry: entry)
                 .containerBackground(WidgetTheme.paperCanvas, for: .widget)
         }
-        .configurationDisplayName("Timeline")
-        .description("View your current and upcoming scheduled blocks.")
+        .configurationDisplayName("Today")
+        .description("The tasks still ahead today, and ticking them off.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
 struct TimelineWidgetView: View {
     @Environment(\.widgetFamily) private var family
+    @Environment(\.dynamicTypeSize) private var typeSize
     let entry: PlannerTimelineEntry
+
+    /// As many rows as fit the family at this text size, with the header and the widget's margins:
+    /// three in a medium widget pushed the header into the corner (B30).
+    private var limit: Int {
+        let large = typeSize >= .xxLarge
+        switch family {
+        case .systemLarge: return large ? 3 : 5
+        case .systemMedium: return large ? 1 : 2
+        default: return typeSize >= .xLarge ? 1 : 2
+        }
+    }
 
     var body: some View {
         let upcoming = entry.snapshot.upcoming(at: entry.date)
-        let limit = family == .systemLarge ? 5 : (family == .systemMedium ? 3 : 2)
 
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("UPCOMING")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                Text("Up next")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
                     .foregroundStyle(WidgetTheme.inkSecondary)
                 Spacer()
                 Text(entry.date.formatted(.dateTime.weekday(.abbreviated).day()))
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(.system(.caption2, design: .rounded, weight: .semibold))
                     .foregroundStyle(WidgetTheme.inkSecondary)
             }
 
@@ -74,7 +85,7 @@ struct TimelineWidgetView: View {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .foregroundStyle(WidgetTheme.badgeColor(for: "sage"))
                     Text("Open the app to sync")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .font(.system(.footnote, design: .rounded, weight: .semibold))
                         .foregroundStyle(WidgetTheme.inkPrimary)
                 }
                 Spacer()
@@ -83,8 +94,8 @@ struct TimelineWidgetView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.seal.fill")
                         .foregroundStyle(WidgetTheme.badgeColor(for: "sage"))
-                    Text("Clear for today")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    Text("Nothing left today")
+                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
                         .foregroundStyle(WidgetTheme.inkPrimary)
                 }
                 Spacer()
@@ -93,22 +104,22 @@ struct TimelineWidgetView: View {
                     let color = WidgetTheme.badgeColor(for: item.colorToken)
                     HStack(spacing: 9) {
                         Circle()
-                            .fill(color)
+                            .fill(WidgetTheme.fillUnderWhite(for: item.colorToken))
                             .frame(width: 26, height: 26)
                             .overlay {
                                 Image(systemName: item.iconName)
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.system(.caption2, weight: .semibold))
                                     .foregroundStyle(.white)
                             }
 
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.title)
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                .font(.system(.footnote, design: .rounded, weight: .semibold))
                                 .foregroundStyle(WidgetTheme.inkPrimary)
                                 .lineLimit(1)
                             if let start = item.startMinute {
-                                Text("\(WidgetTheme.formatTime(minute: start)) · \(WidgetTheme.formatDuration(minutes: item.durationMinutes))")
-                                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                                Text("\(WidgetTheme.formatTime(minute: start)), \(WidgetTheme.formatDuration(minutes: item.durationMinutes))")
+                                    .font(.system(.caption, design: .rounded, weight: .medium))
                                     .monospacedDigit()
                                     .foregroundStyle(WidgetTheme.inkSecondary)
                             }
@@ -119,8 +130,8 @@ struct TimelineWidgetView: View {
                         if family != .systemSmall {
                             Button(intent: ToggleWidgetTaskCompletionIntent(taskID: item.id)) {
                                 Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(color)
+                                    .font(.system(.body, weight: .semibold))
+                                    .foregroundStyle(WidgetTheme.text(for: item.colorToken))
                             }
                             .buttonStyle(.plain)
                         }
@@ -143,8 +154,8 @@ struct SingleTaskWidget: Widget {
             SingleTaskWidgetView(entry: entry)
                 .containerBackground(WidgetTheme.paperCanvas, for: .widget)
         }
-        .configurationDisplayName("Current Task")
-        .description("Focus on the single task happening now or next.")
+        .configurationDisplayName("Now")
+        .description("The task under way, or the next one.")
         .supportedFamilies([.systemSmall, .accessoryRectangular, .accessoryCircular, .accessoryInline])
     }
 }
@@ -161,50 +172,49 @@ struct SingleTaskWidgetView: View {
             ZStack {
                 AccessoryWidgetBackground()
                 Image(systemName: nextItem?.iconName ?? "checkmark")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(.body, weight: .semibold))
             }
         case .accessoryInline:
             if let item = nextItem, let start = item.startMinute {
-                Label("\(item.title) · \(WidgetTheme.formatTime(minute: start))", systemImage: item.iconName)
+                Label("\(item.title), \(WidgetTheme.formatTime(minute: start))", systemImage: item.iconName)
             } else {
-                Label("Timeline Clear", systemImage: "checkmark.circle")
+                Label("Nothing left today", systemImage: "checkmark.circle")
             }
         case .accessoryRectangular:
             if let item = nextItem {
                 VStack(alignment: .leading, spacing: 2) {
                     Label(item.title, systemImage: item.iconName)
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
                         .lineLimit(1)
                     if let start = item.startMinute {
-                        Text("\(WidgetTheme.formatTime(minute: start)) · \(WidgetTheme.formatDuration(minutes: item.durationMinutes))")
-                            .font(.system(size: 12, design: .rounded))
+                        Text("\(WidgetTheme.formatTime(minute: start)), \(WidgetTheme.formatDuration(minutes: item.durationMinutes))")
+                            .font(.system(.caption, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                Label("All caught up", systemImage: "sparkles")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                Label("Nothing left today", systemImage: "checkmark.circle")
+                    .font(.system(.footnote, design: .rounded, weight: .medium))
             }
         default:
             if let item = nextItem {
-                let color = WidgetTheme.badgeColor(for: item.colorToken)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Circle()
-                            .fill(color)
+                            .fill(WidgetTheme.fillUnderWhite(for: item.colorToken))
                             .frame(width: 34, height: 34)
                             .overlay {
                                 Image(systemName: item.iconName)
-                                    .font(.system(size: 15, weight: .semibold))
+                                    .font(.system(.subheadline, weight: .semibold))
                                     .foregroundStyle(.white)
                             }
                         Spacer()
                         Button(intent: ToggleWidgetTaskCompletionIntent(taskID: item.id)) {
                             Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 20))
-                                .foregroundStyle(color)
+                                .font(.system(.title3))
+                                .foregroundStyle(WidgetTheme.text(for: item.colorToken))
                         }
                         .buttonStyle(.plain)
                     }
@@ -212,24 +222,24 @@ struct SingleTaskWidgetView: View {
                     Spacer()
 
                     Text(item.title)
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
                         .foregroundStyle(WidgetTheme.inkPrimary)
                         .lineLimit(2)
 
                     if let start = item.startMinute {
-                        Text("\(WidgetTheme.formatTime(minute: start)) · \(WidgetTheme.formatDuration(minutes: item.durationMinutes))")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        Text("\(WidgetTheme.formatTime(minute: start)), \(WidgetTheme.formatDuration(minutes: item.durationMinutes))")
+                            .font(.system(.caption, design: .rounded, weight: .semibold))
                             .monospacedDigit()
-                            .foregroundStyle(color)
+                            .foregroundStyle(WidgetTheme.text(for: item.colorToken))
                     }
                 }
             } else {
                 VStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 24))
-                        .foregroundStyle(WidgetTheme.badgeColor(for: "sage"))
-                    Text("No upcoming blocks")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(.title2))
+                        .foregroundStyle(WidgetTheme.text(for: "sage"))
+                    Text("Nothing left today")
+                        .font(.system(.footnote, design: .rounded, weight: .semibold))
                         .foregroundStyle(WidgetTheme.inkSecondary)
                 }
             }
@@ -246,12 +256,13 @@ struct InboxWidget: Widget {
                 .containerBackground(WidgetTheme.paperCanvas, for: .widget)
         }
         .configurationDisplayName("Inbox")
-        .description("Quickly view and check off unscheduled Inbox tasks.")
+        .description("The tasks waiting in Inbox, and ticking them off.")
         .supportedFamilies([.systemMedium])
     }
 }
 
 struct InboxWidgetView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let entry: PlannerTimelineEntry
 
     var body: some View {
@@ -259,43 +270,42 @@ struct InboxWidgetView: View {
 
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("INBOX", systemImage: "tray.fill")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                Label("Inbox", systemImage: "tray.fill")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
                     .foregroundStyle(WidgetTheme.inkSecondary)
                 Spacer()
-                Text("\(items.count) open")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                Text("\(items.count) waiting")
+                    .font(.system(.caption2, design: .rounded, weight: .semibold))
                     .foregroundStyle(WidgetTheme.inkSecondary)
             }
 
             if !entry.hasLiveSnapshot {
                 Spacer()
                 Text("Open the app to sync Inbox")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .font(.system(.footnote, design: .rounded, weight: .semibold))
                     .foregroundStyle(WidgetTheme.inkSecondary)
                 Spacer()
             } else if items.isEmpty {
                 Spacer()
-                Text("Inbox is empty")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                Text("Nothing waiting")
+                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
                     .foregroundStyle(WidgetTheme.inkSecondary)
                 Spacer()
             } else {
-                ForEach(items.prefix(3)) { item in
-                    let color = WidgetTheme.badgeColor(for: item.colorToken)
+                ForEach(items.prefix(typeSize >= .xxLarge ? 2 : 3)) { item in
                     HStack(spacing: 8) {
                         Image(systemName: item.iconName)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(color)
+                            .font(.system(.caption, weight: .semibold))
+                            .foregroundStyle(WidgetTheme.text(for: item.colorToken))
                         Text(item.title)
-                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .font(.system(.footnote, design: .rounded, weight: .medium))
                             .foregroundStyle(WidgetTheme.inkPrimary)
                             .lineLimit(1)
                         Spacer()
                         Button(intent: ToggleWidgetTaskCompletionIntent(taskID: item.id)) {
                             Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 17))
-                                .foregroundStyle(color)
+                                .font(.system(.body))
+                                .foregroundStyle(WidgetTheme.text(for: item.colorToken))
                         }
                         .buttonStyle(.plain)
                     }
