@@ -311,6 +311,20 @@ struct RootShellView: View {
                 editorPresentation = TaskEditorPresentation(taskID: match.id)
             }
         }
+        // A widget row or the small widget: today, with that task open to read (MIN-13.4).
+        .onOpenURL { url in
+            guard url.scheme == "dayplanner" else { return }
+            selectedTab = .timeline
+            selectedDate = Calendar.current.startOfDay(for: Date())
+            if url.host() == "task",
+               let uuid = UUID(uuidString: url.lastPathComponent),
+               allTasks.contains(where: { $0.id == uuid }) {
+                editorPresentation = TaskEditorPresentation(
+                    taskID: uuid,
+                    prefilledDayKey: DayKeyFormatter.string(from: Date())
+                )
+            }
+        }
     }
 
     private var compactContent: some View {
@@ -1257,7 +1271,19 @@ struct RootShellView: View {
                 dailyEnergyUsed: energy.netUsedPoints,
                 dailyEnergyLimit: energy.dailyLimit,
                 updatedAt: Date(),
-                day: Calendar.current.startOfDay(for: today)
+                day: Calendar.current.startOfDay(for: today),
+                bookends: dayBlocks.filter(\.isBookendAnchor).map { block in
+                    WidgetTaskItem(
+                        id: block.taskID,
+                        title: block.title,
+                        iconName: block.iconName,
+                        colorToken: block.colorToken,
+                        startMinute: block.startMinute,
+                        durationMinutes: block.durationMinutes,
+                        isCompleted: false,
+                        isAllDay: false
+                    )
+                }
             )
         )
         Task {

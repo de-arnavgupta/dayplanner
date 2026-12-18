@@ -1087,6 +1087,43 @@ struct PlannerDomainTests {
         #expect(FocusTimerView.formatted(3725, hideSeconds: true) == "1 h 3 min")
     }
 
+    @Test("A widget reads what is on now, what is next and what is still to come; old saved days load")
+    func widgetNowNextAndLeft() throws {
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: Date())
+        func item(_ title: String, _ start: Int, _ length: Int, done: Bool = false) -> WidgetTaskItem {
+            WidgetTaskItem(id: UUID(), title: title, iconName: "circle", colorToken: "sage",
+                           startMinute: start, durationMinutes: length, isCompleted: done, isAllDay: false)
+        }
+        let long = item("Long", 540, 120)       // 9:00 to 11:00
+        let short = item("Short", 600, 30)      // 10:00 to 10:30, inside Long
+        let ticked = item("Ticked", 615, 30, done: true)
+        let later = item("Later", 720, 60)
+        let snapshot = WidgetDaySnapshot(
+            upcomingBlocks: [later, ticked, long, short], inboxItems: [],
+            dailyEnergyUsed: 0, dailyEnergyLimit: 100, updatedAt: day, day: day
+        )
+        let tenFifteen = try #require(calendar.date(byAdding: .minute, value: 620, to: day))
+
+        // Of two under way, the one ending soonest; a ticked one is never "now".
+        #expect(snapshot.running(at: tenFifteen)?.title == "Short")
+        #expect(snapshot.next(at: tenFifteen)?.title == "Later")
+        // A ticked task stays listed, ticked, until it ends, so the tick can be taken back.
+        #expect(snapshot.notOver(at: tenFifteen).map(\.title) == ["Long", "Short", "Ticked", "Later"])
+        // Another day's list shows nothing.
+        let tomorrow = try #require(calendar.date(byAdding: .day, value: 1, to: tenFifteen))
+        #expect(snapshot.notOver(at: tomorrow).isEmpty)
+        #expect(snapshot.running(at: tomorrow) == nil)
+
+        // A day saved before Wake Up and Bedtime were kept still loads, without them.
+        let data = try JSONEncoder().encode(snapshot)
+        var json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json.removeValue(forKey: "bookends")
+        let old = try JSONDecoder().decode(WidgetDaySnapshot.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(old.bookends == nil)
+        #expect(old.upcomingBlocks.count == 4)
+    }
+
     @Test("Deleting a repeating task removes one day, the days after it, or the series")
     @MainActor
     func recurringDeleteScopes() throws {

@@ -3,6 +3,18 @@
 <plist version="1.0">
 <dict>
 	<!-- The launch screen takes the app's paper colour, light or dark, instead of black (B27). -->
+	<!-- Widgets open a task with dayplanner://task/<id>. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.arnavgupta.dayplanner</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>dayplanner</string>
+			</array>
+		</dict>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
