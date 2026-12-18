@@ -1,8 +1,9 @@
 import SwiftData
 import SwiftUI
 
-/// The sheet a task opens in: the one-line add sheet for a new task, the form for one that exists.
-/// More in the add sheet turns the same sheet into the form, keeping what was typed.
+/// The sheet a task opens in: the one-line add sheet for a new task, and for one that exists a
+/// sheet to read it, with the form one tap away (MAJ-4.1). More in the add sheet turns the same
+/// sheet into the form, keeping what was typed.
 struct TaskSheet: View {
     let presentation: TaskEditorPresentation
     var onSaved: ((_ dayKey: String?) -> Void)?
@@ -17,7 +18,7 @@ struct TaskSheet: View {
                 fullForm = form
             }
         } else {
-            TaskEditorSheet(presentation: presentation, onSaved: onSaved)
+            TaskReadSheet(presentation: presentation, onSaved: onSaved)
         }
     }
 }

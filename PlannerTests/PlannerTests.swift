@@ -1949,3 +1949,13 @@ func lineUpMovesCalendarEvents() throws {
     #expect(walk.from < walk.middle && walk.middle < walk.to)
     #expect(abs(DayDialPill.minute(atDegrees: walk.middle, among: pills) - 870) < 1)
 }
+
+@Test("The task sheet says its alerts in words and finds each web link in the notes once")
+@MainActor func taskSheetWords() {
+    #expect(TaskReadSheet.alertWords(offsets: [0], atEnd: false) == "At start")
+    #expect(TaskReadSheet.alertWords(offsets: [0], atEnd: true) == "At start, At end")
+    #expect(TaskReadSheet.alertWords(offsets: [], atEnd: false) == "None")
+    #expect(TaskReadSheet.alertWords(offsets: [0, 15], atEnd: false).hasSuffix("before, At start"))
+    let links = TaskReadSheet.links(in: "See https://example.com/a and https://example.com/a again, then www.apple.com, not mailto:me@example.com")
+    #expect(links.map(\.absoluteString) == ["https://example.com/a", "http://www.apple.com"])
+}

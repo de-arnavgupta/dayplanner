@@ -99,7 +99,7 @@ struct PlannerApp: App {
 
         let deepWork = PlannerTask(
             title: "Design the Timeline",
-            notes: "Polish spring curves & rounded cards",
+            notes: "Polish spring curves & rounded cards. Motion guide: https://developer.apple.com/design/human-interface-guidelines/motion",
             iconName: "laptopcomputer",
             dayKey: todayKey,
             startMinuteOfDay: 540,
