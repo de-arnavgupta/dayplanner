@@ -34,6 +34,12 @@ struct NowBar: View {
         Group {
                 if let entry = UndoCenter.shared.entry {
                     undoLine(entry, accent: accent)
+                } else if let session = FocusSessionStore.shared.session,
+                          let task = allTasks.first(where: { $0.id == session.taskID }) {
+                    // A focus session runs on here while Focus is closed; a tap opens it again.
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        focusLine(session, task: task, at: context.date)
+                    }
                 } else {
                     // Twice a minute is often enough for "36 min left" to keep pace.
                     TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -109,6 +115,30 @@ struct NowBar: View {
                     }
             }
         }
+    }
+
+    /// The session's task, how far through it, and the time left, or Paused.
+    private func focusLine(_ session: FocusSession, task: PlannerTask, at now: Date) -> some View {
+        let style = TaskColorStyle(token: task.colorToken)
+        let remaining = session.shown.remainingSeconds(at: now)
+        let state = session.label(at: now)
+        let time = FocusTimerView.formatted(remaining, hideSeconds: false)
+        let detail = state == "Focusing" ? time : session.isTimeUp(at: now) ? state : "\(state) · \(time)"
+        return Button {
+            guard Date() >= quietUntil else { return }
+            onFocus(task)
+        } label: {
+            line(
+                ring: Ring(progress: session.taskFraction(at: now), color: style.badgeColor,
+                           symbol: session.isBreak ? "cup.and.saucer.fill" : task.iconName),
+                others: [],
+                title: task.title,
+                detail: detail
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Focus: \(task.title), \(state), \(time)")
+        .accessibilityHint("Opens Focus.")
     }
 
     /// A small ring that fills as a task runs, with its symbol inside.

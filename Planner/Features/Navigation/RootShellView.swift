@@ -62,7 +62,8 @@ struct RootShellView: View {
     @State private var perspective: TimelinePerspective = .daily
     @State private var dragCoordinator = SpatialDragCoordinator()
     @State private var editorPresentation: TaskEditorPresentation?
-    @State private var focusedTaskID: UUID?
+    /// The focus session, kept while Focus is closed.
+    @Bindable private var focus = FocusSessionStore.shared
     @State private var showCatchUpSheet = false
     @State private var showEnergySheet = false
     @State private var copiedDayTasksSourceKey: String?
@@ -158,13 +159,14 @@ struct RootShellView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
-        .fullScreenCover(isPresented: Binding(
-            get: { focusedTaskID != nil },
-            set: { if !$0 { focusedTaskID = nil } }
-        )) {
-            if let taskID = focusedTaskID, let task = allTasks.first(where: { $0.id == taskID }) {
-                FocusTimerView(task: task, dayKey: DayKeyFormatter.string(from: selectedDate))
+        .fullScreenCover(isPresented: $focus.isPresented) {
+            if let session = focus.session, let task = allTasks.first(where: { $0.id == session.taskID }) {
+                FocusTimerView(task: task, session: session) { focus.isPresented = false }
             }
+        }
+        // A session whose task is gone (deleted, or Undo took it away) ends with it.
+        .onChange(of: allTasks.map(\.id)) { _, ids in
+            if let session = focus.session, !ids.contains(session.taskID) { focus.end() }
         }
         .sheet(isPresented: $showCatchUpSheet) {
             UnfinishedTasksSheet()
@@ -408,6 +410,7 @@ struct RootShellView: View {
     private var showsNowBar: Bool {
         guard !(isInboxSelecting && selectedTab == .inbox) else { return false }
         return UndoCenter.shared.entry != nil
+            || focus.session != nil
             || !NowBar.underWay(in: allTasks, at: nowTick).isEmpty
     }
 
@@ -419,7 +422,7 @@ struct RootShellView: View {
             dragCoordinator: dragCoordinator,
             onFocus: { task in
                 AudioHapticEngine.shared.playSelectionTick()
-                focusedTaskID = task.id
+                focus.open(task)
             },
             onUndo: {
                 PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
@@ -505,7 +508,7 @@ struct RootShellView: View {
                         prefilledDayKey: DayKeyFormatter.string(from: route.day)
                     )
                 },
-                onFocusTask: { task in focusedTaskID = task.id },
+                onFocusTask: { task in focus.open(task) },
                 onDropComplete: handleDropResult
             )
             .background(PlannerTheme.paperCanvas.ignoresSafeArea())
@@ -739,7 +742,7 @@ struct RootShellView: View {
                                 )
                             },
                             onFocusTask: { task in
-                                focusedTaskID = task.id
+                                focus.open(task)
                             },
                             onDropComplete: handleDropResult,
                             isCurrent: isCurrent,
@@ -1304,10 +1307,10 @@ struct RootShellView: View {
         case .focusCurrentTask:
             let todayBlocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: Date())
             let currentMinute = DayKeyFormatter.minuteOfDay(from: Date())
-            if let active = todayBlocks.first(where: { !$0.isCompleted && !$0.isBookendAnchor && $0.endMinute >= currentMinute }) {
-                focusedTaskID = active.taskID
-            } else if let next = todayBlocks.first(where: { !$0.isCompleted && !$0.isBookendAnchor }) {
-                focusedTaskID = next.taskID
+            let pick = todayBlocks.first(where: { !$0.isCompleted && !$0.isBookendAnchor && $0.endMinute >= currentMinute })
+                ?? todayBlocks.first(where: { !$0.isCompleted && !$0.isBookendAnchor })
+            if let pick, let task = allTasks.first(where: { $0.id == pick.taskID }) {
+                focus.open(task)
             }
         }
     }

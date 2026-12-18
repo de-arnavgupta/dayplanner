@@ -62,9 +62,10 @@ struct TaskReadSheet: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
+        // Opened over this sheet; the session is the app's, and runs on once Focus is closed.
         .fullScreenCover(isPresented: $isFocusing) {
-            if let task, let dayKey {
-                FocusTimerView(task: task, dayKey: dayKey)
+            if let task, let session = FocusSessionStore.shared.session, session.taskID == task.id {
+                FocusTimerView(task: task, session: session) { isFocusing = false }
             }
         }
         // Deleted from the form, or a repeating task's day taken out: close too.
@@ -131,6 +132,7 @@ struct TaskReadSheet: View {
         .safeAreaInset(edge: .bottom) {
             if canFocus(task) {
                 Button {
+                    FocusSessionStore.shared.open(task, present: false)
                     isFocusing = true
                 } label: {
                     Label("Focus", systemImage: "timer")

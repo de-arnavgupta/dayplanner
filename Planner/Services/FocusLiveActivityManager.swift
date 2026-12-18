@@ -34,7 +34,8 @@ final class FocusLiveActivityManager {
     }
 
     func update(countdown: FocusCountdown, isBreakPhase: Bool) {
-        guard let activity = currentActivity else { return }
+        // After a relaunch the timer on the Lock Screen is still there, though not yet known here.
+        guard let activity = currentActivity ?? Activity<FocusActivityAttributes>.activities.first else { return }
         let (state, staleDate) = Self.contentState(for: countdown, isBreakPhase: isBreakPhase)
         Task {
             await activity.update(.init(state: state, staleDate: staleDate))

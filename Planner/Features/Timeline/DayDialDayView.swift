@@ -302,6 +302,9 @@ struct DayDialDayView: View {
         ) { move in
             let moving = move.flatMap { move in blocks.first { $0.taskID.uuidString == move.id } }
             let done = tasks.filter(\.isCompleted).count
+            // A focus session on one of today's tasks runs on here once Focus is closed.
+            let session = FocusSessionStore.shared.session.flatMap { $0.dayKey == dayKey ? $0 : nil }
+            let focusing = session.flatMap { session in blocks.first { $0.taskID == session.taskID } }
 
             VStack(spacing: 2) {
                 Group {
@@ -309,6 +312,8 @@ struct DayDialDayView: View {
                         Text(carried.isNew ? "Add at" : "Move to")
                     } else if moving != nil {
                         Text("Move to")
+                    } else if let session, focusing != nil {
+                        Text(session.isRunning ? (session.isBreak ? "Break" : "Focusing") : "Paused")
                     } else if running != nil {
                         Text(underWay.count > 1 ? "\(underWay.count) under way" : "Now")
                     } else if next != nil {
@@ -327,7 +332,7 @@ struct DayDialDayView: View {
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
                         .multilineTextAlignment(.center)
-                } else if let shown = moving ?? running ?? next {
+                } else if let shown = moving ?? focusing ?? running ?? next {
                     Text(shown.title)
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(.primary)
@@ -341,6 +346,13 @@ struct DayDialDayView: View {
                         Text(DayKeyFormatter.formatTimeRange(startMinute: arrival.startMinute, durationMinutes: arrival.length))
                     } else if let move, let moving {
                         Text(DayKeyFormatter.formatTimeRange(startMinute: move.startMinute, durationMinutes: moving.durationMinutes))
+                    } else if let session, focusing != nil {
+                        // The system counts the seconds itself while running.
+                        if session.isRunning, let end = session.shown.endDate, end > Date() {
+                            Text(timerInterval: Date()...end, countsDown: true)
+                        } else {
+                            Text(FocusTimerView.formatted(session.shown.remainingSeconds(at: Date()), hideSeconds: false))
+                        }
                     } else if let running {
                         Text("until \(DayKeyFormatter.formatTime(minuteOfDay: (running.startMinute + running.durationMinutes) % 1440))")
                     } else if let next {
@@ -468,12 +480,12 @@ struct DayDialDayView: View {
                                 : DayKeyFormatter.formatTimeRange(startMinute: block.startMinute, durationMinutes: block.durationMinutes)
                         )
                         .monospacedDigit()
-                        // Shares its time: a small mark by the time it is about, as Mail marks a
-                        // flagged message; the dial already draws the two side by side.
+                        // Shares its time: said in a word after the time it is about, in orange as
+                        // a caution, like "Not done"; no row of its own. Touch and hold says with what.
                         if let sharesWith {
-                            Image(systemName: "square.on.square")
-                                .imageScale(.small)
-                                .padding(.leading, 2)
+                            Text("· Overlaps")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color(uiColor: .systemOrange))
                                 .accessibilityLabel("Overlaps \(sharesWith)")
                         }
                         if block.subtaskCount > 0 {

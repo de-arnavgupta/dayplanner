@@ -1015,6 +1015,78 @@ struct PlannerDomainTests {
         #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: true, nowSecond: 1139 * 60 + 50) == 60)
     }
 
+    @Test("Focus measures one timer against the task, through rounds, breaks and time away")
+    func focusSessionRoundsAndBreaks() {
+        let t0 = Date(timeIntervalSinceReferenceDate: 2_000_000)
+        // A 60-minute task, 20 minutes in: 40 minutes of work left, the arch a third full.
+        var session = FocusSession(taskID: UUID(), dayKey: "2026-12-19", taskSeconds: 3600, secondsLeft: 2400, mode: .twentyFive, now: t0)
+        #expect(abs(session.taskFraction(at: t0) - 1.0 / 3) < 0.001)
+        #expect(session.shown.remainingSeconds(at: t0) == 1500)
+        #expect(session.label(at: t0) == "Focusing")
+        // The round ends 25 minutes on, at 45 of 60: the notch.
+        #expect(abs((session.roundEndFraction(at: t0) ?? 0) - 0.75) < 0.001)
+
+        // Away for 27 minutes: the round ended at 25 and a 5-minute break began then.
+        let rang1 = session.advance(to: t0 + 27 * 60)
+        #expect(rang1)
+        #expect(session.isBreak)
+        #expect(session.label(at: t0 + 27 * 60) == "Break")
+        #expect(session.shown.remainingSeconds(at: t0 + 27 * 60) == 180)
+        // The task doesn't count down through the break.
+        #expect(session.task.remainingSeconds(at: t0 + 27 * 60) == 900)
+        #expect(session.roundEndFraction(at: t0 + 27 * 60) == nil)
+
+        // The break ends at 30; the next round is only the 15 minutes the task has left.
+        let rang2 = session.advance(to: t0 + 31 * 60)
+        #expect(rang2)
+        #expect(!session.isBreak)
+        #expect(session.shown.remainingSeconds(at: t0 + 31 * 60) == 840)
+        // Nothing more is due yet: no bell.
+        let rang3 = session.advance(to: t0 + 32 * 60)
+        #expect(!rang3)
+
+        // Paused, nothing moves; the label says so.
+        session.pause(at: t0 + 32 * 60)
+        #expect(session.label(at: t0 + 50 * 60) == "Paused")
+        #expect(session.shown.remainingSeconds(at: t0 + 50 * 60) == 780)
+        session.resume(at: t0 + 50 * 60)
+
+        // The task's time runs out: Time's Up, and everything stops.
+        let rang4 = session.advance(to: t0 + 70 * 60)
+        #expect(rang4)
+        #expect(session.isTimeUp(at: t0 + 70 * 60))
+        #expect(session.label(at: t0 + 70 * 60) == "Time's Up")
+        #expect(!session.isRunning)
+        let rang5 = session.advance(to: t0 + 80 * 60)
+        #expect(!rang5)
+
+        // Ten more minutes: running again, and the arch measures the longer task.
+        session.addTime(minutes: 10, at: t0 + 80 * 60)
+        #expect(session.shown.remainingSeconds(at: t0 + 80 * 60) == 600)
+        #expect(session.taskSeconds == 4200)
+    }
+
+    @Test("Changing the Focus mode starts a fresh round from the work left, paused or not")
+    func focusSessionModeChange() {
+        let t0 = Date(timeIntervalSinceReferenceDate: 3_000_000)
+        var session = FocusSession(taskID: UUID(), dayKey: "2026-12-19", taskSeconds: 5400, secondsLeft: 5400, mode: .untilEnd, now: t0)
+        #expect(session.phase == nil)
+        #expect(session.label(at: t0) == "Focusing")
+        session.setMode(.fifty, at: t0 + 600)
+        #expect(session.shown.remainingSeconds(at: t0 + 600) == 3000)
+        session.pause(at: t0 + 700)
+        session.setMode(.twentyFive, at: t0 + 800)
+        #expect(!session.isRunning)
+        #expect(session.shown.remainingSeconds(at: t0 + 900) == 1500)
+        // A round never runs past the task: 9 minutes left gives a 9-minute round (B15).
+        let short = FocusSession(taskID: UUID(), dayKey: "2026-12-19", taskSeconds: 1800, secondsLeft: 540, mode: .twentyFive, now: t0)
+        #expect(short.shown.remainingSeconds(at: t0) == 540)
+        // Without seconds: minutes, rounded up.
+        #expect(FocusTimerView.formatted(3725, hideSeconds: false) == "1:02:05")
+        #expect(FocusTimerView.formatted(125, hideSeconds: true) == "3 min")
+        #expect(FocusTimerView.formatted(3725, hideSeconds: true) == "1 h 3 min")
+    }
+
     @Test("Deleting a repeating task removes one day, the days after it, or the series")
     @MainActor
     func recurringDeleteScopes() throws {
