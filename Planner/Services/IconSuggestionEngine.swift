@@ -20,19 +20,6 @@ nonisolated enum IconCategory: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
-    /// Each type of task has its own colour, so a day reads at a glance: movement is sage, work is
-    /// sky, and so on.
-    var paletteColor: TaskPaletteColor {
-        switch self {
-        case .routines: .butter
-        case .work: .sky
-        case .wellness: .sage
-        case .home: .clay
-        case .food: .peach
-        case .creative: .plum
-        }
-    }
-
     /// The energy a new task of this type starts with, so the day's energy shows something before
     /// anyone has set a level by hand. Work and chores take some; movement, meals and rest give some
     /// back. It is a starting guess, changed in the task.
@@ -93,7 +80,9 @@ nonisolated enum IconSuggestionEngine {
         CuratedIcon(symbol: "gift.fill", label: "Gift / Birthday", category: .food, keywords: ["birthday", "gift", "present", "celebrate"]),
 
         // Creative & Travel
-        CuratedIcon(symbol: "paintbrush.fill", label: "Design / Art", category: .creative, keywords: ["design", "draw", "paint", "art", "sketch", "figma"]),
+        // Design is work for most people who plan it; drawing and painting are what they do for fun.
+        CuratedIcon(symbol: "pencil.and.ruler.fill", label: "Design", category: .work, keywords: ["design", "figma", "prototype", "wireframe", "mockup"]),
+        CuratedIcon(symbol: "paintbrush.fill", label: "Art", category: .creative, keywords: ["draw", "paint", "art", "sketch"]),
         CuratedIcon(symbol: "music.note", label: "Music", category: .creative, keywords: ["music", "guitar", "piano", "practice", "listen", "podcast"]),
         CuratedIcon(symbol: "camera.fill", label: "Photo", category: .creative, keywords: ["photo", "camera", "shoot", "video"]),
         CuratedIcon(symbol: "gamecontroller.fill", label: "Gaming / Relax", category: .creative, keywords: ["game", "gaming", "play", "relax", "chill", "movie"]),
@@ -106,14 +95,9 @@ nonisolated enum IconSuggestionEngine {
         suggestion(for: title)?.symbol ?? "checklist"
     }
 
-    /// The colour for a new task with this title: its type's colour, or the neutral stone when the
-    /// title matches no type.
+    /// The energy a new task with this title starts with: its type's.
     nonisolated static func suggestEnergyImpact(for title: String) -> EnergyImpact {
         suggestion(for: title)?.category.defaultEnergyImpact ?? .neutral
-    }
-
-    nonisolated static func suggestColorToken(for title: String) -> String {
-        (suggestion(for: title)?.category.paletteColor ?? .stone).rawValue
     }
 
     /// The catalog entry that best matches the title, or nil when nothing does.

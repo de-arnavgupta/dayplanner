@@ -17,6 +17,7 @@ struct PlannerTaskSnapshot: Equatable {
     let notes: String
     let iconName: String
     let colorToken: String
+    let categoryRaw: String
     let dayKey: String?
     let startMinuteOfDay: Int?
     let durationMinutes: Int
@@ -45,6 +46,7 @@ struct PlannerTaskSnapshot: Equatable {
         notes = task.notes
         iconName = task.iconName
         colorToken = task.colorToken
+        categoryRaw = task.categoryRaw
         dayKey = task.dayKey
         startMinuteOfDay = task.startMinuteOfDay
         durationMinutes = task.durationMinutes
@@ -84,6 +86,7 @@ struct PlannerTaskSnapshot: Equatable {
         task.notes = notes
         task.iconName = iconName
         task.colorToken = colorToken
+        task.categoryRaw = categoryRaw
         task.dayKey = dayKey
         task.startMinuteOfDay = startMinuteOfDay
         task.durationMinutes = durationMinutes

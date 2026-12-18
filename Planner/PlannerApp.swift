@@ -83,7 +83,6 @@ struct PlannerApp: App {
         let rise = PlannerTask(
             title: "Wake Up",
             iconName: "sun.max.fill",
-            colorToken: TaskPaletteColor.butter.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 450,
             durationMinutes: 30,
@@ -98,7 +97,6 @@ struct PlannerApp: App {
             title: "Design the Timeline",
             notes: "Polish spring curves & rounded cards",
             iconName: "laptopcomputer",
-            colorToken: TaskPaletteColor.coral.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 540,
             durationMinutes: 90,
@@ -110,7 +108,6 @@ struct PlannerApp: App {
         let walk = PlannerTask(
             title: "Afternoon Walk & Coffee",
             iconName: "figure.walk",
-            colorToken: TaskPaletteColor.sage.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 720,
             durationMinutes: 45,
@@ -120,7 +117,6 @@ struct PlannerApp: App {
         let allDay = PlannerTask(
             title: "Water Plants",
             iconName: "leaf.fill",
-            colorToken: TaskPaletteColor.sage.rawValue,
             dayKey: todayKey,
             isAllDay: true
         )
@@ -128,7 +124,6 @@ struct PlannerApp: App {
         let windDown = PlannerTask(
             title: "Bedtime",
             iconName: "moon.stars.fill",
-            colorToken: TaskPaletteColor.lavender.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 1350,
             durationMinutes: 30,
@@ -140,7 +135,6 @@ struct PlannerApp: App {
         let inboxIdea = PlannerTask(
             title: "Call the dentist",
             iconName: "phone.fill",
-            colorToken: TaskPaletteColor.sky.rawValue,
             dayKey: nil,
             startMinuteOfDay: nil,
             durationMinutes: 30
@@ -150,7 +144,6 @@ struct PlannerApp: App {
         let review = PlannerTask(
             title: "Review & Notes",
             iconName: "note.text",
-            colorToken: TaskPaletteColor.butter.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 630,
             durationMinutes: 30
@@ -158,7 +151,6 @@ struct PlannerApp: App {
         let dinner = PlannerTask(
             title: "Dinner",
             iconName: "fork.knife",
-            colorToken: TaskPaletteColor.peach.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 1170,
             durationMinutes: 30
@@ -166,7 +158,6 @@ struct PlannerApp: App {
         let reading = PlannerTask(
             title: "Reading",
             iconName: "book.fill",
-            colorToken: TaskPaletteColor.sky.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 1200,
             durationMinutes: 60
@@ -174,7 +165,6 @@ struct PlannerApp: App {
         let inboxGroceries = PlannerTask(
             title: "Buy groceries",
             iconName: "cart.fill",
-            colorToken: TaskPaletteColor.sage.rawValue,
             dayKey: nil,
             startMinuteOfDay: nil,
             durationMinutes: 45
@@ -205,9 +195,9 @@ struct PlannerApp: App {
                 ("Call home", "phone.fill", .sky, 1200, 5),
                 ("Read", "book.fill", .lavender, 1290, 30)
             ]
-            for (title, icon, color, start, duration) in tasks {
+            for (title, icon, _, start, duration) in tasks {
                 context.insert(PlannerTask(
-                    title: title, iconName: icon, colorToken: color.rawValue,
+                    title: title, iconName: icon,
                     dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration
                 ))
             }
@@ -238,9 +228,9 @@ struct PlannerApp: App {
                     ("Sign off", "checkmark.seal.fill", .lavender, 665, 15)
                 ]
             }
-            for (title, icon, color, start, duration) in extras {
+            for (title, icon, _, start, duration) in extras {
                 context.insert(PlannerTask(
-                    title: title, iconName: icon, colorToken: color.rawValue,
+                    title: title, iconName: icon,
                     dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration
                 ))
             }
@@ -258,7 +248,7 @@ struct PlannerApp: App {
             ]
             for (index, (title, icon, start, duration)) in events.enumerated() {
                 context.insert(PlannerTask(
-                    title: title, iconName: icon, colorToken: TaskPaletteColor.sky.rawValue,
+                    title: title, iconName: icon, 
                     dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration,
                     energyImpact: .neutral, alertOffsets: [], alertAtEnd: false,
                     externalSource: .appleCalendar, externalIdentifier: "demo-\(index)-\(todayKey)"
@@ -272,9 +262,9 @@ struct PlannerApp: App {
                 ("Podcast", "headphones", .sky, max(0, minute - 10), 40),
                 ("Laundry", "washer.fill", .butter, max(0, minute - 5), 20)
             ]
-            for (title, icon, color, start, duration) in underWay {
+            for (title, icon, _, start, duration) in underWay {
                 context.insert(PlannerTask(
-                    title: title, iconName: icon, colorToken: color.rawValue,
+                    title: title, iconName: icon,
                     dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration
                 ))
             }
@@ -293,9 +283,9 @@ struct PlannerApp: App {
         for (offset, tasks) in week {
             guard let day = Calendar.current.date(byAdding: .day, value: offset, to: Date()) else { continue }
             let key = DayKeyFormatter.string(from: day)
-            for (title, icon, color, start, duration) in tasks {
+            for (title, icon, _, start, duration) in tasks {
                 context.insert(PlannerTask(
-                    title: title, iconName: icon, colorToken: color.rawValue,
+                    title: title, iconName: icon,
                     dayKey: key, startMinuteOfDay: start, durationMinutes: duration
                 ))
             }

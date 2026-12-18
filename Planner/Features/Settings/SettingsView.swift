@@ -23,7 +23,6 @@ struct SettingsView: View {
     @State private var pendingRestoreURL: URL?
     @State private var backupStatus: String?
     @State private var selectedAppIcon: String? = UIApplication.shared.alternateIconName
-    @State private var isConfirmingRecolor = false
 
     var body: some View {
         NavigationStack {
@@ -54,20 +53,6 @@ struct SettingsView: View {
                     // A menu picker's value is drawn by a button that keeps the tint it was made with,
                     // so each one is rebuilt when the app colour changes.
                     .id("appColor-\(preferences.defaultColorToken)")
-                    Toggle("Color Tasks by Type", isOn: $preferences.taskColorsByType)
-                    if preferences.taskColorsByType {
-                        Button("Recolor Existing Tasks") { isConfirmingRecolor = true }
-                            .confirmationDialog(
-                                "Recolor your tasks by type?",
-                                isPresented: $isConfirmingRecolor,
-                                titleVisibility: .visible
-                            ) {
-                                Button("Recolor Tasks") { recolorTasksByType() }
-                                Button("Cancel", role: .cancel) {}
-                            } message: {
-                                Text("Colors you picked yourself are replaced. Calendar items and your wake-up and bedtime keep theirs. You can undo this right after.")
-                            }
-                    }
                     Picker("Typography", selection: $preferences.fontStyle) {
                         ForEach(AppFontStyle.allCases) { style in
                             Text(style.displayName).tag(style)
@@ -135,9 +120,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Look")
                 } footer: {
-                    Text(preferences.taskColorsByType
-                        ? "The app color is used for buttons and today. New tasks take their type's color, such as green for exercise and blue for work; you can still pick one in the task."
-                        : "New tasks use the app color.")
+                    Text("The app color is used for buttons and today. Each task takes its category's color, such as green for health and blue for productivity.")
                 }
 
                 Section("Alerts") {
@@ -328,14 +311,6 @@ struct SettingsView: View {
                 try? modelContext.save()
             }
         )
-    }
-
-    private func recolorTasksByType() {
-        if TaskRecoloring.recolor(fetchAllTasks(), in: modelContext) > 0 {
-            AudioHapticEngine.shared.playSelectionTick()
-        }
-        // Asked for here, so the timeline has no reason to offer it again.
-        preferences.hasOfferedRecolor = true
     }
 
     private func fetchAllTasks() -> [PlannerTask] {

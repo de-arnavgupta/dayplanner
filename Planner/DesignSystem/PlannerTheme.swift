@@ -46,6 +46,8 @@ enum TaskPaletteColor: String, CaseIterable, Codable, Identifiable, Sendable {
     case plum
     /// A warm neutral for tasks that fit no type, so they don't take the app colour and read as controls.
     case stone
+    /// The cool gray-blue of miscellaneous tasks: a hue of its own, never the gray of a task ahead.
+    case slate
 
     var id: String { rawValue }
 
@@ -53,7 +55,7 @@ enum TaskPaletteColor: String, CaseIterable, Codable, Identifiable, Sendable {
     static let appDefault: TaskPaletteColor = .sage
 
     /// The colours offered as the app colour; the neutral is for tasks only.
-    static var appColorChoices: [TaskPaletteColor] { allCases.filter { $0 != .stone } }
+    static var appColorChoices: [TaskPaletteColor] { allCases.filter { $0 != .stone && $0 != .slate } }
 
     var displayName: String {
         switch self {
@@ -66,6 +68,7 @@ enum TaskPaletteColor: String, CaseIterable, Codable, Identifiable, Sendable {
         case .clay: "Warm Clay"
         case .plum: "Muted Plum"
         case .stone: "Warm Stone"
+        case .slate: "Slate"
         }
     }
 
@@ -80,6 +83,7 @@ enum TaskPaletteColor: String, CaseIterable, Codable, Identifiable, Sendable {
         case .clay: "B68E71"
         case .plum: "B974A4"
         case .stone: "B89F86"
+        case .slate: "8E9AAF"
         }
     }
 

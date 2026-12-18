@@ -128,7 +128,7 @@ enum TaskQuickActions {
             title: task.title,
             notes: task.notes,
             iconName: task.iconName,
-            colorToken: task.colorToken,
+            category: task.category,
             dayKey: dayKey,
             startMinuteOfDay: task.startMinuteOfDay,
             durationMinutes: task.durationMinutes,

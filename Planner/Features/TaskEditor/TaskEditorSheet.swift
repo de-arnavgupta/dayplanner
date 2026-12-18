@@ -37,13 +37,13 @@ struct TaskEditorSheet: View {
     @State private var notes = ""
     @State private var iconName = "checklist"
     @State private var userManuallyPickedIcon = false
-    /// Once the user picks a colour, retyping the title no longer changes it.
-    @State private var userManuallyPickedColor = false
+    /// Once the user picks a category, retyping the title no longer changes it.
+    @State private var userManuallyPickedCategory = false
     @State private var userManuallyPickedEnergy = false
     /// Tasks on the same day this one can go inside, for the More menu's Move Into.
     @State private var nestCandidates: [NestTarget] = []
-    @State private var colorToken = AppPreferences.shared.defaultColorToken
-    @State private var customColor: Color = TaskPaletteColor.appDefault.baseColor
+    /// Sets the task's colour: a colour always means one kind of task.
+    @State private var category: TaskCategory = .misc
 
     @State private var scheduleMode: TaskScheduleMode = .timeline
     @State private var selectedDate: Date = Date()
@@ -66,7 +66,6 @@ struct TaskEditorSheet: View {
     @State private var energyImpact: EnergyImpact = .neutral
 
     @State private var showIconPicker = false
-    @State private var showColorTray = false
     @State private var showTimeEditor = false
     @State private var showAlertsTray = false
     /// The slider's top end: 4 hours, or longer if the task already is, so loading doesn't clamp it.
@@ -106,7 +105,7 @@ struct TaskEditorSheet: View {
     }
 
     var body: some View {
-        let style = TaskColorStyle(token: colorToken)
+        let style = TaskColorStyle(token: category.colorToken)
 
         NavigationStack {
         VStack(spacing: 0) {
@@ -117,10 +116,6 @@ struct TaskEditorSheet: View {
                     if let parsed = pendingParse {
                         nlpBanner(parsed: parsed, accent: style.badgeColor)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
-                    }
-
-                    if showColorTray {
-                        colorTrayCard(accent: style.badgeColor)
                     }
 
                     // Only for a block under way or about to start today.
@@ -243,8 +238,7 @@ struct TaskEditorSheet: View {
         .onAppear {
             loadInitialValuesIfNeeded()
             if let editingTask { loadNestCandidates(for: editingTask) }
-            // Snapshot straight after loading, so only real edits count. The colour onChange can't
-            // move it: loading sets customColor from the same token, so the hex already matches.
+            // Snapshot straight after loading, so only real edits count.
             initialDraftSignature = draftSignature
             // New tasks start with the keyboard up on the title, like a quick-capture field.
             // Focusing here (not after a delay) means the first keystrokes land.
@@ -254,8 +248,8 @@ struct TaskEditorSheet: View {
             if !userManuallyPickedIcon && editingTask == nil {
                 iconName = IconSuggestionEngine.suggestSymbol(for: newValue)
             }
-            if !userManuallyPickedColor && editingTask == nil {
-                suggestColor(for: newValue)
+            if !userManuallyPickedCategory && editingTask == nil {
+                suggestCategory(for: newValue)
             }
             if !userManuallyPickedEnergy && editingTask == nil {
                 energyImpact = preferences.energyImpact(forNewTaskTitled: newValue)
@@ -316,24 +310,36 @@ struct TaskEditorSheet: View {
                     .tint(headerTextColor)
                 }
 
-                // The task's colour: opens the swatches under the banner.
-                Button {
-                    AudioHapticEngine.shared.playSelectionTick()
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                        showColorTray.toggle()
+                // What kind of task this is, which sets its colour: a system menu of the categories.
+                Menu {
+                    Picker("Category", selection: Binding(
+                        get: { category },
+                        set: { newValue in
+                            AudioHapticEngine.shared.playSelectionTick()
+                            userManuallyPickedCategory = true
+                            PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+                                category = newValue
+                            }
+                        }
+                    )) {
+                        ForEach(TaskCategory.allCases) { option in
+                            Label(option.name, systemImage: option.symbol).tag(option)
+                        }
                     }
+                    .pickerStyle(.inline)
                 } label: {
-                    Image(systemName: "paintpalette.fill")
+                    Image(systemName: category.symbol)
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.white)
+                        .contentTransition(.symbolEffect(.replace))
                         .frame(width: 30, height: 30)
-                        .background(Color.black.opacity(showColorTray ? 0.45 : 0.22), in: .circle)
+                        .background(Color.black.opacity(0.22), in: .circle)
                         .frame(minWidth: 40, minHeight: 44)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Choose task color")
-                .accessibilityAddTraits(showColorTray ? .isSelected : [])
+                .accessibilityLabel("Category")
+                .accessibilityValue(category.name)
 
                 if editingTask != nil {
                     let completed = isCompletedDraft
@@ -446,79 +452,6 @@ struct TaskEditorSheet: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(accent.opacity(0.35), lineWidth: 1)
         )
-    }
-
-    // MARK: - Color Tray
-
-    private func colorTrayCard(accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Task Color")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(PlannerTheme.inkPrimary)
-                Spacer()
-                ColorPicker("", selection: $customColor, supportsOpacity: false)
-                    .labelsHidden()
-                    .onChange(of: customColor) { _, newColor in
-                        // Only a genuinely new custom color replaces the token; re-syncing the picker
-                        // to a palette swatch must keep the named token (e.g. "sage").
-                        let hex = newColor.toHexString()
-                        if hex.caseInsensitiveCompare(TaskColorStyle(token: colorToken).hex) != .orderedSame {
-                            colorToken = hex
-                            userManuallyPickedColor = true
-                        }
-                    }
-                Button("Save Preset") {
-                    let hex = customColor.toHexString()
-                    var current = preferences.savedCustomHexColors
-                    if !current.contains(hex) {
-                        current.insert(hex, at: 0)
-                        preferences.savedCustomHexColors = current
-                    }
-                    AudioHapticEngine.shared.playSelectionTick()
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
-                .tint(accent)
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(TaskPaletteColor.allCases) { palette in
-                        colorSwatchButton(token: palette.rawValue, color: palette.baseColor)
-                    }
-                    ForEach(preferences.savedCustomHexColors, id: \.self) { hex in
-                        colorSwatchButton(token: hex, color: Color(hex: hex))
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-        }
-        .padding(14)
-        .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
-    }
-
-    private func colorSwatchButton(token: String, color: Color) -> some View {
-        let selected = colorToken.caseInsensitiveCompare(token) == .orderedSame
-        return Button {
-            AudioHapticEngine.shared.playSelectionTick()
-            userManuallyPickedColor = true
-            colorToken = token
-            customColor = Color(hex: TaskColorStyle(token: token).hex)
-        } label: {
-            Circle()
-                .fill(color)
-                .frame(width: 32, height: 32)
-                .overlay {
-                    if selected {
-                        Image(systemName: "checkmark")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Schedule Card
@@ -922,7 +855,7 @@ struct TaskEditorSheet: View {
     private var draftSignature: String {
         let subtasks = subtaskDrafts.map { "\($0.title)|\($0.isCompleted)" }.joined(separator: ",")
         return [
-            title, notes, iconName, colorToken, "\(scheduleMode)",
+            title, notes, iconName, category.rawValue, "\(scheduleMode)",
             DayKeyFormatter.string(from: selectedDate),
             "\(Calendar.current.component(.hour, from: startTime)):\(Calendar.current.component(.minute, from: startTime))",
             "\(Int(durationMinutes))", subtasks, newSubtaskTitle,
@@ -951,13 +884,12 @@ struct TaskEditorSheet: View {
         return parts.joined(separator: " · ")
     }
 
-    /// Recolours a new task from its title (its type's colour), crossfading the banner.
-    private func suggestColor(for title: String) {
-        let token = preferences.colorToken(forNewTaskTitled: title)
-        guard token != colorToken else { return }
+    /// Sorts a new task into the category its title suggests, crossfading the banner to its colour.
+    private func suggestCategory(for title: String) {
+        let guess = TaskCategory.guess(title: title)
+        guard guess != category else { return }
         PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
-            colorToken = token
-            customColor = Color(hex: TaskColorStyle(token: token).hex)
+            category = guess
         }
     }
 
@@ -969,8 +901,8 @@ struct TaskEditorSheet: View {
         if !userManuallyPickedIcon {
             iconName = IconSuggestionEngine.suggestSymbol(for: parsed.cleanedTitle)
         }
-        if !userManuallyPickedColor && editingTask == nil {
-            suggestColor(for: parsed.cleanedTitle)
+        if !userManuallyPickedCategory && editingTask == nil {
+            suggestCategory(for: parsed.cleanedTitle)
         }
         if let offset = parsed.dayOffset,
            let newDate = Calendar.current.date(byAdding: .day, value: offset, to: Calendar.current.startOfDay(for: Date())) {
@@ -995,8 +927,7 @@ struct TaskEditorSheet: View {
             notes = existing.notes
             iconName = existing.iconName
             userManuallyPickedIcon = true
-            colorToken = existing.colorToken
-            customColor = Color(hex: TaskColorStyle(token: existing.colorToken).hex)
+            category = existing.category
 
             if existing.isInbox {
                 scheduleMode = .inbox
@@ -1082,7 +1013,7 @@ struct TaskEditorSheet: View {
         task.title = trimmedTitle
         task.notes = notes
         task.iconName = iconName
-        task.colorToken = colorToken
+        task.category = category
         task.dayKey = Self.seriesDayKey(for: targetDayKey, openedOccurrence: openedOccurrence, keepsRepeating: recurrence != .none)
         task.startMinuteOfDay = targetStartMinute
         task.isAllDay = targetAllDay
@@ -1147,7 +1078,7 @@ struct TaskEditorSheet: View {
             title: "\(source.title) Copy",
             notes: source.notes,
             iconName: source.iconName,
-            colorToken: source.colorToken,
+            category: source.category,
             dayKey: source.dayKey,
             startMinuteOfDay: source.startMinuteOfDay.map { min(1425, $0 + source.durationMinutes) },
             durationMinutes: source.durationMinutes,

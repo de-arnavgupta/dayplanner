@@ -174,7 +174,7 @@ struct PlannerDomainTests {
             title: "Prepare Demo",
             notes: "Check slides",
             iconName: "laptopcomputer",
-            colorToken: TaskPaletteColor.sky.rawValue,
+            category: .leisure,
             dayKey: "2026-12-10",
             startMinuteOfDay: 600,
             durationMinutes: 45,
@@ -185,7 +185,7 @@ struct PlannerDomainTests {
         try context.save()
 
         let data = try BackupExportService.makeExportData(from: [task])
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("struct-test-backup.json")
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("planner-test-backup.json")
         try data.write(to: tempURL)
         defer { try? FileManager.default.removeItem(at: tempURL) }
 
@@ -196,6 +196,9 @@ struct PlannerDomainTests {
         let restored = try restoreContext.fetch(FetchDescriptor<PlannerTask>())
         #expect(restored.count == 1)
         #expect(restored.first?.title == "Prepare Demo")
+        // A category chosen by hand, not the one the title suggests, comes back with its colour.
+        #expect(restored.first?.category == .leisure)
+        #expect(restored.first?.colorToken == TaskPaletteColor.plum.rawValue)
         #expect(restored.first?.subtasks.count == 1)
         #expect(restored.first?.subtasks.first?.isCompleted == true)
     }
@@ -1034,14 +1037,14 @@ struct PlannerDomainTests {
         let tuesdayKey = DayKeyFormatter.string(from: tuesday, calendar: calendar)
 
         let tasks = [
-            PlannerTask(title: "a", colorToken: "coral", dayKey: mondayKey, startMinuteOfDay: 540),
-            PlannerTask(title: "b", colorToken: "coral", dayKey: mondayKey, startMinuteOfDay: 600),
-            PlannerTask(title: "c", colorToken: "sky", dayKey: tuesdayKey, startMinuteOfDay: 600),
-            PlannerTask(title: "daily", colorToken: "sage", dayKey: mondayKey, startMinuteOfDay: 480, recurrence: .daily),
-            PlannerTask(title: "wake", colorToken: "butter", dayKey: mondayKey, startMinuteOfDay: 420, isBookendAnchor: true, recurrence: .daily)
+            PlannerTask(title: "a", category: .social, dayKey: mondayKey, startMinuteOfDay: 540),
+            PlannerTask(title: "b", category: .social, dayKey: mondayKey, startMinuteOfDay: 600),
+            PlannerTask(title: "c", category: .productivity, dayKey: tuesdayKey, startMinuteOfDay: 600),
+            PlannerTask(title: "daily", category: .health, dayKey: mondayKey, startMinuteOfDay: 480, recurrence: .daily),
+            PlannerTask(title: "wake", dayKey: mondayKey, startMinuteOfDay: 420, isBookendAnchor: true, recurrence: .daily)
         ]
         let dots = TimelineLayoutEngine.dotColorTokens(for: [monday, tuesday], tasks: tasks, calendar: calendar)
-        #expect(dots[mondayKey] == ["coral", "sage"])
+        #expect(dots[mondayKey] == ["peach", "sage"])
         #expect(dots[tuesdayKey] == ["sky", "sage"])
     }
 
@@ -1054,18 +1057,18 @@ struct PlannerDomainTests {
         let tuesdayKey = DayKeyFormatter.string(from: tuesday, calendar: calendar)
 
         let tasks = [
-            PlannerTask(title: "late", colorToken: "coral", dayKey: mondayKey, startMinuteOfDay: 1380, durationMinutes: 120),
-            PlannerTask(title: "a", colorToken: "sky", dayKey: mondayKey, startMinuteOfDay: 600, durationMinutes: 30),
-            PlannerTask(title: "untimed", colorToken: "plum", dayKey: mondayKey, startMinuteOfDay: nil),
-            PlannerTask(title: "daily", colorToken: "sage", dayKey: mondayKey, startMinuteOfDay: 480, durationMinutes: 15, recurrence: .daily),
-            PlannerTask(title: "wake", colorToken: "butter", dayKey: mondayKey, startMinuteOfDay: 420, isBookendAnchor: true, recurrence: .daily)
+            PlannerTask(title: "late", category: .social, dayKey: mondayKey, startMinuteOfDay: 1380, durationMinutes: 120),
+            PlannerTask(title: "a", category: .productivity, dayKey: mondayKey, startMinuteOfDay: 600, durationMinutes: 30),
+            PlannerTask(title: "untimed", category: .leisure, dayKey: mondayKey, startMinuteOfDay: nil),
+            PlannerTask(title: "daily", category: .health, dayKey: mondayKey, startMinuteOfDay: 480, durationMinutes: 15, recurrence: .daily),
+            PlannerTask(title: "wake", dayKey: mondayKey, startMinuteOfDay: 420, isBookendAnchor: true, recurrence: .daily)
         ]
         let rings = TimelineLayoutEngine.ringSegments(for: [monday, tuesday], tasks: tasks, calendar: calendar)
         #expect(rings[mondayKey] == [
             DayRingSegment(startMinute: 480, endMinute: 495, colorToken: "sage"),
             DayRingSegment(startMinute: 600, endMinute: 630, colorToken: "sky"),
             // A task running past midnight stops at the end of its day.
-            DayRingSegment(startMinute: 1380, endMinute: 1440, colorToken: "coral")
+            DayRingSegment(startMinute: 1380, endMinute: 1440, colorToken: "peach")
         ])
         #expect(rings[tuesdayKey] == [DayRingSegment(startMinute: 480, endMinute: 495, colorToken: "sage")])
     }
@@ -1117,22 +1120,29 @@ func timesFollowLocaleClock() {
     #expect(text.contains("23") == !uses12Hour, "\(text)")
 }
 
-@Test("New tasks take their type's colour, a neutral when nothing matches, and the app colour when asked")
-func taskColoursFollowType() {
-    #expect(IconSuggestionEngine.suggestColorToken(for: "gym") == TaskPaletteColor.sage.rawValue)
-    #expect(IconSuggestionEngine.suggestColorToken(for: "call mom") == IconCategory.food.paletteColor.rawValue)
-    #expect(IconSuggestionEngine.suggestColorToken(for: "qzxv") == TaskPaletteColor.stone.rawValue)
-    #expect(!TaskPaletteColor.appColorChoices.contains(.stone))
+@Test("Every task has a category from its title, and its colour is always the category's")
+@MainActor
+func tasksTakeTheirCategoryColour() {
+    #expect(TaskCategory.guess(title: "gym") == .health)
+    #expect(TaskCategory.guess(title: "call mom") == .social)
+    #expect(TaskCategory.guess(title: "Lecture on design") == .productivity)
+    #expect(TaskCategory.guess(title: "Design the Timeline") == .productivity)
+    #expect(TaskCategory.guess(title: "paint") == .leisure)
+    #expect(TaskCategory.guess(title: "qzxv") == .misc)
+    #expect(TaskCategory.guess(title: "Bedtime", isBookendAnchor: true) == .routines)
+    // Seven different colours, none of them an app colour choice made only for tasks.
+    #expect(Set(TaskCategory.allCases.map(\.palette)).count == 7)
+    #expect(!TaskPaletteColor.appColorChoices.contains(.slate))
+
+    let gym = PlannerTask(title: "gym")
+    #expect(gym.category == .health && gym.colorToken == TaskPaletteColor.sage.rawValue)
+    gym.category = .leisure
+    #expect(gym.colorToken == TaskPaletteColor.plum.rawValue)
+    #expect(PlannerTask(title: "anything", category: .home).colorToken == TaskPaletteColor.clay.rawValue)
 
     let preferences = AppPreferences.shared
-    let savedMode = preferences.taskColorsByType
-    defer { preferences.taskColorsByType = savedMode }
-
-    preferences.taskColorsByType = true
     #expect(preferences.colorToken(forNewTaskTitled: "   ") == preferences.defaultColorToken)
     #expect(preferences.colorToken(forNewTaskTitled: "gym") == TaskPaletteColor.sage.rawValue)
-    preferences.taskColorsByType = false
-    #expect(preferences.colorToken(forNewTaskTitled: "gym") == preferences.defaultColorToken)
 }
 
 @Test("A task only goes inside a different, longer task that isn't a wake-up or bedtime anchor")
@@ -1210,18 +1220,25 @@ func energyFollowsType() {
 }
 
 @MainActor
-@Test("Recoloring by type skips calendar items, day markers and tasks already the right color")
-func recolorChanges() {
-    let gym = PlannerTask(title: "gym", colorToken: TaskPaletteColor.coral.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 480, durationMinutes: 60)
-    let already = PlannerTask(title: "gym", colorToken: IconSuggestionEngine.suggestColorToken(for: "gym"), dayKey: "2026-12-16", startMinuteOfDay: 600, durationMinutes: 60)
-    let marker = PlannerTask(title: "Wake Up", colorToken: TaskPaletteColor.butter.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 390, durationMinutes: 30, isBookendAnchor: true)
-    let event = PlannerTask(title: "gym", colorToken: TaskPaletteColor.coral.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 700, durationMinutes: 60)
-    event.externalSource = .appleCalendar
+@Test("Tasks made before categories get the one their title suggests, and a chosen one is kept")
+func olderTasksGetCategories() throws {
+    let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+    let context = container.mainContext
+    let old = PlannerTask(title: "gym", dayKey: "2026-12-16", startMinuteOfDay: 480)
+    old.categoryRaw = ""
+    old.colorToken = TaskPaletteColor.coral.rawValue
+    let chosen = PlannerTask(title: "gym", category: .leisure)
+    let event = PlannerTask(title: "Lecture", externalSource: .appleCalendar)
+    event.categoryRaw = ""
+    event.colorToken = TaskPaletteColor.sky.rawValue
+    [old, chosen, event].forEach(context.insert)
 
-    let changes = TaskRecoloring.changes(in: [gym, already, marker, event])
-    #expect(changes.count == 1)
-    #expect(changes.first?.task.id == gym.id)
-    #expect(changes.first?.token == IconSuggestionEngine.suggestColorToken(for: "gym"))
+    #expect(TaskCategorizing.needingCategory(in: [old, chosen, event]).count == 2)
+    #expect(TaskCategorizing.assignMissing([old, chosen, event], in: context) == 2)
+    #expect(old.category == .health && old.colorToken == TaskPaletteColor.sage.rawValue)
+    #expect(chosen.category == .leisure)
+    #expect(event.categoryRaw == TaskCategory.productivity.rawValue)
+    #expect(TaskCategorizing.needingCategory(in: [old, chosen, event]).isEmpty)
 }
 
 @Test("The Inbox plan sheet opens on the next quarter hour")

@@ -232,6 +232,7 @@ struct RootShellView: View {
             refreshPastIncompleteCount()
             syncWidgetAndSpotlight()
             BackupExportService.writeDailyBackupIfNeeded(tasks: allTasks, retentionCount: preferences.backupRetentionCount)
+            TaskCategorizing.assignMissing(allTasks, in: modelContext)
         }
         // Every change to tasks is saved, so a save is the signal to sync. This replaced hashing
         // every field of every task on each redraw of the shell to spot changes.
@@ -693,10 +694,6 @@ struct RootShellView: View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         return VStack(spacing: 0) {
-            if showsRecolorOffer {
-                recolorOffer(accent: accent)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
-            }
 
             if perspective == .daily {
                 WeekHeaderStripView(
@@ -800,63 +797,6 @@ struct RootShellView: View {
         PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
             selectedDate = target
         }
-    }
-
-    /// Tasks made before colours followed a task's type are all still the app colour. This offers,
-    /// once, to bring them in line; either answer puts it away for good. (Settings keeps the action.)
-    private var showsRecolorOffer: Bool {
-        guard preferences.taskColorsByType, !preferences.hasOfferedRecolor, perspective == .daily,
-              !dragCoordinator.isDragging else { return false }
-        return TaskRecoloring.changes(in: allTasks).count >= 3
-    }
-
-    private func recolorOffer(accent: Color) -> some View {
-        let count = TaskRecoloring.changes(in: allTasks).count
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                ForEach([TaskPaletteColor.sage, .sky, .peach, .plum, .clay], id: \.self) { color in
-                    Capsule()
-                        .fill(TaskColorStyle(token: color.rawValue).badgeColor)
-                        .frame(width: 12, height: 18)
-                }
-                .accessibilityHidden(true)
-                Text("Color tasks by type?")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(PlannerTheme.inkPrimary)
-                    .padding(.leading, 4)
-            }
-            Text("New tasks take a color from what they are, such as green for exercise and blue for work. \(count) older tasks can match.")
-                .font(.footnote)
-                .foregroundStyle(PlannerTheme.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                Button("Recolor \(count) Tasks") {
-                    PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
-                        TaskRecoloring.recolor(allTasks, in: modelContext)
-                        preferences.hasOfferedRecolor = true
-                    }
-                    AudioHapticEngine.shared.playSelectionTick()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(PlannerTheme.inkPrimary)
-                .foregroundStyle(PlannerTheme.paperCanvas)
-
-                Button("Not Now") {
-                    PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
-                        preferences.hasOfferedRecolor = true
-                    }
-                }
-                .buttonStyle(.bordered)
-                .tint(PlannerTheme.inkPrimary)
-            }
-            .font(.subheadline.weight(.semibold))
-            .buttonBorderShape(.capsule)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 18, style: .continuous))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
     }
 
     /// What the day on screen is called: Today, Tomorrow or Yesterday, and otherwise its weekday.
@@ -1198,7 +1138,7 @@ struct RootShellView: View {
                 title: item.title,
                 notes: item.notes,
                 iconName: item.iconName,
-                colorToken: item.colorToken,
+                category: item.category,
                 dayKey: targetKey,
                 startMinuteOfDay: item.startMinuteOfDay,
                 durationMinutes: item.durationMinutes,

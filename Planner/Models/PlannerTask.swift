@@ -146,7 +146,11 @@ final class PlannerTask {
     var title: String = ""
     var notes: String = ""
     var iconName: String = "checklist"
+    /// Always the category's colour: set through `category`, kept here for the widgets, the Lock
+    /// Screen and backups, which read a colour, not a category.
     var colorToken: String = TaskPaletteColor.appDefault.rawValue
+    /// A `TaskCategory`; empty in tasks made before categories, which are given one at launch.
+    var categoryRaw: String = ""
     /// Canonical yyyy-MM-dd string in user's local calendar. `nil` indicates an Inbox item.
     var dayKey: String?
     /// Minutes from midnight (`0...1439`). `nil` when All-Day or Inbox.
@@ -182,7 +186,7 @@ final class PlannerTask {
         title: String,
         notes: String = "",
         iconName: String = "checklist",
-        colorToken: String = TaskPaletteColor.appDefault.rawValue,
+        category: TaskCategory? = nil,
         dayKey: String? = nil,
         startMinuteOfDay: Int? = nil,
         durationMinutes: Int = 15,
@@ -203,7 +207,6 @@ final class PlannerTask {
         self.title = title
         self.notes = notes
         self.iconName = iconName
-        self.colorToken = colorToken
         self.dayKey = dayKey
         self.startMinuteOfDay = startMinuteOfDay
         self.durationMinutes = durationMinutes
@@ -219,6 +222,17 @@ final class PlannerTask {
         self.alertAtEnd = alertAtEnd
         self.externalSourceRaw = externalSource.rawValue
         self.externalIdentifier = externalIdentifier
+        // Given, or guessed from the title; the colour follows.
+        self.category = category ?? TaskCategory.guess(title: title, isBookendAnchor: isBookendAnchor)
+    }
+
+    /// What kind of task this is. Setting it sets the colour too.
+    var category: TaskCategory {
+        get { TaskCategory(rawValue: categoryRaw) ?? TaskCategory.guess(title: title, isBookendAnchor: isBookendAnchor) }
+        set {
+            categoryRaw = newValue.rawValue
+            colorToken = newValue.colorToken
+        }
     }
 
     var recurrence: RecurrenceFrequency {

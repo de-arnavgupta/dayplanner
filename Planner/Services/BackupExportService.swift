@@ -38,6 +38,7 @@ struct PlannerBackupPayload: Codable, Sendable {
         var inboxOrder: Int? = nil
         var customSoundName: String? = nil
         var createdAt: Date? = nil
+        var categoryRaw: String? = nil
     }
 
     let exportedAt: Date
@@ -97,7 +98,8 @@ enum BackupExportService {
                 allDayOrder: task.allDayOrder,
                 inboxOrder: task.inboxOrder,
                 customSoundName: task.customSoundName,
-                createdAt: task.createdAt
+                createdAt: task.createdAt,
+                categoryRaw: task.categoryRaw
             )
         }
         let payload = PlannerBackupPayload(exportedAt: Date(), appVersion: "1.0", tasks: dtos)
@@ -220,7 +222,8 @@ enum BackupExportService {
                 title: dto.title,
                 notes: dto.notes,
                 iconName: dto.iconName,
-                colorToken: dto.colorToken,
+                // Older backups have no category: the title chooses one, as for older tasks.
+                category: dto.categoryRaw.flatMap(TaskCategory.init(rawValue:)),
                 dayKey: dto.dayKey,
                 startMinuteOfDay: dto.startMinuteOfDay,
                 durationMinutes: dto.durationMinutes,

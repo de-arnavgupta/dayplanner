@@ -23,6 +23,7 @@ enum WidgetTheme {
         case "clay": Color(hex: "B68E71")
         case "plum": Color(hex: "B974A4")
         case "stone": Color(hex: "B89F86")
+        case "slate": Color(hex: "8E9AAF")
         default: Color(hex: token)
         }
     }

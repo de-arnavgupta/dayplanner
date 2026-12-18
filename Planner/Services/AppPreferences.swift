@@ -28,34 +28,24 @@ final class AppPreferences {
         didSet { defaults.set(fontStyle.rawValue, forKey: "fontStyle") }
     }
 
-    /// The app colour: buttons, today, the + and selection. New tasks use it only when
-    /// `taskColorsByType` is off.
+    /// The app colour: buttons, today, the + and selection. Tasks take their category's colour.
     var defaultColorToken: String {
         didSet { defaults.set(defaultColorToken, forKey: "defaultColorToken") }
     }
 
-    /// New tasks take their type's colour ("gym" sage, "call mom" peach) instead of the app colour.
-    var taskColorsByType: Bool {
-        didSet { defaults.set(taskColorsByType, forKey: "taskColorsByType") }
-    }
 
     /// The colour a new task with this title starts with.
     /// An empty title keeps the app colour, so a new editor doesn't open grey.
     func colorToken(forNewTaskTitled title: String) -> String {
-        guard taskColorsByType, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return defaultColorToken
         }
-        return IconSuggestionEngine.suggestColorToken(for: title)
+        return TaskCategory.guess(title: title).colorToken
     }
 
     /// The energy level a new task with this title starts with: its type's, while energy is on.
     func energyImpact(forNewTaskTitled title: String) -> EnergyImpact {
         energyMonitorEnabled ? IconSuggestionEngine.suggestEnergyImpact(for: title) : .neutral
-    }
-
-    /// Set once the timeline has offered to recolour older tasks by type, whatever the answer.
-    var hasOfferedRecolor: Bool {
-        didSet { defaults.set(hasOfferedRecolor, forKey: "hasOfferedRecolor") }
     }
 
     var energyMonitorEnabled: Bool {
@@ -93,17 +83,6 @@ final class AppPreferences {
         didSet { defaults.set(durationPresets, forKey: "durationPresets") }
     }
 
-    var savedCustomHexColors: [String] {
-        didSet {
-            let capped = Array(savedCustomHexColors.prefix(12))
-            if capped != savedCustomHexColors {
-                savedCustomHexColors = capped
-                return
-            }
-            defaults.set(capped, forKey: "savedCustomHexColors")
-        }
-    }
-
     var backupRetentionCount: Int {
         didSet {
             let clamped = max(1, min(30, backupRetentionCount))
@@ -127,8 +106,6 @@ final class AppPreferences {
         self.hasCompletedOnboarding = defaults.bool(forKey: "hasCompletedOnboarding")
         self.fontStyle = AppFontStyle(rawValue: defaults.string(forKey: "fontStyle") ?? "") ?? .rounded
         self.defaultColorToken = defaults.string(forKey: "defaultColorToken") ?? TaskPaletteColor.appDefault.rawValue
-        self.taskColorsByType = defaults.object(forKey: "taskColorsByType") as? Bool ?? true
-        self.hasOfferedRecolor = defaults.bool(forKey: "hasOfferedRecolor")
         self.energyMonitorEnabled = defaults.object(forKey: "energyMonitorEnabled") as? Bool ?? true
 
         let storedLimit = defaults.integer(forKey: "dailyEnergyLimit")
@@ -141,8 +118,6 @@ final class AppPreferences {
 
         let storedPresets = defaults.array(forKey: "durationPresets") as? [Int]
         self.durationPresets = (storedPresets?.isEmpty == false) ? storedPresets! : [15, 30, 45, 60, 90, 120]
-
-        self.savedCustomHexColors = defaults.stringArray(forKey: "savedCustomHexColors") ?? []
 
         let storedRetention = defaults.integer(forKey: "backupRetentionCount")
         self.backupRetentionCount = storedRetention > 0 ? storedRetention : 7
