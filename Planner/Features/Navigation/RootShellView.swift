@@ -114,7 +114,7 @@ struct RootShellView: View {
     /// The Catch Up badge doesn't need to be exact on every redraw: it's counted after saves and when
     /// the app comes back.
     private func refreshPastIncompleteCount() {
-        let count = TimelineLayoutEngine.pastIncompleteTasks(from: allTasks).count
+        let count = LateTasks.earlier(from: allTasks).count
         if count != pastIncompleteCount { pastIncompleteCount = count }
     }
 
@@ -165,7 +165,7 @@ struct RootShellView: View {
             }
         }
         .sheet(isPresented: $showCatchUpSheet) {
-            CatchUpSheetView()
+            UnfinishedTasksSheet()
                 .plannerSheetTint()
                 .presentationDetents([.large])
                 .presentationCornerRadius(28)
@@ -739,7 +739,8 @@ struct RootShellView: View {
                                 focusedTaskID = task.id
                             },
                             onDropComplete: handleDropResult,
-                            isCurrent: isCurrent
+                            isCurrent: isCurrent,
+                            onOpenUnfinished: { showCatchUpSheet = true }
                         )
                     }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))

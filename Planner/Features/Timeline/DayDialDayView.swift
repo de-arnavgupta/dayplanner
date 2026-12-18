@@ -18,6 +18,8 @@ struct DayDialDayView: View {
     var isCurrent = true
     /// A task to bring into view in the list, cleared once shown.
     var revealTaskID: Binding<UUID?> = .constant(nil)
+    /// Opens Unfinished Tasks from the "not done from earlier" row, shown on today only.
+    var onOpenUnfinished: (() -> Void)? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -32,6 +34,8 @@ struct DayDialDayView: View {
     @State private var openSteps: Set<UUID> = []
     /// The row just brought into view, marked for a moment so the eye finds it.
     @State private var flashedBlockID: UUID?
+    /// A late task whose Move menu asked to pick a time.
+    @State private var pickingLate: LateTask?
 
     private var preferences: AppPreferences { .shared }
     private var calendar: Calendar { .current }
@@ -110,6 +114,16 @@ struct DayDialDayView: View {
                             .listRowInsets(EdgeInsets())
                     }
 
+                    // Left undone on earlier days: one row, on today, that opens them all (MED-11.1).
+                    if relation == .today, let onOpenUnfinished {
+                        let earlier = LateTasks.earlier(from: allTasks, before: context.date, calendar: calendar)
+                        if !earlier.isEmpty {
+                            Section {
+                                earlierRow(count: earlier.count, open: onOpenUnfinished)
+                            }
+                        }
+                    }
+
                     // Tasks sharing their time are named once, together, with a fix; not on a day
                     // already past.
                     // Calendar events are moved like tasks, so their overlaps are named too.
@@ -182,6 +196,9 @@ struct DayDialDayView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .sheet(item: $pickingLate) { late in
+            LatePickTimeSheet(late: late, allTasks: allTasks)
+        }
     }
 
     // MARK: The dial
@@ -394,6 +411,11 @@ struct DayDialDayView: View {
         let canMove = !block.isBookendAnchor
         // Wake Up and Bedtime mark the day's ends: they are never struck through.
         let isDone = block.isCompleted && canTick
+        // Its time has passed without a tick: said in words, with a way out (MED-3.1).
+        let late: LateTask? = {
+            guard canTick, let task, case .missed = Self.state(of: block, relation: relation, nowSecond: nowSecond) else { return nil }
+            return LateTask(task: task, dayKey: dayKey)
+        }()
 
         // The row is a button, so the list highlights it on touch like any other row.
         return Button {
@@ -415,6 +437,10 @@ struct DayDialDayView: View {
                         .strikethrough(isDone)
 
                     HStack(spacing: 4) {
+                        if late != nil {
+                            Text("Not done")
+                                .fontWeight(.semibold)
+                        }
                         if isRunning {
                             Text("Now")
                                 .fontWeight(.semibold)
@@ -427,6 +453,9 @@ struct DayDialDayView: View {
                         Text(
                             block.isBookendAnchor
                                 ? DayKeyFormatter.formatTime(minuteOfDay: block.startMinute % 1440)
+                                // Late: "Not done" takes the room the length had, which the times already say.
+                                : late != nil
+                                ? "\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute % 1440))–\(DayKeyFormatter.formatTime(minuteOfDay: (block.startMinute + block.durationMinutes) % 1440))"
                                 : DayKeyFormatter.formatTimeRange(startMinute: block.startMinute, durationMinutes: block.durationMinutes)
                         )
                         .monospacedDigit()
@@ -444,6 +473,10 @@ struct DayDialDayView: View {
                 }
 
                 Spacer(minLength: 0)
+
+                if let late {
+                    LateMoveButton(late: late, allTasks: allTasks) { pickingLate = $0 }
+                }
 
                 if canTick, let task {
                     Button {
@@ -508,6 +541,9 @@ struct DayDialDayView: View {
         }
         // The same moves, and a nudge either way, as named actions for VoiceOver.
         .accessibilityActions {
+            if let late {
+                LateMoveItems(late: late, allTasks: allTasks) { pickingLate = $0 }
+            }
             if canMove, let task {
                 if task.startMinuteOfDay != nil {
                     Button("Move 15 minutes earlier") {
@@ -547,6 +583,28 @@ struct DayDialDayView: View {
         Button("Delete", systemImage: "trash", role: .destructive) {
             delete(task, on: dayKey)
         }
+    }
+
+    /// "7 not done from earlier", at the top of today, opening Unfinished Tasks.
+    private func earlierRow(count: Int, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.uturn.forward")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(PlannerTheme.inkSecondary)
+                    .frame(width: 30, height: 30)
+                Text("\(count) not done from earlier")
+                    .font(.body)
+                    .foregroundStyle(PlannerTheme.inkPrimary)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens Unfinished Tasks")
     }
 
     // MARK: Steps

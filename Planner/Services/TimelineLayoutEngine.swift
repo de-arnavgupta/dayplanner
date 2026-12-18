@@ -588,25 +588,4 @@ nonisolated enum TimelineLayoutEngine {
         }
         return result
     }
-
-    static func pastIncompleteTasks(
-        from tasks: [PlannerTask],
-        before referenceDate: Date = Date(),
-        calendar: Calendar = .current
-    ) -> [PlannerTask] {
-        let todayStart = calendar.startOfDay(for: referenceDate)
-        return tasks.filter { task in
-            guard !task.isHiddenLocally,
-                  !task.isBookendAnchor,
-                  !task.isExternal,
-                  task.recurrence == .none,
-                  !task.isCompleted,
-                  let key = task.dayKey,
-                  let date = DayKeyFormatter.date(from: key, calendar: calendar) else {
-                return false
-            }
-            return calendar.startOfDay(for: date) < todayStart
-        }
-        .sorted { ($0.dayKey ?? "") > ($1.dayKey ?? "") }
-    }
 }

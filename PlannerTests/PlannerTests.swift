@@ -2032,3 +2032,45 @@ func allDayAlerts() {
     plants.toggleCompleted(on: key)
     #expect(!NotificationScheduler.taskAlerts(for: [wake, plants], now: at(480)).contains { $0.id.contains(key) })
 }
+
+@Test("Late tasks: one-off tasks left on earlier days, and a repeating task only when its last time was missed")
+func lateTasksFromEarlierDays() {
+    let calendar = Calendar(identifier: .gregorian)
+    // Friday 18 December 2026, midday.
+    let today = calendar.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 12))!
+    func key(_ offset: Int) -> String {
+        DayKeyFormatter.string(from: calendar.date(byAdding: .day, value: offset, to: today)!, calendar: calendar)
+    }
+
+    let report = PlannerTask(title: "Write report", dayKey: key(-1), startMinuteOfDay: 540, durationMinutes: 240)
+    let done = PlannerTask(title: "Emails", dayKey: key(-2), startMinuteOfDay: 540, durationMinutes: 30, isCompleted: true)
+    let todays = PlannerTask(title: "Walk", dayKey: key(0), startMinuteOfDay: 480, durationMinutes: 30)
+    let inbox = PlannerTask(title: "Someday", durationMinutes: 30)
+    let wake = PlannerTask(title: "Wake Up", dayKey: key(-10), startMinuteOfDay: 450, isBookendAnchor: true, recurrence: .daily)
+
+    // Every day since a week ago, missed yesterday: shown once, for yesterday.
+    let stretch = PlannerTask(title: "Stretch", dayKey: key(-7), startMinuteOfDay: 420, durationMinutes: 15, recurrence: .daily)
+    // Ticked yesterday, missed the day before: its last time was done, so it is not late.
+    let pills = PlannerTask(title: "Vitamins", dayKey: key(-7), startMinuteOfDay: 480, durationMinutes: 5, recurrence: .daily)
+    pills.toggleCompleted(on: key(-1))
+    // Yesterday was taken out of the series (moved or deleted on that day): not late either.
+    let journal = PlannerTask(title: "Journal", dayKey: key(-7), startMinuteOfDay: 1260, durationMinutes: 20, recurrence: .daily)
+    journal.excludedDayKeys.append(key(-1))
+    // Starts today: no earlier time to miss.
+    let fresh = PlannerTask(title: "Read", dayKey: key(0), startMinuteOfDay: 1200, recurrence: .daily)
+
+    let late = LateTasks.earlier(from: [report, done, todays, inbox, wake, stretch, pills, journal, fresh], before: today, calendar: calendar)
+    #expect(late.map(\.task.title) == ["Stretch", "Write report"])
+    #expect(late.allSatisfy { $0.dayKey == key(-1) })
+}
+
+@Test("Free time for a late task: the first gap that fits, from a given time, and none when the day is full")
+func lateTaskFreeTime() {
+    let busy: [(start: Int, end: Int)] = [(1260, 1290), (1350, 1380)]
+    // After 21:30 with 21:00–21:30 taken: 21:30 fits 30 minutes.
+    #expect(FreeTime.firstStart(length: 30, busy: busy, notBefore: 1290, notAfter: 1440) == 1290)
+    // From 18:00, the evening's first gap.
+    #expect(FreeTime.firstStart(length: 60, busy: busy, notBefore: 1080, notAfter: 1440) == 1080)
+    // Four hours from 21:30 do not fit before midnight.
+    #expect(FreeTime.firstStart(length: 240, busy: busy, notBefore: 1290, notAfter: 1440) == nil)
+}
