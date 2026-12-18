@@ -58,12 +58,16 @@ final class FocusLiveActivityManager {
         return (state, countdown.isRunning ? end : nil)
     }
 
+    /// Ends the timers that are showing now. The list is taken here, before anything else can
+    /// start: ending is asynchronous, and reading the list later also ended the timer `start`
+    /// had just put up, 22 ms after it appeared (B3).
     func endAll() {
+        let showing = Activity<FocusActivityAttributes>.activities
+        currentActivity = nil
         Task {
-            for activity in Activity<FocusActivityAttributes>.activities {
+            for activity in showing {
                 await activity.end(nil, dismissalPolicy: .immediate)
             }
         }
-        currentActivity = nil
     }
 }
