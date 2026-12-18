@@ -5,7 +5,7 @@ import SwiftUI
 ///
 /// The dial shows the shape of the day and is where a task is moved: hold its pill and glide it
 /// round the circle. The list is where a task is read, ticked off and opened. Calendar events are
-/// thin bands inside the dial's line and rows in the list; they cannot be moved or ticked.
+/// pills too, in the calendar's colour, and rows in the list; they cannot be moved or ticked.
 struct DayDialDayView: View {
     let date: Date
     let allTasks: [PlannerTask]
@@ -114,7 +114,10 @@ struct DayDialDayView: View {
 
                     // Tasks sharing their time are named once, together, with a fix; not on a day
                     // already past.
+                    // Calendar events that share time with each other only are the calendar's
+                    // business: the app can't move them, so they get no card.
                     let overlaps = relation == .past ? [] : Self.overlapGroups(in: blocks)
+                        .filter { group in group.contains { !$0.isExternal } }
                     if !overlaps.isEmpty {
                         Section {
                             // Their own ids: a task's id belongs to its row below.
@@ -215,6 +218,20 @@ struct DayDialDayView: View {
             case .today: return nowSecond >= block.startMinute * 60 ? .done : .upcoming
             }
         }
+        // Neither is a calendar event: it is over once its time has passed, never missed.
+        if block.isExternal {
+            switch relation {
+            case .past: return .done
+            case .future: return .upcoming
+            case .today:
+                let now = Double(nowSecond) / 60
+                let start = Double(block.startMinute)
+                let length = Double(max(1, block.durationMinutes))
+                if now >= start + length { return .done }
+                if now > start { return .running(fraction: (now - start) / length) }
+                return .upcoming
+            }
+        }
         if block.isCompleted { return .done }
         switch relation {
         case .past: return .missed
@@ -240,7 +257,8 @@ struct DayDialDayView: View {
         // Everything in the list beneath is on the circle. Wake Up and Bedtime are pills like any
         // other, at the two ends of the bright part of the line, but they are not counted as tasks.
         let tasks = blocks.filter { !$0.isBookendAnchor && !$0.isExternal }
-        let pills = blocks.filter { !$0.isExternal }.map { block in
+        // Calendar events are pills like tasks, fixed where the calendar puts them.
+        let pills = blocks.map { block in
             let style = TaskColorStyle(token: block.colorToken)
             return DayDialPill(
                 id: block.taskID.uuidString,
@@ -249,15 +267,8 @@ struct DayDialDayView: View {
                 color: style.badgeColor,
                 onColor: style.onBadgeColor(colorScheme: colorScheme),
                 symbol: block.iconName,
-                state: Self.state(of: block, relation: relation, nowSecond: nowSecond)
-            )
-        }
-        let bands = blocks.filter(\.isExternal).map { block in
-            DayDialBand(
-                id: block.taskID.uuidString,
-                startMinute: block.startMinute,
-                endMinute: min(1440, block.startMinute + max(1, block.durationMinutes)),
-                color: TaskColorStyle(token: block.colorToken).badgeColor
+                state: Self.state(of: block, relation: relation, nowSecond: nowSecond),
+                isFixed: block.isExternal
             )
         }
         // Something carried onto the dial from outside it (the +, or a task from the Inbox).
@@ -271,18 +282,19 @@ struct DayDialDayView: View {
             }
             : nil
         let nowMinute = nowSecond / 60
-        // Every task under way; the one ending soonest is named, as in the bar above the tabs.
+        // Every task or event under way; the one ending soonest is named, as in the bar above the
+        // tabs, so the two always agree.
+        let happening = blocks.filter { !$0.isBookendAnchor }
         let underWay = relation == .today
-            ? tasks
+            ? happening
                 .filter { !$0.isCompleted && $0.startMinute <= nowMinute && nowMinute < $0.startMinute + $0.durationMinutes }
                 .sorted { ($0.startMinute + $0.durationMinutes, $0.startMinute) < ($1.startMinute + $1.durationMinutes, $1.startMinute) }
             : []
         let running = underWay.first
-        let next = relation == .today ? tasks.first { !$0.isCompleted && $0.startMinute > nowMinute } : nil
+        let next = relation == .today ? happening.first { !$0.isCompleted && $0.startMinute > nowMinute } : nil
 
         DayDial(
             pills: pills,
-            bands: bands,
             wakeMinute: window.wake,
             sleepMinute: window.sleep,
             diameter: dialDiameter,

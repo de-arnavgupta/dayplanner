@@ -613,13 +613,37 @@ struct PlannerDomainTests {
     @Test("A week day's caption says how many tasks, how many are done, and the all-day ones")
     func weekDayCaption() {
         func day(_ tasks: Int, _ done: Int, _ allDay: Int) -> WeekCirclesView.DaySummary {
-            .init(day: .now, pills: [], bands: [], window: (420, 1380), tasks: tasks, done: done, allDay: allDay)
+            .init(day: .now, pills: [], window: (420, 1380), tasks: tasks, done: done, allDay: allDay)
         }
         #expect(WeekCirclesView.caption(day(0, 0, 0)) == "Nothing planned")
         #expect(WeekCirclesView.caption(day(1, 0, 0)) == "1 task")
         #expect(WeekCirclesView.caption(day(5, 0, 1)) == "5 tasks, 1 all-day")
         #expect(WeekCirclesView.caption(day(5, 3, 0)) == "3 of 5 done")
         #expect(WeekCirclesView.caption(day(0, 0, 2)) == "2 all-day")
+        var withEvents = day(2, 0, 0)
+        withEvents.events = 5
+        #expect(WeekCirclesView.caption(withEvents) == "2 tasks, 5 events")
+    }
+
+    @Test("A calendar event on the circle is over once its time has passed, never missed")
+    func calendarEventPillState() {
+        func block(external: Bool) -> TimelineRenderBlock {
+            TimelineRenderBlock(
+                id: UUID(), taskID: UUID(), title: "Lecture", notes: "",
+                iconName: "graduationcap.fill", colorToken: "sky",
+                startMinute: 540, durationMinutes: 60,
+                isCompleted: false, isBookendAnchor: false, isExternal: external,
+                energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+                height: 80
+            )
+        }
+        let event = block(external: true)
+        #expect(DayDialDayView.state(of: event, relation: .today, nowSecond: 500 * 60) == .upcoming)
+        #expect(DayDialDayView.state(of: event, relation: .today, nowSecond: 570 * 60) == .running(fraction: 0.5))
+        #expect(DayDialDayView.state(of: event, relation: .today, nowSecond: 700 * 60) == .done)
+        #expect(DayDialDayView.state(of: event, relation: .past, nowSecond: 0) == .done)
+        // A task not ticked by then is missed.
+        #expect(DayDialDayView.state(of: block(external: false), relation: .today, nowSecond: 700 * 60) == .missed)
     }
 
     @Test("A repeating task opened on a later day shows that day, and saving keeps the series' start")

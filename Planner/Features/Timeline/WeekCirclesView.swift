@@ -67,11 +67,12 @@ struct WeekCirclesView: View {
     struct DaySummary: Identifiable {
         let day: Date
         let pills: [DayDialPill]
-        let bands: [DayDialBand]
         let window: (wake: Int, sleep: Int)
         let tasks: Int
         let done: Int
         let allDay: Int
+        /// Calendar events with a time: on the circle, but not tasks to tick.
+        var events = 0
         var id: Date { day }
     }
 
@@ -79,7 +80,7 @@ struct WeekCirclesView: View {
         let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: day, calendar: calendar)
             .sorted { ($0.startMinute, $0.durationMinutes) < ($1.startMinute, $1.durationMinutes) }
         let relation = TimelineLayoutEngine.dayRelation(for: day, relativeTo: now, calendar: calendar)
-        let pills = blocks.filter { !$0.isExternal }.map { block in
+        let pills = blocks.map { block in
             let style = TaskColorStyle(token: block.colorToken)
             return DayDialPill(
                 id: block.id.uuidString,
@@ -88,15 +89,8 @@ struct WeekCirclesView: View {
                 color: style.badgeColor,
                 onColor: style.onBadgeColor(colorScheme: colorScheme),
                 symbol: block.iconName,
-                state: DayDialDayView.state(of: block, relation: relation, nowSecond: nowSecond)
-            )
-        }
-        let bands = blocks.filter(\.isExternal).map { block in
-            DayDialBand(
-                id: block.id.uuidString,
-                startMinute: block.startMinute,
-                endMinute: min(1440, block.startMinute + max(1, block.durationMinutes)),
-                color: TaskColorStyle(token: block.colorToken).badgeColor
+                state: DayDialDayView.state(of: block, relation: relation, nowSecond: nowSecond),
+                isFixed: block.isExternal
             )
         }
         let window = SpatialDragCoordinator.dayWindow(
@@ -110,11 +104,11 @@ struct WeekCirclesView: View {
         return DaySummary(
             day: day,
             pills: pills,
-            bands: bands,
             window: window,
             tasks: tasks.count,
             done: tasks.filter(\.isCompleted).count,
-            allDay: allDay
+            allDay: allDay,
+            events: blocks.filter(\.isExternal).count
         )
     }
 
@@ -127,7 +121,6 @@ struct WeekCirclesView: View {
             VStack(spacing: 6) {
                 DayDial(
                     pills: day.pills,
-                    bands: day.bands,
                     wakeMinute: day.window.wake,
                     sleepMinute: day.window.sleep,
                     diameter: diameter,
@@ -185,6 +178,7 @@ struct WeekCirclesView: View {
         if day.tasks > 0 {
             parts.append(day.done > 0 ? "\(day.done) of \(day.tasks) done" : day.tasks == 1 ? "1 task" : "\(day.tasks) tasks")
         }
+        if day.events > 0 { parts.append(day.events == 1 ? "1 event" : "\(day.events) events") }
         if day.allDay > 0 { parts.append("\(day.allDay) all-day") }
         return parts.isEmpty ? "Nothing planned" : parts.joined(separator: ", ")
     }

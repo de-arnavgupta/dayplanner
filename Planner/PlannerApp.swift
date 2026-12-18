@@ -17,10 +17,11 @@ struct PlannerApp: App {
         // -demoStacked: a long task with four short ones inside it, two at the same minute.
         // -demoDialGallery: every made-up day the dial is tested on, each on a small dial.
         // -demoNow: any sample day, plus two tasks under way at this moment, sharing their time.
+        // -demoCalendar: any sample day, plus made-up calendar events, one under way now.
         // -demoOnboarding: a first launch, every time. Nothing is kept: the tasks are in memory and
         // the settings go to a scratch store (see AppPreferences), so the real ones are untouched.
         let arguments = ProcessInfo.processInfo.arguments
-        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay", "-demoStacked", "-demoDialGallery", "-demoNow"]
+        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay", "-demoStacked", "-demoDialGallery", "-demoNow", "-demoCalendar"]
             .contains { arguments.contains($0) }
         let rehearsal = arguments.contains(AppPreferences.onboardingRehearsalFlag)
         #else
@@ -241,6 +242,26 @@ struct PlannerApp: App {
                 context.insert(PlannerTask(
                     title: title, iconName: icon, colorToken: color.rawValue,
                     dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration
+                ))
+            }
+        }
+        if demoArguments.contains("-demoCalendar") {
+            // Made-up calendar events, as the importer makes them: one long event under way now,
+            // two that share time with each other only, and one in the evening.
+            let minute = DayKeyFormatter.minuteOfDay(from: Date())
+            let events: [(String, String, Int, Int)] = [
+                ("Lecture", "graduationcap.fill", max(0, minute - 60), 240),
+                ("Team call", "phone.fill", 780, 40),
+                ("Commute", "tram.fill", 790, 30),
+                ("Workshop", "person.3.fill", 900, 210),
+                ("Dinner", "fork.knife", 1230, 60)
+            ]
+            for (index, (title, icon, start, duration)) in events.enumerated() {
+                context.insert(PlannerTask(
+                    title: title, iconName: icon, colorToken: TaskPaletteColor.sky.rawValue,
+                    dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration,
+                    energyImpact: .neutral, alertOffsets: [], alertAtEnd: false,
+                    externalSource: .appleCalendar, externalIdentifier: "demo-\(index)-\(todayKey)"
                 ))
             }
         }

@@ -561,7 +561,8 @@ nonisolated enum TimelineLayoutEngine {
         let wanted = Set(keys)
         var oneOffByDay: [String: [PlannerTask]] = [:]
         var repeating: [PlannerTask] = []
-        for task in tasks where !task.isBookendAnchor && !task.isHiddenLocally && !task.isAllDay && !task.isExternal {
+        // Calendar events too: the small rings show the day as the circle does.
+        for task in tasks where !task.isBookendAnchor && !task.isHiddenLocally && !task.isAllDay {
             guard task.startMinuteOfDay != nil else { continue }
             if task.recurrence == .none {
                 guard let key = task.dayKey, wanted.contains(key), !task.excludedDayKeys.contains(key) else { continue }

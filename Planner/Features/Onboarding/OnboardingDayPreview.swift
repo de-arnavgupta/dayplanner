@@ -75,9 +75,18 @@ struct OnboardingDayPreview: View, Animatable {
         }
     }
 
-    private var bands: [DayDialBand] {
+    /// A calendar event, once the calendar is connected: a fixed pill like the real ones.
+    private var event: [DayDialPill] {
         guard showsCalendarEvent else { return [] }
-        return [DayDialBand(id: "event", startMinute: wakeMinute + 510, endMinute: wakeMinute + 600, color: Color(.systemRed))]
+        let start = wakeMinute + 510
+        return [DayDialPill(
+            id: "event", startMinute: start, endMinute: start + 90,
+            color: Color(.systemRed), symbol: "calendar",
+            state: nowMinute >= Double(start + 90) ? .done
+                : nowMinute > Double(start) ? .running(fraction: (nowMinute - Double(start)) / 90)
+                : .upcoming,
+            isFixed: true
+        )]
     }
 
     var body: some View {
@@ -88,8 +97,7 @@ struct OnboardingDayPreview: View, Animatable {
         let next = byStart.first { Double(start(of: $0)) >= nowMinute }
 
         DayDial(
-            pills: pills,
-            bands: bands,
+            pills: pills + event,
             wakeMinute: wakeMinute,
             sleepMinute: sleepMinute,
             diameter: 320,

@@ -22,15 +22,8 @@ struct DayDialPill: Identifiable, Equatable {
     var onColor: Color = .white
     var symbol: String
     var state: State
-}
-
-/// Something on the day that is not a task and cannot be moved: a calendar event. Drawn as a
-/// thin band just inside the line.
-struct DayDialBand: Identifiable, Equatable {
-    let id: String
-    var startMinute: Int
-    var endMinute: Int
-    var color: Color
+    /// A calendar event: drawn like a task, but it stays where it is. A hold on it glides nothing.
+    var isFixed = false
 }
 
 /// Something carried onto the dial from outside it (the +, or a task from the Inbox), and the
@@ -66,7 +59,6 @@ struct DayDialMove: Equatable {
 /// and just inside it. Each is drawn at its own time.
 struct DayDial<Center: View>: View {
     var pills: [DayDialPill]
-    var bands: [DayDialBand]
     var wakeMinute: Int
     var sleepMinute: Int
     var diameter: CGFloat
@@ -86,7 +78,6 @@ struct DayDial<Center: View>: View {
     ///   so that it can say where the pill has got to.
     init(
         pills: [DayDialPill],
-        bands: [DayDialBand] = [],
         wakeMinute: Int,
         sleepMinute: Int,
         diameter: CGFloat = 260,
@@ -98,7 +89,6 @@ struct DayDial<Center: View>: View {
         @ViewBuilder center: @escaping (DayDialMove?) -> Center
     ) {
         self.pills = pills
-        self.bands = bands
         self.wakeMinute = wakeMinute
         self.sleepMinute = sleepMinute
         self.diameter = diameter
@@ -124,7 +114,6 @@ struct DayDial<Center: View>: View {
     private static var lineRadius: CGFloat { 97 }
     private static var outerLaneRadius: CGFloat { 121 }
     private static var innerLaneRadius: CGFloat { 75 }
-    private static var bandRadius: CGFloat { 80 }
     private static var hourRadius: CGFloat { 69 }
     private static var minutesInDay: Double { DayDialScale.minutesInDay }
     /// The pill that is held rides this far from the middle: on the outer lane, lifted off the
@@ -154,15 +143,6 @@ struct DayDial<Center: View>: View {
 
         ZStack {
             Group {
-                ForEach(bands) { band in
-                    DayDialArc(
-                        from: dayScale.angle(at: Double(band.startMinute)),
-                        to: dayScale.angle(at: Double(band.endMinute)),
-                        radius: Self.bandRadius * scale
-                    )
-                    .stroke(band.color, style: StrokeStyle(lineWidth: 4 * scale, lineCap: .round))
-                }
-
                 line(pieces, on: dayScale)
 
                 // Where the held task would land: the stretch of line it would take, at its true
@@ -581,7 +561,8 @@ struct DayDial<Center: View>: View {
             let all = arranged()
             guard
                 let piece = pillUnder(degrees: finger.degrees, radius: finger.radius),
-                let item = all.first(where: { $0.id == piece.id })
+                let item = all.first(where: { $0.id == piece.id }),
+                pills.first(where: { $0.id == piece.id })?.isFixed != true
             else {
                 pressMissed = true
                 return
