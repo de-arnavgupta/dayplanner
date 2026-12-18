@@ -289,7 +289,7 @@ struct SettingsView: View {
             // Settings opens as a sheet from the ••• menu.
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    SheetConfirmButton(title: "Done") { dismiss() }
                 }
             }
             .fileExporter(

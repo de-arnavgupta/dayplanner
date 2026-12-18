@@ -1955,7 +1955,80 @@ func lineUpMovesCalendarEvents() throws {
     #expect(TaskReadSheet.alertWords(offsets: [0], atEnd: false) == "At start")
     #expect(TaskReadSheet.alertWords(offsets: [0], atEnd: true) == "At start, At end")
     #expect(TaskReadSheet.alertWords(offsets: [], atEnd: false) == "None")
-    #expect(TaskReadSheet.alertWords(offsets: [0, 15], atEnd: false).hasSuffix("before, At start"))
+    // The form stores alerts before the start as negative minutes.
+    let before = TaskReadSheet.alertWords(offsets: [0, -15, -5], atEnd: false)
+    #expect(before.hasSuffix("before, At start"))
+    #expect(!before.contains("-"))
+    #expect(before.hasPrefix("15"))
     let links = TaskReadSheet.links(in: "See https://example.com/a and https://example.com/a again, then www.apple.com, not mailto:me@example.com")
     #expect(links.map(\.absoluteString) == ["https://example.com/a", "http://www.apple.com"])
+}
+
+@Test("Repeats fall on chosen weekdays, every other week and once a year, an end date stops them, and the first day always counts")
+func repeatChoices() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.firstWeekday = 2
+    // Tuesday 8 December 2026.
+    let tuesday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 12))!
+    func day(_ offset: Int) -> Date { calendar.date(byAdding: .day, value: offset, to: tuesday)! }
+    let key = DayKeyFormatter.string(from: tuesday, calendar: calendar)
+
+    // Every week on Monday and Wednesday, starting on a Tuesday: the Tuesday counts, other Tuesdays do not.
+    let gym = PlannerTask(title: "Gym", dayKey: key, startMinuteOfDay: 1080, recurrence: .weekly)
+    gym.recurrenceWeekdays = [2, 4]
+    #expect(gym.occurs(on: day(0), calendar: calendar))
+    #expect(gym.occurs(on: day(1), calendar: calendar))
+    #expect(!gym.occurs(on: day(7), calendar: calendar))
+    #expect(gym.occurs(on: day(6), calendar: calendar))
+    #expect(gym.repeatWords(calendar: calendar).hasPrefix("Every Week on Mon, Wed"))
+
+    // Every 2 weeks on its own weekday: this week and the week after next, not next week.
+    let bins = PlannerTask(title: "Bins", dayKey: key, startMinuteOfDay: 420, recurrence: .everyTwoWeeks)
+    #expect(!bins.occurs(on: day(7), calendar: calendar))
+    #expect(bins.occurs(on: day(14), calendar: calendar))
+    #expect(!bins.occurs(on: day(21), calendar: calendar))
+    #expect(bins.occurs(on: day(28), calendar: calendar))
+
+    // Every year on the same date.
+    let birthday = PlannerTask(title: "Birthday", dayKey: key, isAllDay: true, recurrence: .yearly)
+    let nextYear = calendar.date(from: DateComponents(year: 2027, month: 12, day: 8, hour: 12))!
+    #expect(birthday.occurs(on: nextYear, calendar: calendar))
+    #expect(!birthday.occurs(on: day(30), calendar: calendar))
+
+    // An end date stops it after that day.
+    let daily = PlannerTask(title: "Stretch", dayKey: key, startMinuteOfDay: 480, recurrence: .daily)
+    daily.recurrenceEndDayKey = DayKeyFormatter.string(from: day(2), calendar: calendar)
+    #expect(daily.occurs(on: day(2), calendar: calendar))
+    #expect(!daily.occurs(on: day(3), calendar: calendar))
+}
+
+@Test("An all-day task alerts once a day at Wake Up, or at its own time, and not when it is done or switched off")
+@MainActor
+func allDayAlerts() {
+    let calendar = Calendar.current
+    let day = calendar.startOfDay(for: Date())
+    let key = DayKeyFormatter.string(from: day)
+    func at(_ minute: Int) -> Date { calendar.date(byAdding: .minute, value: minute, to: day)! }
+    let wake = PlannerTask(title: "Wake Up", dayKey: key, startMinuteOfDay: 420, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily)
+    let plants = PlannerTask(title: "Water Plants", dayKey: key, isAllDay: true, recurrence: .daily)
+    plants.allDayAlertOn = true
+    let rent = PlannerTask(title: "Pay Rent", dayKey: key, isAllDay: true)
+    rent.allDayAlertOn = true
+    rent.allDayAlertMinute = 600
+    let quiet = PlannerTask(title: "Quiet", dayKey: key, isAllDay: true)
+
+    let alerts = NotificationScheduler.taskAlerts(for: [wake, plants, rent, quiet], now: at(360))
+    let today = alerts.filter { $0.id.contains(key) }
+    #expect(today.contains { $0.title == "Water Plants" && $0.when.hour == 7 && $0.when.minute == 0 })
+    #expect(today.contains { $0.title == "Pay Rent" && $0.when.hour == 10 })
+    #expect(!alerts.contains { $0.title == "Quiet" })
+    // Seven days of plants, one rent.
+    #expect(alerts.filter { $0.title == "Water Plants" }.count == 7)
+    #expect(alerts.filter { $0.title == "Pay Rent" }.count == 1)
+
+    // Done today: no alert today; past Wake Up: none today either.
+    plants.toggleCompleted(on: key)
+    #expect(!NotificationScheduler.taskAlerts(for: [wake, plants], now: at(360)).contains { $0.id.contains(key) })
+    plants.toggleCompleted(on: key)
+    #expect(!NotificationScheduler.taskAlerts(for: [wake, plants], now: at(480)).contains { $0.id.contains(key) })
 }

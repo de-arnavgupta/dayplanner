@@ -41,7 +41,7 @@ final class NotificationScheduler {
         center.removeAllPendingNotificationRequests()
 
         let now = Date()
-        for alert in Self.taskAlerts(for: tasks, now: now) {
+        for alert in Self.taskAlerts(for: tasks, now: now, fallbackWake: AppPreferences.shared.wakeMinuteOfDay) {
             let content = UNMutableNotificationContent()
             content.title = alert.title
             content.body = alert.body
@@ -95,6 +95,7 @@ final class NotificationScheduler {
         now: Date,
         days: Int = 7,
         limit: Int = 48,
+        fallbackWake: Int = 450,
         calendar: Calendar = .current
     ) -> [TaskAlert] {
         let currentMinute = DayKeyFormatter.minuteOfDay(from: now, calendar: calendar)
@@ -104,6 +105,31 @@ final class NotificationScheduler {
             let dayKey = DayKeyFormatter.string(from: targetDate, calendar: calendar)
             let dayBlocks = TimelineLayoutEngine.dayBlocks(from: tasks, on: targetDate, calendar: calendar)
                 .sorted { $0.startMinute < $1.startMinute }
+
+            // All-day tasks alert once, at the time chosen or at that day's Wake Up (MED-4.5).
+            let wake = SpatialDragCoordinator.dayWindow(
+                in: TimelineLayoutEngine.buildSlots(blocks: dayBlocks, includeGaps: false),
+                draggedTaskID: nil,
+                fallbackWake: fallbackWake,
+                fallbackSleep: 1440
+            ).wake
+            for task in tasks where alerts.count < limit
+                && task.isAllDay && task.allDayAlertOn && !task.isExternal && !task.isBookendAnchor
+                && task.occurs(on: targetDate, calendar: calendar) && !task.isCompleted(on: dayKey) {
+                let minute = min(1439, max(0, task.allDayAlertMinute ?? wake))
+                if dayOffset == 0 && minute <= currentMinute { continue }
+                var comps = calendar.dateComponents([.year, .month, .day], from: targetDate)
+                comps.hour = minute / 60
+                comps.minute = minute % 60
+                comps.second = 0
+                alerts.append(TaskAlert(
+                    id: "task-\(task.id.uuidString)-\(dayKey)-allday",
+                    when: comps,
+                    title: task.title,
+                    body: "Today, all day",
+                    isStart: false
+                ))
+            }
 
             for block in dayBlocks where !block.isCompleted && !block.isBookendAnchor && !block.isExternal {
                 let matchingTask = tasks.first { $0.id == block.taskID }

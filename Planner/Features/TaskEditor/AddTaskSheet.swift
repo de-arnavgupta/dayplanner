@@ -45,6 +45,8 @@ struct AddTaskSheet: View {
     @State private var text = ""
     /// Readings waved away, with the words they were read from. If the words change, it is read again.
     @State private var wavedAway: [ParsedTaskDetails.Kind: String] = [:]
+    /// The kind guessed from the title that was waved away with ×; a different guess shows again.
+    @State private var guessWavedAway: TaskCategory?
     @State private var chosenDay: DayChoice?
     @State private var chosenTime: TimeChoice?
     @State private var chosenLength: Int?
@@ -163,7 +165,14 @@ struct AddTaskSheet: View {
         FreeTime.start(length: length, on: day, among: allTasks)
     }
 
-    private var category: TaskCategory { TaskCategory.guess(title: title) }
+    /// The kind of task guessed from the title, shown as a guess that can be waved away (MED-4.4).
+    private var guess: TaskCategory? {
+        guard IconSuggestionEngine.suggestion(for: title) != nil else { return nil }
+        let guess = TaskCategory.guess(title: title)
+        return guess == guessWavedAway ? nil : guess
+    }
+    private var category: TaskCategory { guess ?? .misc }
+    private var symbol: String { guess == nil ? "checklist" : IconSuggestionEngine.suggestSymbol(for: title) }
     private var accent: Color { TaskColorStyle(token: AppPreferences.shared.defaultColorToken).badgeColor }
 
     // MARK: The sheet
@@ -221,8 +230,11 @@ struct AddTaskSheet: View {
     @ViewBuilder
     private var understood: some View {
         let kinds = ParsedTaskDetails.Kind.allCases.filter { parse?.matchedText[$0] != nil }
-        if !kinds.isEmpty {
+        if !kinds.isEmpty || guess != nil {
             HStack(spacing: 8) {
+                if let guess {
+                    guessChip(guess)
+                }
                 ForEach(kinds, id: \.self) { kind in
                     Button {
                         AudioHapticEngine.shared.playSelectionTick()
@@ -251,6 +263,35 @@ struct AddTaskSheet: View {
             }
             .transition(.opacity)
         }
+    }
+
+    /// The kind guessed from the title, in its colour, with an × that leaves the task unsorted.
+    private func guessChip(_ guess: TaskCategory) -> some View {
+        let style = TaskColorStyle(token: guess.colorToken)
+        return Button {
+            AudioHapticEngine.shared.playSelectionTick()
+            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+                guessWavedAway = guess
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: guess.symbol)
+                    .font(.caption.weight(.semibold))
+                Text(guess.name)
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+                    .imageScale(.small)
+            }
+            .font(.subheadline)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .background(style.badgeColor.opacity(0.32), in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(guess.name), guessed from the title")
+        .accessibilityHint("Removes the guess.")
     }
 
     private func reading(_ kind: ParsedTaskDetails.Kind) -> String {
@@ -306,7 +347,7 @@ struct AddTaskSheet: View {
                     endMinute: min(1440, start + length),
                     color: TaskColorStyle(token: category.colorToken).badgeColor,
                     onColor: TaskColorStyle(token: category.colorToken).onBadgeColor(colorScheme: colorScheme),
-                    symbol: IconSuggestionEngine.suggestSymbol(for: title),
+                    symbol: symbol,
                     state: .done
                 )]
             } else {
@@ -537,14 +578,9 @@ struct AddTaskSheet: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Label(recurrence == .none ? "Repeat" : Self.shortName(recurrence), systemImage: "repeat")
+            Label(recurrence == .none ? "Repeat" : recurrence.shortName, systemImage: "repeat")
         }
         .accessibilityLabel("Repeat, \(recurrence.displayName)")
-    }
-
-    /// "Weekdays" for "Weekdays (Mon–Fri)": the chip has room for the name only.
-    private static func shortName(_ frequency: RecurrenceFrequency) -> String {
-        frequency.displayName.components(separatedBy: " (").first ?? frequency.displayName
     }
 
     private var alertChip: some View {
@@ -597,15 +633,7 @@ struct AddTaskSheet: View {
             }
         }
         ToolbarItem(placement: .confirmationAction) {
-            Group {
-                if #available(iOS 26.0, *) {
-                    Button("Add", systemImage: "checkmark", role: .confirm, action: addAndClose)
-                } else {
-                    Button("Add", action: addAndClose)
-                        .fontWeight(.semibold)
-                }
-            }
-            .disabled(isEmpty)
+            SheetConfirmButton(title: "Add", isDisabled: isEmpty, action: addAndClose)
         }
     }
 
@@ -630,6 +658,7 @@ struct AddTaskSheet: View {
         lastAdded = added
         text = ""
         wavedAway = [:]
+        guessWavedAway = nil
         chosenDay = nil
         chosenTime = nil
         chosenLength = nil
@@ -646,7 +675,7 @@ struct AddTaskSheet: View {
         let landing = landing
         let task = PlannerTask(
             title: title,
-            iconName: IconSuggestionEngine.suggestSymbol(for: title),
+            iconName: symbol,
             category: category,
             durationMinutes: length,
             alertOffsets: alertOffsets.sorted(by: >),
@@ -662,6 +691,8 @@ struct AddTaskSheet: View {
             task.dayKey = DayKeyFormatter.string(from: day)
             task.isAllDay = true
             task.recurrence = recurrence
+            // All-day tasks alert at Wake Up unless the form says otherwise (MED-4.5).
+            task.allDayAlertOn = true
         case .inbox:
             break
         }

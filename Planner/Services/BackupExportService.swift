@@ -39,6 +39,9 @@ struct PlannerBackupPayload: Codable, Sendable {
         var customSoundName: String? = nil
         var createdAt: Date? = nil
         var categoryRaw: String? = nil
+        var recurrenceWeekdays: [Int]? = nil
+        var allDayAlertOn: Bool? = nil
+        var allDayAlertMinute: Int? = nil
     }
 
     let exportedAt: Date
@@ -99,7 +102,10 @@ enum BackupExportService {
                 inboxOrder: task.inboxOrder,
                 customSoundName: task.customSoundName,
                 createdAt: task.createdAt,
-                categoryRaw: task.categoryRaw
+                categoryRaw: task.categoryRaw,
+                recurrenceWeekdays: task.recurrenceWeekdays,
+                allDayAlertOn: task.allDayAlertOn,
+                allDayAlertMinute: task.allDayAlertMinute
             )
         }
         let payload = PlannerBackupPayload(exportedAt: Date(), appVersion: "1.0", tasks: dtos)
@@ -242,6 +248,9 @@ enum BackupExportService {
             restored.completedDayKeys = dto.completedDayKeys ?? []
             restored.allDayOrder = dto.allDayOrder ?? 0
             restored.inboxOrder = dto.inboxOrder ?? 0
+            restored.recurrenceWeekdays = dto.recurrenceWeekdays ?? []
+            restored.allDayAlertOn = dto.allDayAlertOn ?? false
+            restored.allDayAlertMinute = dto.allDayAlertMinute
             if let sound = dto.customSoundName { restored.customSoundName = sound }
             if let createdAt = dto.createdAt { restored.createdAt = createdAt }
             for sub in dto.subtasks {

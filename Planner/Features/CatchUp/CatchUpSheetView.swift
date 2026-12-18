@@ -105,7 +105,8 @@ struct CatchUpSheetView: View {
                                 AudioHapticEngine.shared.playCompletionFeedback()
                             }
                             .buttonStyle(.borderedProminent)
-                            .tint(accent.fillUnderWhite)
+                            // The app colour, as every confirm is (W-10).
+                            .tint(Color.plannerAppTint)
                         }
                         .padding(14)
                         .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 18, style: .continuous))

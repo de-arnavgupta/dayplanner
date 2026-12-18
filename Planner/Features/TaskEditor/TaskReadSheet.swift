@@ -94,7 +94,7 @@ struct TaskReadSheet: View {
                 // Read as one: "When, Today, 18 December, 9:00 to 10:30".
                 .accessibilityElement(children: .combine)
                 if task.recurrence != .none {
-                    LabeledContent("Repeat", value: task.recurrence.displayName)
+                    LabeledContent("Repeat", value: task.repeatWords())
                 }
                 if !task.isInbox, !task.isBookendAnchor {
                     LabeledContent("Alert", value: alertText(task))
@@ -307,10 +307,11 @@ struct TaskReadSheet: View {
         return date.formatted(.dateTime.weekday(.wide).day().month(.wide))
     }
 
-    /// The alerts in words: when before the start, at the start, at the end.
+    /// The alerts in words, earliest first: before the start, at the start, at the end. An offset is
+    /// minutes from the start, so one before it is negative (-15 is 15 minutes before).
     static func alertWords(offsets: [Int], atEnd: Bool) -> String {
-        var parts = offsets.sorted(by: >).map { offset in
-            offset == 0 ? "At start" : "\(DayKeyFormatter.formatDuration(minutes: offset)) before"
+        var parts = offsets.sorted().map { offset in
+            offset == 0 ? "At start" : "\(DayKeyFormatter.formatDuration(minutes: abs(offset))) before"
         }
         if atEnd { parts.append("At end") }
         guard !parts.isEmpty else { return "None" }
@@ -318,7 +319,11 @@ struct TaskReadSheet: View {
     }
 
     private func alertText(_ task: PlannerTask) -> String {
-        Self.alertWords(offsets: task.alertOffsets, atEnd: task.alertAtEnd)
+        if task.isAllDay {
+            guard task.allDayAlertOn else { return "None" }
+            return task.allDayAlertMinute.map { DayKeyFormatter.formatTime(minuteOfDay: $0) } ?? "At Wake Up"
+        }
+        return Self.alertWords(offsets: task.alertOffsets, atEnd: task.alertAtEnd)
     }
 
     /// The web links in the notes, each once, to open as buttons.

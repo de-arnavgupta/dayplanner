@@ -201,7 +201,14 @@ private extension UIColor {
 /// cursor) fell back to system blue. Applied at each sheet's root, this tints them with the app colour.
 private struct PlannerSheetTint: ViewModifier {
     func body(content: Content) -> some View {
-        content.tint(TaskColorStyle(token: AppPreferences.shared.defaultColorToken).badgeColor.readable())
+        content.tint(Color.plannerAppTint)
+    }
+}
+
+extension Color {
+    /// The app colour as a tint: sheets' controls and every sheet's confirm button.
+    static var plannerAppTint: Color {
+        TaskColorStyle(token: AppPreferences.shared.defaultColorToken).badgeColor.readable()
     }
 }
 
