@@ -28,7 +28,9 @@ enum PlannerTheme {
     @MainActor static var accentText: Color { liveIndicator.readable() }
     static let energyRecharge = dynamicColor(lightHex: "5BA37A", darkHex: "6AB389")
     static let energyNeutral = dynamicColor(lightHex: "8B8379", darkHex: "8F8A83")
-    static let destructiveRed = dynamicColor(lightHex: "D9534F", darkHex: "FF5F57")
+    /// The system's own red, as every destructive button and swipe uses: one red in the app,
+    /// which follows Increase Contrast and the light and dark appearances as Apple's apps do.
+    static let destructiveRed = Color(uiColor: .systemRed)
 
     static let cardCornerRadius: CGFloat = 20
     static let pillCornerRadius: CGFloat = 14

@@ -126,18 +126,10 @@ struct DayDialDayView: View {
                         }
                     }
 
-                    // Tasks sharing their time are named once, together, with a fix; not on a day
-                    // already past.
-                    // Calendar events are moved like tasks, so their overlaps are named too.
-                    let overlaps = relation == .past ? [] : Self.overlapGroups(in: blocks)
-                    if !overlaps.isEmpty {
-                        Section {
-                            // Their own ids: a task's id belongs to its row below.
-                            ForEach(overlaps, id: \.overlapID) { group in
-                                overlapRow(group, fits: Self.lineUpFits(group, in: blocks), tasksByID: tasksByID, dayKey: dayKey)
-                            }
-                        }
-                    }
+                    // Tasks sharing their time carry a quiet mark on their own rows, with Line Up in
+                    // their touch-and-hold menu; no row of its own. Not on a day already past.
+                    // Calendar events are moved like tasks, so their overlaps are marked too.
+                    let overlaps = relation == .past ? [:] : Self.overlaps(in: blocks)
 
                     if blocks.isEmpty {
                         Section {
@@ -161,10 +153,10 @@ struct DayDialDayView: View {
                                                     stepRow(step)
                                                 }
                                             } label: {
-                                                row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond)
+                                                row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond, overlap: overlaps[block.id], tasksByID: tasksByID)
                                             }
                                         } else {
-                                            row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond)
+                                            row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond, overlap: overlaps[block.id], tasksByID: tasksByID)
                                         }
                                     }
                                 }
@@ -217,12 +209,13 @@ struct DayDialDayView: View {
 
     /// Upcoming, under way, done or missed: the same rule wherever a task is drawn (the dial, the week).
     static func state(of block: TimelineRenderBlock, relation: DayRelation, nowSecond: Int) -> DayDialPill.State {
-        // Wake Up and Bedtime are not ticked: they have happened once their time has come.
+        // Wake Up and Bedtime are not ticked: they have happened once their time has come, and
+        // never show a tick, even where done tasks do.
         if block.isBookendAnchor {
             switch relation {
-            case .past: return .done
+            case .past: return .passed
             case .future: return .upcoming
-            case .today: return nowSecond >= block.startMinute * 60 ? .done : .upcoming
+            case .today: return nowSecond >= block.startMinute * 60 ? .passed : .upcoming
             }
         }
         if block.isCompleted { return .done }
@@ -411,9 +404,13 @@ struct DayDialDayView: View {
         task: PlannerTask?,
         dayKey: String,
         relation: DayRelation,
-        nowSecond: Int
+        nowSecond: Int,
+        overlap: Overlap? = nil,
+        tasksByID: [UUID: PlannerTask] = [:]
     ) -> some View {
         let style = TaskColorStyle(token: block.colorToken)
+        // The others it shares time with, by name: "Dinner", "Dinner and Call".
+        let sharesWith = overlap.map { $0.group.filter { $0.id != block.id }.map(\.title).formatted(.list(type: .and)) }
         let nowMinute = nowSecond / 60
         let isRunning = relation == .today && !block.isCompleted
             && block.startMinute <= nowMinute && nowMinute < block.startMinute + block.durationMinutes
@@ -471,6 +468,14 @@ struct DayDialDayView: View {
                                 : DayKeyFormatter.formatTimeRange(startMinute: block.startMinute, durationMinutes: block.durationMinutes)
                         )
                         .monospacedDigit()
+                        // Shares its time: a small mark by the time it is about, as Mail marks a
+                        // flagged message; the dial already draws the two side by side.
+                        if let sharesWith {
+                            Image(systemName: "square.on.square")
+                                .imageScale(.small)
+                                .padding(.leading, 2)
+                                .accessibilityLabel("Overlaps \(sharesWith)")
+                        }
                         if block.subtaskCount > 0 {
                             Image(systemName: "checklist")
                                 .padding(.leading, 4)
@@ -547,6 +552,9 @@ struct DayDialDayView: View {
         }
         // Touch and hold: the moves a drag can't make on the dial, which only changes the time.
         .contextMenu {
+            if let overlap, let sharesWith {
+                overlapMenu(overlap, sharesWith: sharesWith, tasksByID: tasksByID, dayKey: dayKey)
+            }
             if canMove, let task {
                 moveMenu(task, dayKey: dayKey)
             }
@@ -555,6 +563,9 @@ struct DayDialDayView: View {
         .accessibilityActions {
             if let late {
                 LateMoveItems(late: late, allTasks: allTasks) { pickingLate = $0 }
+            }
+            if let overlap, overlap.fits {
+                Button("Line Up") { lineUp(overlap, tasksByID: tasksByID, dayKey: dayKey) }
             }
             if canMove, let task {
                 if task.startMinuteOfDay != nil {
@@ -704,44 +715,44 @@ struct DayDialDayView: View {
         return end <= min(next, 1440)
     }
 
-    /// "Lunch and Call overlap", the time they share, and a fix when there is room: one after the
-    /// other. Without room, the hint says how to move one by hand.
-    private func overlapRow(_ group: [TimelineRenderBlock], fits: Bool, tasksByID: [UUID: PlannerTask], dayKey: String) -> some View {
-        let names = group.map(\.title).formatted(.list(type: .and))
-        let start = group.map(\.startMinute).min() ?? 0
-        let end = group.map { $0.startMinute + $0.durationMinutes }.max() ?? start
-        let tasks = group.compactMap { tasksByID[$0.taskID] }
-        return HStack(spacing: 12) {
-            Image(systemName: "square.on.square")
-                .font(.body)
-                .foregroundStyle(PlannerTheme.inkSecondary)
-                .frame(width: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(names) overlap")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(PlannerTheme.inkPrimary)
-                Text(DayKeyFormatter.formatTimeRange(startMinute: start, durationMinutes: end - start))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(PlannerTheme.inkSecondary)
-                if !fits {
-                    Text("No room to line them up. Hold a task to move it.")
-                        .font(.caption)
-                        .foregroundStyle(PlannerTheme.inkSecondary)
+    /// A run of tasks sharing their time, and whether lining them up makes no new overlap.
+    struct Overlap {
+        let group: [TimelineRenderBlock]
+        let fits: Bool
+    }
+
+    /// Each overlapping block's run, by block id.
+    static func overlaps(in blocks: [TimelineRenderBlock]) -> [UUID: Overlap] {
+        var result: [UUID: Overlap] = [:]
+        for group in overlapGroups(in: blocks) {
+            let overlap = Overlap(group: group, fits: lineUpFits(group, in: blocks))
+            for block in group { result[block.id] = overlap }
+        }
+        return result
+    }
+
+    /// Heads the touch-and-hold menu of a task that shares its time: what it overlaps, and the fix
+    /// when there is room. Without room, the header says how to move one by hand.
+    @ViewBuilder
+    private func overlapMenu(_ overlap: Overlap, sharesWith: String, tasksByID: [UUID: PlannerTask], dayKey: String) -> some View {
+        Section("Overlaps \(sharesWith)") {
+            if overlap.fits {
+                Button("Line Up", systemImage: "rectangle.split.3x1") {
+                    lineUp(overlap, tasksByID: tasksByID, dayKey: dayKey)
                 }
-            }
-            Spacer(minLength: 8)
-            if fits {
-                Button("Line Up") {
-                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
-                        TaskQuickActions.lineUp(tasks, on: dayKey, in: modelContext)
-                    }
-                }
-                .font(.subheadline.weight(.semibold))
-                .buttonStyle(.borderless)
-                .accessibilityHint("Puts them one after the other.")
+            } else {
+                Button("No Room to Line Up", systemImage: "rectangle.split.3x1") {}
+                    .disabled(true)
             }
         }
-        .accessibilityElement(children: .combine)
+    }
+
+    /// One after the other, in order of start.
+    private func lineUp(_ overlap: Overlap, tasksByID: [UUID: PlannerTask], dayKey: String) {
+        let tasks = overlap.group.compactMap { tasksByID[$0.taskID] }
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+            TaskQuickActions.lineUp(tasks, on: dayKey, in: modelContext)
+        }
     }
 
     // MARK: Actions
@@ -800,7 +811,3 @@ struct DayDialDayView: View {
     }
 }
 
-private extension Array where Element == TimelineRenderBlock {
-    /// An overlap row's id, apart from the ids of the task rows it names.
-    var overlapID: String { "overlap-" + map(\.id.uuidString).joined(separator: ",") }
-}

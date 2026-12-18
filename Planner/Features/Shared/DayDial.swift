@@ -9,6 +9,9 @@ struct DayDialPill: Identifiable, Equatable {
         case running(fraction: Double)
         /// Over and done: its own color.
         case done
+        /// Wake Up or Bedtime once its time has come: its own color, but never ticked, since it is
+        /// a moment of the day and not a task.
+        case passed
         /// Over and not ticked: its own color, muted.
         case missed
     }
@@ -462,7 +465,7 @@ struct DayDial<Center: View>: View {
     /// it once the task is done, and half when its time has passed and it was not ticked.
     private func colorAmount(_ state: DayDialPill.State) -> Double {
         switch state {
-        case .done, .running: 1
+        case .done, .passed, .running: 1
         case .missed: 0.5
         case .upcoming: 0
         }
@@ -485,9 +488,14 @@ struct DayDial<Center: View>: View {
                     .opacity(piece.isHeld ? 1 : colorAmount(pill.state))
             }
 
-            Image(systemName: symbol(for: piece))
+            Image(systemName: pill.symbol)
                 .font(.system(size: Self.symbolSize(lane: piece.lane) * scale, weight: .semibold))
                 .foregroundStyle(symbolColor(for: piece))
+                .overlay(alignment: .topTrailing) {
+                    if showsDoneBadge(piece) {
+                        doneBadge(pill, size: Self.symbolSize(lane: piece.lane) * scale)
+                    }
+                }
                 .opacity(sliver ? 0 : 1)
                 .scaleEffect(piece.symbolScale)
                 // Turned back by as much as the pill is carried round, so that it stays upright.
@@ -522,17 +530,30 @@ struct DayDial<Center: View>: View {
         return minute >= sleep && minute < wake
     }
 
-    /// With Differentiate Without Color on, a done pill shows a tick, so done and missed (both in
-    /// colour, one paler) differ in shape too.
-    private func symbol(for piece: Piece) -> String {
-        if differentiateWithoutColor, !piece.isHeld, case .done = piece.pill.state { return "checkmark" }
-        return piece.pill.symbol
+    /// With Differentiate Without Color on, a done pill keeps its own symbol and wears a small
+    /// tick beside it, so done and missed (both in colour, one paler) differ in shape too, and the
+    /// task can still be told by its symbol. Wake Up and Bedtime are never done, only passed.
+    private func showsDoneBadge(_ piece: Piece) -> Bool {
+        guard differentiateWithoutColor, !piece.isHeld, case .done = piece.pill.state else { return false }
+        return true
+    }
+
+    /// A tick in a small disc of the symbol's colour, ringed in the pill's own colour so it stands
+    /// clear of the symbol it sits on.
+    private func doneBadge(_ pill: DayDialPill, size: CGFloat) -> some View {
+        Image(systemName: "checkmark.circle.fill")
+            .font(.system(size: size * 0.62, weight: .bold))
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(pill.color, pill.onColor)
+            .background(Circle().fill(pill.color).padding(-1.5))
+            .offset(x: size * 0.5, y: -size * 0.45)
+            .accessibilityHidden(true)
     }
 
     private func symbolColor(for piece: Piece) -> Color {
         if piece.isHeld { return piece.pill.onColor }
         switch piece.pill.state {
-        case .done: return piece.pill.onColor
+        case .done, .passed: return piece.pill.onColor
         case .running(let fraction): return fraction > 0.5 ? piece.pill.onColor : PlannerTheme.inkSecondary
         case .missed: return PlannerTheme.inkPrimary
         case .upcoming: return PlannerTheme.inkSecondary
