@@ -500,7 +500,8 @@ struct DayDialDayView: View {
                 } label: {
                     Label(block.isCompleted ? "Undo" : "Done", systemImage: "checkmark")
                 }
-                .tint(style.badgeColor)
+                // Swipe buttons have white labels: colours deepened until they read.
+                .tint(style.badgeColor.fillUnderWhite)
 
                 if FocusTimerView.isFocusable(
                     startMinute: block.startMinute,
@@ -513,6 +514,7 @@ struct DayDialDayView: View {
                     } label: {
                         Label("Focus", systemImage: "timer")
                     }
+                    .tint(PlannerTheme.liveIndicator.fillUnderWhite)
                 }
             }
         }

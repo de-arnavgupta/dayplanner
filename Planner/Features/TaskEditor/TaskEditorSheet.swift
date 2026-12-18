@@ -425,7 +425,7 @@ struct TaskEditorSheet: View {
                     Spacer(minLength: 0)
                     Text("Apply")
                         .fontWeight(.bold)
-                        .foregroundStyle(accent)
+                        .foregroundStyle(accent.readable(against: PlannerTheme.elevatedSurface))
                 }
                 .contentShape(.rect)
             }
@@ -556,7 +556,7 @@ struct TaskEditorSheet: View {
                                         }
                                         .buttonStyle(.borderedProminent)
                                         .buttonBorderShape(.capsule)
-                                        .tint(accent)
+                                        .tint(accent.fillUnderWhite)
                                         .controlSize(.small)
                                         .accessibilityAddTraits(.isSelected)
                                     } else {
@@ -662,7 +662,7 @@ struct TaskEditorSheet: View {
                         Text(recurrence == .none ? "Repeat: Never" : Self.shortRepeatLabel(for: recurrence))
                     }
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(recurrence == .none ? PlannerTheme.inkSecondary : accent)
+                    .foregroundStyle(recurrence == .none ? PlannerTheme.inkSecondary : accent.readable(against: PlannerTheme.elevatedSurface))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 11)
                     .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 14, style: .continuous))
@@ -690,7 +690,7 @@ struct TaskEditorSheet: View {
                         Text(energyImpact == .neutral ? "Energy: Neutral" : "Energy \(energyImpact.shortLabel)")
                     }
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(energyImpact == .neutral ? PlannerTheme.inkSecondary : accent)
+                    .foregroundStyle(energyImpact == .neutral ? PlannerTheme.inkSecondary : accent.readable(against: PlannerTheme.elevatedSurface))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 11)
                     .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 14, style: .continuous))
@@ -782,7 +782,7 @@ struct TaskEditorSheet: View {
                             .buttonStyle(.bordered)
                             .buttonBorderShape(.capsule)
                             .controlSize(.small)
-                            .tint(accent)
+                            .tint(accent.readable(against: PlannerTheme.elevatedSurface))
                         }
                     }
                 }

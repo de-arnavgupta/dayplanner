@@ -127,7 +127,8 @@ struct RootShellView: View {
                     compactContent
                 }
             }
-            .tint(accent)
+            // Links and text buttons take the tint: the app colour at a shade that reads as text.
+            .tint(accent.readable())
 
             floatingChromeOverlay
 

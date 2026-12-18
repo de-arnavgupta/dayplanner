@@ -56,7 +56,7 @@ struct EnergySheet: View {
 
                         Text("Your daily limit is set in Settings, under Day.")
                             .plannerText(.caption)
-                            .foregroundStyle(PlannerTheme.inkTertiary)
+                            .foregroundStyle(PlannerTheme.inkSecondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(18)
@@ -112,7 +112,7 @@ struct EnergySheet: View {
                             .imageScale(.small)
                     }
                     .plannerText(.subheadline, weight: .bold, monospacedDigits: true)
-                    .foregroundStyle(isRecharge ? PlannerTheme.energyRecharge : PlannerTheme.liveIndicator)
+                    .foregroundStyle(isRecharge ? PlannerTheme.energyRecharge.readable(against: PlannerTheme.elevatedSurface) : PlannerTheme.accentText)
                 }
                 .padding(12)
                 .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))

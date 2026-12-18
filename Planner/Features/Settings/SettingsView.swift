@@ -37,11 +37,12 @@ struct SettingsView: View {
                         Stepper("Daily Energy Limit: \(preferences.dailyEnergyLimit)", value: $preferences.dailyEnergyLimit, in: 30...250, step: 10)
                     }
                 } header: {
-                    Text("Day")
+                    Text("Day").settingsNote()
                 } footer: {
                     Text(preferences.energyMonitorEnabled
                         ? "The Wake Up and Bedtime markers follow these times. You can still plan a task outside them; the app points it out. Energy adds up what a day's tasks take and give back, against your daily limit."
                         : "The Wake Up and Bedtime markers follow these times. You can still plan a task outside them; the app points it out.")
+                        .settingsNote()
                 }
 
                 Section {
@@ -118,16 +119,19 @@ struct SettingsView: View {
                     }
                     .padding(.vertical, 4)
                 } header: {
-                    Text("Look")
+                    Text("Look").settingsNote()
                 } footer: {
                     Text("The app color is used for buttons and today. Each task takes its category's color, such as green for health and blue for productivity.")
+                        .settingsNote()
                 }
 
-                Section("Alerts") {
+                Section {
                     Toggle("Morning Planning Reminder", isOn: $preferences.morningPlanningEnabled)
                     Toggle("Remind Me About 4+ Overdue Tasks", isOn: $preferences.overdueNudgeEnabled)
                     Toggle("Sound Effects", isOn: $audioHaptics.soundEffectsEnabled)
                     Toggle("Haptic Feedback", isOn: $audioHaptics.hapticsEnabled)
+                } header: {
+                    Text("Alerts").settingsNote()
                 }
 
                 Section {
@@ -173,16 +177,18 @@ struct SettingsView: View {
                     }
                     .disabled(isSyncing)
                 } header: {
-                    Text("Calendars")
+                    Text("Calendars").settingsNote()
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         if let deniedAccessSource {
                             Text("Access to \(deniedAccessSource) is needed to import them. Turn it on in Settings.")
+                                .settingsNote()
                             if let url = URL(string: UIApplication.openSettingsURLString) {
                                 Link("Open Settings", destination: url)
                             }
                         }
                         Text("One-way import only: external events appear on your timeline and can be hidden locally without changing your source calendars.")
+                            .settingsNote()
                     }
                 }
 
@@ -236,12 +242,13 @@ struct SettingsView: View {
                         preferences.hasCompletedOnboarding = false
                     }
                 } header: {
-                    Text("Data")
+                    Text("Data").settingsNote()
                 } footer: {
                     if let backupStatus {
-                        Text(backupStatus)
+                        Text(backupStatus).settingsNote()
                     } else if !backups.isEmpty {
                         Text("Restoring replaces your current tasks. You are asked first, and a copy is kept.")
+                            .settingsNote()
                     }
                 }
 
@@ -249,7 +256,7 @@ struct SettingsView: View {
                     Section {
                         Text(statusBanner)
                             .plannerText(.caption, weight: .semibold)
-                            .foregroundStyle(TaskColorStyle(token: preferences.defaultColorToken).badgeColor)
+                            .foregroundStyle(PlannerTheme.accentText)
                     }
                 }
             }
@@ -443,5 +450,13 @@ private enum AlternateAppIcon: String, CaseIterable, Identifiable {
         case .espressoDark: Color(hex: "7FC49D")
         case .dustyLilac, .sageMint, .skyCerulean: .white
         }
+    }
+}
+
+private extension View {
+    /// Section headings and footers: the app's secondary ink, which reads at 5:1 on the canvas
+    /// behind this list. The system's gray is drawn for its own background and fell under 4.5:1.
+    func settingsNote() -> some View {
+        foregroundStyle(PlannerTheme.inkSecondary)
     }
 }

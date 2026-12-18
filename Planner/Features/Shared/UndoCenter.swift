@@ -190,7 +190,7 @@ struct UndoToast: View {
                 .lineLimit(1)
             Button("Undo", action: onUndo)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(TaskColorStyle(token: AppPreferences.shared.defaultColorToken).badgeColor)
+                .foregroundStyle(PlannerTheme.accentText)
                 .frame(minHeight: 44)
                 .contentShape(.rect)
         }

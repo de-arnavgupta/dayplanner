@@ -101,6 +101,7 @@ struct DayDial<Center: View>: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @State private var glide: Glide?
     /// Where a pill was let go, until the app has moved its task there. If the app does not, the
     /// pill goes back to where it came from.
@@ -448,7 +449,7 @@ struct DayDial<Center: View>: View {
                     .opacity(piece.isHeld ? 1 : colorAmount(pill.state))
             }
 
-            Image(systemName: pill.symbol)
+            Image(systemName: symbol(for: piece))
                 .font(.system(size: Self.symbolSize(lane: piece.lane) * scale, weight: .semibold))
                 .foregroundStyle(symbolColor(for: piece))
                 .opacity(sliver ? 0 : 1)
@@ -483,6 +484,13 @@ struct DayDial<Center: View>: View {
         if wake == sleep { return false }
         if wake < sleep { return minute < wake || minute >= sleep }
         return minute >= sleep && minute < wake
+    }
+
+    /// With Differentiate Without Color on, a done pill shows a tick, so done and missed (both in
+    /// colour, one paler) differ in shape too.
+    private func symbol(for piece: Piece) -> String {
+        if differentiateWithoutColor, !piece.isHeld, case .done = piece.pill.state { return "checkmark" }
+        return piece.pill.symbol
     }
 
     private func symbolColor(for piece: Piece) -> Color {

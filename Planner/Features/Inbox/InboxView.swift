@@ -166,7 +166,7 @@ struct InboxView: View {
                     .symbolEffect(.bounce, value: isTargeted)
                 Text(isTargeted ? "Release to complete" : (isDragging ? "Drop here to complete" : "Drag a task here to complete it"))
                     .font(.subheadline.weight(isDragging ? .semibold : .regular))
-                    .foregroundStyle(isDragging ? PlannerTheme.inkPrimary : PlannerTheme.inkTertiary)
+                    .foregroundStyle(isDragging ? PlannerTheme.inkPrimary : PlannerTheme.inkSecondary)
                 Spacer()
             }
             .frame(minHeight: 44)
@@ -309,7 +309,8 @@ struct InboxView: View {
             } label: {
                 Label(task.isCompleted ? "Undo" : "Done", systemImage: "checkmark")
             }
-            .tint(style.badgeColor)
+            // Swipe buttons have white labels: colours deepened until they read.
+            .tint(style.badgeColor.fillUnderWhite)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) {
@@ -325,7 +326,7 @@ struct InboxView: View {
             } label: {
                 Label("Today", systemImage: "calendar")
             }
-            .tint(TaskPaletteColor.sky.baseColor)
+            .tint(TaskPaletteColor.sky.baseColor.fillUnderWhite)
         }
     }
 

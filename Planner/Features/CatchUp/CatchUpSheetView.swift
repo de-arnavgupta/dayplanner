@@ -59,7 +59,7 @@ struct CatchUpSheetView: View {
 
                     Text("Swipe right for \(targetDayName) · Swipe left for Inbox")
                         .plannerText(.caption)
-                        .foregroundStyle(PlannerTheme.inkTertiary)
+                        .foregroundStyle(PlannerTheme.inkSecondary)
 
                     // Accessible Explicit Action Buttons
                     VStack(spacing: 10) {
@@ -105,7 +105,7 @@ struct CatchUpSheetView: View {
                                 AudioHapticEngine.shared.playCompletionFeedback()
                             }
                             .buttonStyle(.borderedProminent)
-                            .tint(accent)
+                            .tint(accent.fillUnderWhite)
                         }
                         .padding(14)
                         .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 18, style: .continuous))
@@ -214,7 +214,7 @@ struct CatchUpSheetView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 13)
                 // Deepened just enough for the white label to read on sage, sky and the rest.
-                .background(color.readable(against: .white), in: .rect(cornerRadius: 14, style: .continuous))
+                .background(color.fillUnderWhite, in: .rect(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
     }

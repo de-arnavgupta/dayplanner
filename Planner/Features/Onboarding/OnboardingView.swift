@@ -146,7 +146,7 @@ struct OnboardingView: View {
                 }
             }
         }
-        .tint(accent)
+        .tint(accent.readable())
         .onAppear(perform: runTheSampleDay)
     }
 

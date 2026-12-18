@@ -59,12 +59,13 @@ struct NativeProminentButtonModifier: ViewModifier {
             content
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
-                .tint(tint)
+                // Its label is white: the colour is deepened until the label reads.
+                .tint(tint.fillUnderWhite)
         } else {
             content
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
-                .tint(tint)
+                .tint(tint.fillUnderWhite)
         }
     }
 }

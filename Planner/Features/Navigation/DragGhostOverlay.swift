@@ -69,7 +69,7 @@ struct DragGhostOverlay: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(label.color, in: .capsule)
+                        .background(label.color.fillUnderWhite, in: .capsule)
                         // The words change as the finger moves; crossfade rather than flash.
                         .contentTransition(.opacity)
                         .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: label.text)

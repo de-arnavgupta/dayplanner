@@ -3,6 +3,7 @@ import Foundation
 import SwiftData
 import SwiftUI
 import Testing
+import UIKit
 @testable import Planner
 
 @Suite("Planner Domain Logic & Timeline Engine")
@@ -1829,5 +1830,29 @@ struct DayDialLayoutTests {
         let tasks = [Task(id: "a", start: 540, end: 600), Task(id: "b", start: 600, end: 660)]
         let layout = DayDialLayout(tasks: tasks)
         #expect(layout.lanes["a"] == 0 && layout.lanes["b"] == 0)
+    }
+}
+
+@MainActor
+@Test("Every task colour reads as text and under a white label, in light, dark and Increase Contrast")
+func paletteMeetsContrast() {
+    let light = UITraitCollection(userInterfaceStyle: .light)
+    let dark = UITraitCollection(userInterfaceStyle: .dark)
+    let high = UITraitCollection(accessibilityContrast: .high)
+    let cases: [(UITraitCollection, CGFloat)] = [
+        (light, 4.5), (dark, 4.5),
+        (UITraitCollection(traitsFrom: [light, high]), 7),
+        (UITraitCollection(traitsFrom: [dark, high]), 7),
+    ]
+    for (traits, floor) in cases {
+        let canvas = UIColor(PlannerTheme.paperCanvas).resolvedColor(with: traits)
+        #expect(UIColor(PlannerTheme.inkSecondary).resolvedColor(with: traits).contrastRatio(with: canvas) >= min(floor, 5))
+        for palette in TaskPaletteColor.allCases {
+            let color = TaskColorStyle(token: palette.rawValue).badgeColor
+            let text = UIColor(color.readable()).resolvedColor(with: traits)
+            let fill = UIColor(color.fillUnderWhite).resolvedColor(with: traits)
+            #expect(text.contrastRatio(with: canvas) >= floor - 0.01, "\(palette) as text")
+            #expect(fill.contrastRatio(with: .white) >= floor - 0.01, "\(palette) under white")
+        }
     }
 }
