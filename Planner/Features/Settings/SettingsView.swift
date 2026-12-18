@@ -69,13 +69,6 @@ struct SettingsView: View {
                                 Text("Colors you picked yourself are replaced. Calendar items and your wake-up and bedtime keep theirs. You can undo this right after.")
                             }
                     }
-                    Picker("Timeline Layout", selection: $preferences.densityMode) {
-                        ForEach(TimelineDensityMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    .id("layout-\(preferences.defaultColorToken)")
-
                     Picker("Typography", selection: $preferences.fontStyle) {
                         ForEach(AppFontStyle.allCases) { style in
                             Text(style.displayName).tag(style)

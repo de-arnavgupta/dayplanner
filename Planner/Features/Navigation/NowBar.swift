@@ -24,6 +24,8 @@ struct NowBar: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Just after the Undo line leaves, a tap meant for Undo must not open Focus in its place.
+    @State private var quietUntil = Date.distantPast
     private var preferences: AppPreferences { .shared }
 
     var body: some View {
@@ -45,6 +47,9 @@ struct NowBar: View {
         .padding(.horizontal, 16)
         .animation(reduceMotion ? nil : PlannerMotion.snappy, value: dragCoordinator.isDragging)
         .animation(reduceMotion ? nil : PlannerMotion.snappy, value: UndoCenter.shared.entry?.id)
+        .onChange(of: UndoCenter.shared.entry?.id) { old, new in
+            if old != nil, new == nil { quietUntil = Date().addingTimeInterval(0.8) }
+        }
     }
 
     // MARK: What is on
@@ -70,7 +75,10 @@ struct NowBar: View {
                 title: first.title,
                 detail: Self.timeLeft(first.endMinute - minute)
             )
-            let button = Button { onFocus(task) } label: { label }
+            let button = Button {
+                guard Date() >= quietUntil else { return }
+                onFocus(task)
+            } label: { label }
                 .buttonStyle(.plain)
                 .accessibilityLabel(running.count == 1
                     ? "Now: \(first.title), \(Self.timeLeft(first.endMinute - minute))"
