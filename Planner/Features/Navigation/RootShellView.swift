@@ -183,7 +183,9 @@ struct RootShellView: View {
                         }
                     }
                 ),
-                allTasks: allTasks
+                allTasks: allTasks,
+                // "Open Day" goes to the day on Today, from whichever tab the sheet was opened.
+                onOpenDay: { selectedTab = .timeline }
             )
             .plannerSheetTint()
             .presentationDetents([.medium, .large])
@@ -475,8 +477,28 @@ struct RootShellView: View {
         } else {
             ToolbarItem(placement: .topBarLeading) { weekTitle }
         }
+        // Back to this week, when another is on screen: the same text action as on Today.
+        if !Calendar.current.isDate(selectedDate, equalTo: Date(), toGranularity: .weekOfYear) {
+            ToolbarItem(placement: .topBarTrailing) { todayButton }
+            if #available(iOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
+        }
         ToolbarItem(placement: .topBarTrailing) { addButton }
         ToolbarItem(placement: .topBarTrailing) { moreMenu }
+    }
+
+    /// Goes back to today, on whichever tab it sits.
+    private var todayButton: some View {
+        Button("Today") {
+            AudioHapticEngine.shared.playSelectionTick()
+            let today = Calendar.current.startOfDay(for: Date())
+            dateTransitionForward = today >= selectedDate
+            PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                selectedDate = today
+            }
+        }
+        .tint(TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable())
     }
 
     private var weekTitle: some View {
@@ -703,17 +725,7 @@ struct RootShellView: View {
 
         // Trailing: the text action stays apart from the symbol actions (HIG toolbar grouping).
         if !Calendar.current.isDateInToday(selectedDate) {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Today") {
-                    AudioHapticEngine.shared.playSelectionTick()
-                    let today = Calendar.current.startOfDay(for: Date())
-                    dateTransitionForward = today >= selectedDate
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                        selectedDate = today
-                    }
-                }
-                .tint(accent.readable())
-            }
+            ToolbarItem(placement: .topBarTrailing) { todayButton }
             // Today is a text action: its own capsule, apart from the symbol buttons.
             if #available(iOS 26.0, *) {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
