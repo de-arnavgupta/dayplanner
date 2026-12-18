@@ -67,8 +67,6 @@ struct RootShellView: View {
     @State private var plusFrame = CGRect.zero
     /// The present minute, so the Now bar comes and goes as tasks start and end.
     @State private var nowTick = Date()
-    /// A task to scroll Today to, picked in the Week.
-    @State private var revealTaskID: UUID?
     /// The window the tabs are in, kept to find where each tab sits while something is carried.
     @State private var windowBox = WindowBox()
     /// Bottom safe-area inset inside a tab (includes the system tab bar) and at the root (home indicator only).
@@ -78,6 +76,8 @@ struct RootShellView: View {
     @State private var fabDragStarted = false
     @State private var isInboxDragInFlight = false
     @Namespace private var chromeNamespace
+    /// The Week's circles zoom open into their day.
+    @Namespace private var weekZoom
     /// The day a task was just saved to, so the timeline can move there once the editor closes.
     @State private var savedTaskDayKey: String?
     @State private var syncTask: Task<Void, Never>?
@@ -466,26 +466,20 @@ struct RootShellView: View {
         .accessibilityHint("Or drag it onto the circle to start a task at that time.")
     }
 
-    /// The Week tab: seven days side by side. Tapping a day opens it on Today.
+    /// The Week tab: seven small circles. Tapping a day zooms it open into its full page.
     private var weekWorkspace: some View {
-        WeekStripsView(
+        WeekCirclesView(
             anchorDate: selectedDate,
             allTasks: allTasks,
-            onOpenDay: { day, taskID in
+            zoom: weekZoom,
+            onOpenOnToday: { day in
                 AudioHapticEngine.shared.playSelectionTick()
                 dateTransitionForward = day >= selectedDate
                 selectedDate = Calendar.current.startOfDay(for: day)
-                revealTaskID = taskID
                 selectedTab = .timeline
             },
-            onAdd: { day, minute in
-                editorPresentation = TaskEditorPresentation(
-                    prefilledDayKey: DayKeyFormatter.string(from: day),
-                    prefilledStartMinute: minute
-                )
-            },
-            onPickDay: { day in
-                selectedDate = Calendar.current.startOfDay(for: day)
+            onAdd: { day in
+                editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
             },
             onShiftWeek: { delta in
                 guard let moved = Calendar.current.date(byAdding: .day, value: 7 * delta, to: selectedDate) else { return }
@@ -494,6 +488,25 @@ struct RootShellView: View {
                 }
             }
         )
+        .navigationDestination(for: WeekDayRoute.self) { route in
+            DayDialDayView(
+                date: route.day,
+                allTasks: allTasks,
+                dragCoordinator: dragCoordinator,
+                onTapTask: { task in
+                    editorPresentation = TaskEditorPresentation(
+                        taskID: task.id,
+                        prefilledDayKey: DayKeyFormatter.string(from: route.day)
+                    )
+                },
+                onFocusTask: { task in focusedTaskID = task.id },
+                onDropComplete: handleDropResult
+            )
+            .background(PlannerTheme.paperCanvas.ignoresSafeArea())
+            .navigationTitle(route.day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationTransition(.zoom(sourceID: route.day, in: weekZoom))
+        }
         .background(PlannerTheme.paperCanvas.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
@@ -535,7 +548,7 @@ struct RootShellView: View {
 
     /// "Week", with its dates beneath: the same two lines as Today's title, so the bar keeps its shape.
     private var weekTitle: some View {
-        let days = WeekStripsView.days(of: selectedDate, calendar: .current)
+        let days = WeekCirclesView.days(of: selectedDate, calendar: .current)
         let range = (days.first ?? selectedDate)..<(days.last ?? selectedDate)
         return VStack(alignment: .leading, spacing: 0) {
             Text("Week")
@@ -726,8 +739,7 @@ struct RootShellView: View {
                             focusedTaskID = task.id
                         },
                         onDropComplete: handleDropResult,
-                        onSwipeDay: shiftDay,
-                        revealTaskID: $revealTaskID
+                        onSwipeDay: shiftDay
                     )
                     .id(DayKeyFormatter.string(from: selectedDate))
                     .transition(

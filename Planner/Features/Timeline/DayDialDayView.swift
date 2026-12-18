@@ -15,7 +15,7 @@ struct DayDialDayView: View {
     let onDropComplete: ((ActiveDragPayload, DragDropTarget)) -> Void
     /// Called with 1 or -1 when the dial is swiped sideways: the next day, or the one before.
     var onSwipeDay: ((Int) -> Void)?
-    /// A task to bring into view in the list (picked in the Week), cleared once shown.
+    /// A task to bring into view in the list, cleared once shown.
     var revealTaskID: Binding<UUID?> = .constant(nil)
 
     @Environment(\.modelContext) private var modelContext

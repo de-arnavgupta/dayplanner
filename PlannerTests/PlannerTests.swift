@@ -610,32 +610,16 @@ struct PlannerDomainTests {
         #expect(!coordinator.isHoveringInboxTab)
     }
 
-    @Test("The week has one even scale: whole hours from the earliest start to the latest end")
-    func weekScaleIsEven() {
-        // Wake 7:00, bed 23:00, nothing outside: 7:00 to 23:00.
-        let plain = WeekStripScale(spans: [(540, 600)], fallbackWake: 420, fallbackSleep: 1380)
-        #expect(plain.startMinute == 420 && plain.endMinute == 1380)
-        // A task at 6:10 and one ending at 23:20 widen it to whole hours.
-        let wide = WeekStripScale(spans: [(370, 400), (1370, 1400)], fallbackWake: 420, fallbackSleep: 1380)
-        #expect(wide.startMinute == 360 && wide.endMinute == 1440)
-        // A bedtime after midnight closes the day at midnight.
-        #expect(WeekStripScale(spans: [], fallbackWake: 420, fallbackSleep: 30).endMinute == 1440)
-        // Every hour the same width.
-        let width: CGFloat = 320
-        let hour = plain.x(480, width: width) - plain.x(420, width: width)
-        #expect(abs((plain.x(1320, width: width) - plain.x(1260, width: width)) - hour) < 0.001)
-        #expect(plain.x(420, width: width) == 0 && plain.x(1380, width: width) == width)
-        #expect(plain.minute(atX: width / 2, width: width) == 900)
-        // Labels every three hours, inside the ends.
-        #expect(plain.labelledHours == [9, 12, 15, 18, 21])
-    }
-
-    @Test("Tasks at the same time take rows one above the other; tasks one after another share a row")
-    func weekLanes() {
-        #expect(WeekStripScale.lanes(for: [(540, 600), (570, 630), (660, 720)]) == [0, 1, 0])
-        #expect(WeekStripScale.lanes(for: [(540, 600), (540, 600), (540, 600)]) == [0, 1, 2])
-        #expect(WeekStripScale.lanes(for: [(540, 545), (545, 660)]) == [0, 0])
-        #expect(WeekStripScale.lanes(for: []).isEmpty)
+    @Test("A week day's caption says how many tasks, how many are done, and the all-day ones")
+    func weekDayCaption() {
+        func day(_ tasks: Int, _ done: Int, _ allDay: Int) -> WeekCirclesView.DaySummary {
+            .init(day: .now, pills: [], bands: [], window: (420, 1380), tasks: tasks, done: done, allDay: allDay)
+        }
+        #expect(WeekCirclesView.caption(day(0, 0, 0)) == "Nothing planned")
+        #expect(WeekCirclesView.caption(day(1, 0, 0)) == "1 task")
+        #expect(WeekCirclesView.caption(day(5, 0, 1)) == "5 tasks, 1 all-day")
+        #expect(WeekCirclesView.caption(day(5, 3, 0)) == "3 of 5 done")
+        #expect(WeekCirclesView.caption(day(0, 0, 2)) == "2 all-day")
     }
 
     @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")
