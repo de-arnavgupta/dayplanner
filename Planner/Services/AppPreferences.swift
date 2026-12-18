@@ -24,10 +24,6 @@ final class AppPreferences {
         didSet { defaults.set(hasCompletedOnboarding, forKey: "hasCompletedOnboarding") }
     }
 
-    var densityMode: TimelineDensityMode {
-        didSet { defaults.set(densityMode.rawValue, forKey: "densityMode") }
-    }
-
     var fontStyle: AppFontStyle {
         didSet { defaults.set(fontStyle.rawValue, forKey: "fontStyle") }
     }
@@ -129,7 +125,6 @@ final class AppPreferences {
 
     private init() {
         self.hasCompletedOnboarding = defaults.bool(forKey: "hasCompletedOnboarding")
-        self.densityMode = TimelineDensityMode(rawValue: defaults.string(forKey: "densityMode") ?? "") ?? .full
         self.fontStyle = AppFontStyle(rawValue: defaults.string(forKey: "fontStyle") ?? "") ?? .rounded
         self.defaultColorToken = defaults.string(forKey: "defaultColorToken") ?? TaskPaletteColor.appDefault.rawValue
         self.taskColorsByType = defaults.object(forKey: "taskColorsByType") as? Bool ?? true

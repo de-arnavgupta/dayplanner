@@ -1341,12 +1341,6 @@ struct RootShellView: View {
     }
 }
 
-extension EnvironmentValues {
-    /// Extra bottom margin scrolling lists add so their last rows can scroll clear of
-    /// the floating tab capsule. Zero wherever the capsule isn't shown (e.g. iPad sheets).
-    @Entry var floatingChromeClearance: CGFloat = 0
-}
-
 private extension View {
     /// Before iOS 26 there is no slot above the tab bar, so the Now bar sits at the foot of each
     /// tab's content, on the bar material, just above the tab bar.

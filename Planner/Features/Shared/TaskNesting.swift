@@ -5,6 +5,12 @@ import SwiftData
 /// go through here, so they behave the same. (Dragging a task onto another no longer does this:
 /// it kept catching tasks that were only being carried past.)
 @MainActor
+/// Another task on the same day that this one can go inside.
+struct NestTarget: Equatable, Identifiable {
+    let id: UUID
+    let title: String
+}
+
 enum TaskNesting {
     /// Whether a task can go inside another: a different task, not the wake-up or bedtime anchor,
     /// and longer than the one going in (a subtask is a step of something bigger).

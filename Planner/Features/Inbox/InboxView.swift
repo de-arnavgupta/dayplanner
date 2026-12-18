@@ -13,7 +13,6 @@ struct InboxView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isCaptureFocused: Bool
-    @Environment(\.floatingChromeClearance) private var floatingChromeClearance
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     /// Inbox tasks only (no day), filtered by the store rather than in Swift over every task.
@@ -105,7 +104,6 @@ struct InboxView: View {
             .scrollDismissesKeyboard(.interactively)
             .animation(reduceMotion ? nil : PlannerMotion.snappy, value: completedTasks.map(\.id))
             .animation(reduceMotion ? nil : PlannerMotion.snappy, value: openTasks.map(\.id))
-            .contentMargins(.bottom, floatingChromeClearance, for: .scrollContent)
             // Same warm canvas as the timeline so tabs don't jump between backgrounds.
             .scrollContentBackground(.hidden)
             .background(PlannerTheme.paperCanvas)

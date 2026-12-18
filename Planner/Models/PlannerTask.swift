@@ -82,30 +82,6 @@ nonisolated enum EnergyImpact: String, CaseIterable, Codable, Identifiable, Send
     }
 }
 
-nonisolated enum TimelineDensityMode: String, CaseIterable, Codable, Identifiable, Sendable {
-    case full
-    case simplified
-    case minimal
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .full: "Full"
-        case .simplified: "Simplified"
-        case .minimal: "Minimal"
-        }
-    }
-
-    var description: String {
-        switch self {
-        case .full: "Timestamps, free-time prompts & task previews"
-        case .simplified: "Timestamps & clean blocks without gap prompts"
-        case .minimal: "Ultra-calm blocks only — timestamps hidden"
-        }
-    }
-}
-
 nonisolated enum TimelinePerspective: String, CaseIterable, Codable, Identifiable, Sendable {
     case daily
     case weekly
