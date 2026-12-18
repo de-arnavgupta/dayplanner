@@ -27,6 +27,8 @@ struct DayDialDayView: View {
     /// Where this day's dial is on screen, kept so it can be told again to the drag coordinator
     /// when the page comes back into view.
     @State private var dialFrame = CGRect.zero
+    /// Tasks whose steps are open in the list.
+    @State private var openSteps: Set<UUID> = []
 
     private var preferences: AppPreferences { .shared }
     private var calendar: Calendar { .current }
@@ -105,6 +107,17 @@ struct DayDialDayView: View {
                             .listRowInsets(EdgeInsets())
                     }
 
+                    // Tasks sharing their time are named once, together, with a fix; not on a day
+                    // already past.
+                    let overlaps = relation == .past ? [] : Self.overlapGroups(in: blocks)
+                    if !overlaps.isEmpty {
+                        Section {
+                            ForEach(overlaps, id: \.first!.id) { group in
+                                overlapRow(group, fits: Self.lineUpFits(group, in: blocks), tasksByID: tasksByID, dayKey: dayKey)
+                            }
+                        }
+                    }
+
                     if blocks.isEmpty {
                         Section {
                             ContentUnavailableView(
@@ -119,7 +132,19 @@ struct DayDialDayView: View {
                             if !rows.isEmpty {
                                 Section(part.rawValue) {
                                     ForEach(rows) { block in
-                                        row(block, task: tasksByID[block.taskID], dayKey: dayKey, relation: relation, nowSecond: nowSecond)
+                                        let task = tasksByID[block.taskID]
+                                        if let task, !task.subtasks.isEmpty, !block.isExternal, !block.isBookendAnchor {
+                                            // The steps open in place, beneath the task, and save as they are ticked.
+                                            DisclosureGroup(isExpanded: stepsOpen(task.id)) {
+                                                ForEach(task.sortedSubtasks) { step in
+                                                    stepRow(step)
+                                                }
+                                            } label: {
+                                                row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond)
+                                            }
+                                        } else {
+                                            row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond)
+                                        }
                                     }
                                 }
                             }
@@ -394,8 +419,12 @@ struct DayDialDayView: View {
                         )
                         .monospacedDigit()
                         if block.subtaskCount > 0 {
-                            Text("· \(block.completedSubtaskCount)/\(block.subtaskCount)")
+                            Image(systemName: "checklist")
+                                .padding(.leading, 4)
+                                .accessibilityHidden(true)
+                            Text("\(block.completedSubtaskCount)/\(block.subtaskCount)")
                                 .monospacedDigit()
+                                .accessibilityLabel("\(block.completedSubtaskCount) of \(block.subtaskCount) steps done")
                         }
                     }
                     .font(.caption)
@@ -445,8 +474,185 @@ struct DayDialDayView: View {
                 } label: {
                     Label("Delete", systemImage: "trash")
                 }
+                // Destructive is red, whatever the app's color (the list takes the app's tint).
+                .tint(.red)
             }
         }
+        // Touch and hold: the moves a drag can't make on the dial, which only changes the time.
+        .contextMenu {
+            if canTick, let task {
+                moveMenu(task, dayKey: dayKey)
+            }
+        }
+        // The same moves, and a nudge either way, as named actions for VoiceOver.
+        .accessibilityActions {
+            if canTick, let task {
+                if task.startMinuteOfDay != nil {
+                    Button("Move 15 minutes earlier") {
+                        TaskQuickActions.shift(task, on: dayKey, byMinutes: -15, in: modelContext)
+                    }
+                    Button("Move 15 minutes later") {
+                        TaskQuickActions.shift(task, on: dayKey, byMinutes: 15, in: modelContext)
+                    }
+                }
+                moveMenu(task, dayKey: dayKey)
+            }
+        }
+    }
+
+    /// Move to today (from another day), to the next day, to the Inbox; duplicate; delete.
+    @ViewBuilder
+    private func moveMenu(_ task: PlannerTask, dayKey: String) -> some View {
+        let todayKey = DayKeyFormatter.string(from: Date(), calendar: calendar)
+        let nextKey = calendar.date(byAdding: .day, value: 1, to: date).map { DayKeyFormatter.string(from: $0, calendar: calendar) }
+        if dayKey != todayKey {
+            Button("Move to Today", systemImage: "arrow.uturn.backward") {
+                TaskQuickActions.move(task, from: dayKey, toDay: todayKey, in: modelContext)
+            }
+        }
+        if let nextKey, nextKey != todayKey {
+            Button("Move to \(TaskQuickActions.dayName(nextKey))", systemImage: "arrow.right") {
+                TaskQuickActions.move(task, from: dayKey, toDay: nextKey, in: modelContext)
+            }
+        }
+        Button("Move to Inbox", systemImage: "tray") {
+            TaskQuickActions.moveToInbox(task, from: dayKey, in: modelContext)
+        }
+        Button("Duplicate", systemImage: "plus.square.on.square") {
+            TaskQuickActions.duplicate(task, on: dayKey, in: modelContext)
+        }
+        Divider()
+        Button("Delete", systemImage: "trash", role: .destructive) {
+            delete(task, on: dayKey)
+        }
+    }
+
+    // MARK: Steps
+
+    private func stepsOpen(_ id: UUID) -> Binding<Bool> {
+        Binding(
+            get: { openSteps.contains(id) },
+            set: { open in
+                if open { openSteps.insert(id) } else { openSteps.remove(id) }
+            }
+        )
+    }
+
+    /// A step under its task: tick it here and it is saved at once.
+    private func stepRow(_ step: TaskSubtask) -> some View {
+        Button {
+            PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                step.isCompleted.toggle()
+                try? modelContext.save()
+            }
+            if step.isCompleted {
+                AudioHapticEngine.shared.playCompletionFeedback()
+            } else {
+                AudioHapticEngine.shared.playSelectionTick()
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: step.isCompleted ? "checkmark.circle.fill" : "circle")
+                    .font(.body)
+                    .foregroundStyle(step.isCompleted ? PlannerTheme.inkSecondary : Color(uiColor: .tertiaryLabel))
+                    .contentTransition(.symbolEffect(.replace))
+                Text(step.title)
+                    .font(.subheadline)
+                    .foregroundStyle(step.isCompleted ? PlannerTheme.inkSecondary : PlannerTheme.inkPrimary)
+                    .strikethrough(step.isCompleted)
+                Spacer(minLength: 0)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(step.title)
+        .accessibilityValue(step.isCompleted ? "Done" : "Not done")
+        .accessibilityAddTraits(step.isCompleted ? .isSelected : [])
+    }
+
+    // MARK: Overlaps
+
+    /// Runs of tasks that share time, each run in order of start. Finished tasks and the day's two
+    /// ends don't count; calendar events do, as things to plan around.
+    static func overlapGroups(in blocks: [TimelineRenderBlock]) -> [[TimelineRenderBlock]] {
+        let timed = blocks
+            .filter { !$0.isBookendAnchor && !$0.isCompleted && $0.durationMinutes > 0 }
+            .sorted { ($0.startMinute, $0.durationMinutes) < ($1.startMinute, $1.durationMinutes) }
+        var groups: [[TimelineRenderBlock]] = []
+        var current: [TimelineRenderBlock] = []
+        var end = 0
+        for block in timed {
+            if !current.isEmpty, block.startMinute < end {
+                current.append(block)
+                end = max(end, block.startMinute + block.durationMinutes)
+            } else {
+                if current.count > 1 { groups.append(current) }
+                current = [block]
+                end = block.startMinute + block.durationMinutes
+            }
+        }
+        if current.count > 1 { groups.append(current) }
+        return groups
+    }
+
+    /// Whether the group, put one after the other, ends before the next thing on the day starts,
+    /// so lining it up makes no new overlap. Follows `TaskQuickActions.lineUp`.
+    static func lineUpFits(_ group: [TimelineRenderBlock], in blocks: [TimelineRenderBlock]) -> Bool {
+        guard let first = group.first else { return false }
+        let ids = Set(group.map(\.id))
+        var end = first.startMinute + first.durationMinutes
+        for block in group.dropFirst() {
+            end = block.isExternal
+                ? max(end, block.startMinute + block.durationMinutes)
+                : max(block.startMinute, end) + block.durationMinutes
+        }
+        let next = blocks
+            .filter { !ids.contains($0.id) && $0.startMinute >= first.startMinute }
+            .map(\.startMinute)
+            .min() ?? 1440
+        return end <= min(next, 1440)
+    }
+
+    /// "Lunch and Call overlap", the time they share, and a fix when there is room: one after the
+    /// other. Without room, the hint says how to move one by hand.
+    private func overlapRow(_ group: [TimelineRenderBlock], fits: Bool, tasksByID: [UUID: PlannerTask], dayKey: String) -> some View {
+        let names = group.map(\.title).formatted(.list(type: .and))
+        let start = group.map(\.startMinute).min() ?? 0
+        let end = group.map { $0.startMinute + $0.durationMinutes }.max() ?? start
+        let tasks = group.compactMap { tasksByID[$0.taskID] }
+        // Something to move: a task of the app's own after the first.
+        let canFix = group.dropFirst().contains { !$0.isExternal }
+        return HStack(spacing: 12) {
+            Image(systemName: "square.on.square")
+                .font(.body)
+                .foregroundStyle(PlannerTheme.inkSecondary)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(names) overlap")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(PlannerTheme.inkPrimary)
+                Text(DayKeyFormatter.formatTimeRange(startMinute: start, durationMinutes: end - start))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(PlannerTheme.inkSecondary)
+                if canFix && !fits {
+                    Text("No room to line them up. Hold a task to move it.")
+                        .font(.caption)
+                        .foregroundStyle(PlannerTheme.inkSecondary)
+                }
+            }
+            Spacer(minLength: 8)
+            if canFix && fits {
+                Button("Line Up") {
+                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                        TaskQuickActions.lineUp(tasks, on: dayKey, in: modelContext)
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.borderless)
+                .accessibilityHint("Puts them one after the other.")
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: Actions

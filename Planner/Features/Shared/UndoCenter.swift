@@ -141,19 +141,27 @@ final class UndoCenter {
         let id = UUID()
         let message: String
         let snapshots: [PlannerTaskSnapshot]
+        /// Tasks the change made (a duplicate, one day of a repeating task moved on its own),
+        /// which Undo deletes.
+        var insertedIDs: [UUID] = []
     }
 
     private(set) var entry: Entry?
 
     /// Call before changing `tasks`, with what the change will say once done ("Moved to 08:00").
-    func record(_ message: String, before tasks: [PlannerTask]) {
-        entry = Entry(message: message, snapshots: tasks.map(PlannerTaskSnapshot.init))
+    func record(_ message: String, before tasks: [PlannerTask], inserting insertedIDs: [UUID] = []) {
+        entry = Entry(message: message, snapshots: tasks.map(PlannerTaskSnapshot.init), insertedIDs: insertedIDs)
     }
 
     func undo(in context: ModelContext) {
         guard let entry else { return }
         for snapshot in entry.snapshots {
             snapshot.restore(in: context)
+        }
+        if !entry.insertedIDs.isEmpty {
+            let ids = entry.insertedIDs
+            let made = (try? context.fetch(FetchDescriptor<PlannerTask>(predicate: #Predicate { ids.contains($0.id) }))) ?? []
+            for task in made { context.delete(task) }
         }
         try? context.save()
         self.entry = nil

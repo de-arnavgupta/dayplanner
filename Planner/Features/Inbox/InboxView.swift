@@ -319,6 +319,8 @@ struct InboxView: View {
             } label: {
                 Label("Delete", systemImage: "trash")
             }
+            // Destructive is red, whatever the app's color.
+            .tint(.red)
 
             Button {
                 task.dayKey = DayKeyFormatter.string(from: Date())
