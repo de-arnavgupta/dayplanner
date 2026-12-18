@@ -6,11 +6,15 @@ struct AllDayStripView: View {
     let date: Date
     let allDayTasks: [PlannerTask]
     let dragCoordinator: SpatialDragCoordinator
+    /// Only the day on screen says where its strip is: a neighbour kept ready beside it does not.
+    var isCurrent = true
     let onTapTask: (PlannerTask) -> Void
     let onToggleComplete: (PlannerTask) -> Void
     let onDropComplete: ((ActiveDragPayload, DragDropTarget)) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    /// Where the strip is, kept so it can be told again when its day is swiped to.
+    @State private var frame = CGRect.zero
     private var preferences: AppPreferences { .shared }
 
     var body: some View {
@@ -116,14 +120,18 @@ struct AllDayStripView: View {
                 )
             }
         }
-        .animation(reduceMotion ? nil : PlannerMotion.snappy, value: isDropTargeted)
-        .animation(reduceMotion ? nil : PlannerMotion.snappy, value: allDayTasks.count)
+        .animation(reduceMotion ? nil : PlannerMotion.quick, value: isDropTargeted)
+        .animation(reduceMotion ? nil : PlannerMotion.quick, value: allDayTasks.count)
         .background {
             Color.clear.onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .global)
             } action: { newFrame in
-                dragCoordinator.allDayZoneFrame = newFrame
+                frame = newFrame
+                if isCurrent { dragCoordinator.allDayZoneFrame = newFrame }
             }
+        }
+        .onChange(of: isCurrent) {
+            if isCurrent { dragCoordinator.allDayZoneFrame = frame }
         }
     }
 

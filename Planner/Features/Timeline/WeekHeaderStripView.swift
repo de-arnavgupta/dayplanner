@@ -73,7 +73,7 @@ struct WeekHeaderStripView: View {
 
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                         selectedDate = day
                     }
                 } label: {

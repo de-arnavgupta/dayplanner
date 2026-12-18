@@ -102,8 +102,8 @@ struct InboxView: View {
             .listStyle(.insetGrouped)
             // Swipe the list down to put the keyboard away.
             .scrollDismissesKeyboard(.interactively)
-            .animation(reduceMotion ? nil : PlannerMotion.snappy, value: completedTasks.map(\.id))
-            .animation(reduceMotion ? nil : PlannerMotion.snappy, value: openTasks.map(\.id))
+            .animation(reduceMotion ? nil : PlannerMotion.quick, value: completedTasks.map(\.id))
+            .animation(reduceMotion ? nil : PlannerMotion.quick, value: openTasks.map(\.id))
             // Same warm canvas as the timeline so tabs don't jump between backgrounds.
             .scrollContentBackground(.hidden)
             .background(PlannerTheme.paperCanvas)
@@ -181,8 +181,8 @@ struct InboxView: View {
                     )
             }
             .scaleEffect(isTargeted && !reduceMotion ? 1.02 : 1)
-            .animation(reduceMotion ? nil : PlannerMotion.snappy, value: isTargeted)
-            .animation(reduceMotion ? nil : PlannerMotion.snappy, value: isDragging)
+            .animation(reduceMotion ? nil : PlannerMotion.quick, value: isTargeted)
+            .animation(reduceMotion ? nil : PlannerMotion.quick, value: isDragging)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                 dragCoordinator?.inboxCompleteFrame = frame
             }
@@ -231,7 +231,7 @@ struct InboxView: View {
             tasks.count == 1 ? "Deleted \(tasks[0].title)" : "Deleted \(tasks.count) completed tasks",
             before: tasks
         )
-        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
             tasks.forEach(modelContext.delete)
             try? modelContext.save()
         }
@@ -346,7 +346,7 @@ struct InboxView: View {
     /// The circle and the leading swipe share this: the chime only when a task is done, a tick
     /// when it is brought back.
     private func toggleCompleted(_ task: PlannerTask) {
-        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
             task.isCompleted.toggle()
             try? modelContext.save()
         }

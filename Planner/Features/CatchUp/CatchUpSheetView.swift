@@ -239,7 +239,7 @@ struct CatchUpSheetView: View {
             apply()
             return
         }
-        withAnimation(PlannerMotion.snappy, completionCriteria: .logicallyComplete) {
+        withAnimation(PlannerMotion.quick, completionCriteria: .logicallyComplete) {
             cardOffset = direction.offset
         } completion: {
             // The card that comes next starts centred, not out where this one went.
@@ -251,7 +251,7 @@ struct CatchUpSheetView: View {
     }
 
     private func markDone(_ task: PlannerTask) {
-        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
             task.isCompleted = true
             try? modelContext.save()
         }
@@ -268,7 +268,7 @@ struct CatchUpSheetView: View {
         let minute = task.isAllDay ? nil : FreeTime.start(for: task, on: day, among: allTasks)
         let when = minute.map { ", \(DayKeyFormatter.formatTime(minuteOfDay: $0))" } ?? ""
         UndoCenter.shared.record("Moved to \(TaskQuickActions.dayName(DayKeyFormatter.string(from: day)))\(when)", before: [task])
-        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
             task.dayKey = DayKeyFormatter.string(from: day)
             if let minute { task.startMinuteOfDay = minute }
             try? modelContext.save()
@@ -277,7 +277,7 @@ struct CatchUpSheetView: View {
     }
 
     private func moveToInbox(_ task: PlannerTask) {
-        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
             task.dayKey = nil
             task.startMinuteOfDay = nil
             task.isAllDay = false
@@ -287,7 +287,7 @@ struct CatchUpSheetView: View {
     }
 
     private func deleteTask(_ task: PlannerTask) {
-        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
             modelContext.delete(task)
             try? modelContext.save()
         }

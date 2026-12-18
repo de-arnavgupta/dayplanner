@@ -105,7 +105,7 @@ struct FocusTimerView: View {
                         Button {
                             secondsTip.invalidate(reason: .actionPerformed)
                             AudioHapticEngine.shared.playSelectionTick()
-                            PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                                 showSeconds.toggle()
                             }
                         } label: {

@@ -190,8 +190,8 @@ struct OnboardingView: View {
                 Text(DayKeyFormatter.formatDuration(minutes: DayWindow.sleepMinuteAfterWake(wake: wakeMinute, sleep: sleepMinute) - wakeMinute))
                     .monospacedDigit()
                     .contentTransition(.numericText())
-                    .animation(reduceMotion ? nil : PlannerMotion.snappy, value: wakeMinute)
-                    .animation(reduceMotion ? nil : PlannerMotion.snappy, value: sleepMinute)
+                    .animation(reduceMotion ? nil : PlannerMotion.quick, value: wakeMinute)
+                    .animation(reduceMotion ? nil : PlannerMotion.quick, value: sleepMinute)
             }
         } footer: {
             Text("You can still plan a task outside these times; the app points it out.")
@@ -253,7 +253,7 @@ struct OnboardingView: View {
 
     private func go(to index: Int) {
         guard let next = Step(rawValue: index) else { return }
-        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
             step = next
         }
     }

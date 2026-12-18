@@ -26,6 +26,21 @@ struct DayDialPill: Identifiable, Equatable {
     var isFixed = false
 }
 
+extension Array where Element == DayDialPill {
+    /// Where each pill is, and nothing else: what to watch to know that the day has changed.
+    var placements: [DayDialPill.Placement] {
+        map { DayDialPill.Placement(id: $0.id, startMinute: $0.startMinute, endMinute: $0.endMinute) }
+    }
+}
+
+extension DayDialPill {
+    struct Placement: Hashable {
+        let id: String
+        let startMinute: Int
+        let endMinute: Int
+    }
+}
+
 /// Something carried onto the dial from outside it (the +, or a task from the Inbox), and the
 /// stretch it would take if it were let go now.
 struct DayDialArrival: Equatable {
@@ -204,7 +219,9 @@ struct DayDial<Center: View>: View {
         }
         .modifier(GlideGesture(isOn: onMove != nil, changed: glideChanged, ended: glideEnded))
         // The app has moved the task: the pills now say so themselves.
-        .onChange(of: pills) { landed = nil }
+        // Only where the pills are: their colours are rebuilt on every redraw and never compare
+        // equal, so watching the whole pill threw away a landing the moment the day redrew.
+        .onChange(of: pills.placements) { landed = nil }
         .task(id: landed) {
             // The app did not take the move: the pill goes back to where it came from.
             guard landed != nil else { return }
@@ -593,7 +610,7 @@ struct DayDial<Center: View>: View {
             )
             AudioHapticEngine.shared.playPickupFeedback()
             onHold?(true)
-            PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) { glide = picked }
+            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { glide = picked }
             return
         }
 

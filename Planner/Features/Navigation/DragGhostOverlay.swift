@@ -95,7 +95,7 @@ struct DragGhostOverlay: View {
                     }
                     .scaleEffect(dragCoordinator.isHoveringPlusHome ? 0.8 : 1)
                     .opacity(dragCoordinator.isHoveringPlusHome ? 0.7 : 1)
-                    .animation(reduceMotion ? nil : PlannerMotion.snappy, value: dragCoordinator.isHoveringPlusHome)
+                    .animation(reduceMotion ? nil : PlannerMotion.quick, value: dragCoordinator.isHoveringPlusHome)
                 } else {
                     ZStack {
                         Circle()
@@ -123,7 +123,7 @@ struct DragGhostOverlay: View {
             // Over the timeline the inline drop marker already shows the icon at the landing time;
             // hiding the floating copy avoids two competing targets.
             .opacity(isOverTimeline ? 0 : 1)
-            .animation(reduceMotion ? nil : PlannerMotion.snappy, value: dragCoordinator.isHoveringTrash)
+            .animation(reduceMotion ? nil : PlannerMotion.quick, value: dragCoordinator.isHoveringTrash)
         }
     }
 }

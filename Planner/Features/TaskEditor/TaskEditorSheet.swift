@@ -192,7 +192,7 @@ struct TaskEditorSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
                 .padding(.bottom, 24)
-                .animation(reduceMotion ? .easeInOut(duration: 0.16) : PlannerMotion.snappy, value: pendingParse)
+                .animation(reduceMotion ? .easeInOut(duration: 0.16) : PlannerMotion.quick, value: pendingParse)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
             // Swipe the content down to put the keyboard away, as in Mail and Notes.
@@ -286,7 +286,7 @@ struct TaskEditorSheet: View {
                                 .contentTransition(.symbolEffect(.replace))
                                 // The replace effect only runs inside an animation; typing a title
                                 // that changes the icon isn't one on its own.
-                                .animation(reduceMotion ? nil : PlannerMotion.snappy, value: iconName)
+                                .animation(reduceMotion ? nil : PlannerMotion.quick, value: iconName)
                         }
                 }
                 .buttonStyle(.plain)
@@ -486,7 +486,7 @@ struct TaskEditorSheet: View {
 
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                         showTimeEditor.toggle()
                     }
                 } label: {
@@ -589,7 +589,7 @@ struct TaskEditorSheet: View {
 
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                         showAlertsTray.toggle()
                     }
                 } label: {

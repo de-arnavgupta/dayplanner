@@ -183,7 +183,7 @@ struct RootShellView: View {
                     set: { newDate in
                         let forward = Calendar.current.startOfDay(for: newDate) >= Calendar.current.startOfDay(for: selectedDate)
                         dateTransitionForward = forward
-                        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                             selectedDate = newDate
                         }
                     }
@@ -284,7 +284,7 @@ struct RootShellView: View {
                     AudioHapticEngine.shared.playSelectionTick()
                     let today = Calendar.current.startOfDay(for: Date())
                     dateTransitionForward = today >= selectedDate
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                         selectedTab = .timeline
                         perspective = .daily
                         selectedDate = today
@@ -327,7 +327,7 @@ struct RootShellView: View {
                         .transition(.opacity)
                     }
                 }
-                .animation(reduceMotion ? nil : PlannerMotion.snappy, value: showsInbox)
+                .animation(reduceMotion ? nil : PlannerMotion.quick, value: showsInbox)
                 .nowBarBelow(on: !hasLiquidGlass && showsNowBar) { nowBar }
             }
 
@@ -415,7 +415,7 @@ struct RootShellView: View {
                 focusedTaskID = task.id
             },
             onUndo: {
-                PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                     UndoCenter.shared.undo(in: modelContext)
                 }
                 AudioHapticEngine.shared.playSelectionTick()
@@ -470,26 +470,23 @@ struct RootShellView: View {
 
     /// The Week tab: seven small circles. Tapping a day zooms it open into its full page.
     private var weekWorkspace: some View {
-        WeekCirclesView(
-            anchorDate: selectedDate,
-            allTasks: allTasks,
-            zoom: weekZoom,
-            onOpenOnToday: { day in
-                AudioHapticEngine.shared.playSelectionTick()
-                dateTransitionForward = day >= selectedDate
-                selectedDate = Calendar.current.startOfDay(for: day)
-                selectedTab = .timeline
-            },
-            onAdd: { day in
-                editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
-            },
-            onShiftWeek: { delta in
-                guard let moved = Calendar.current.date(byAdding: .day, value: 7 * delta, to: selectedDate) else { return }
-                PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                    selectedDate = moved
+        // The weeks lie side by side, and a swipe pages to the next as the days do on Today.
+        DatePager(position: weekPage, range: -520...520) { offset, _ in
+            WeekCirclesView(
+                anchorDate: Self.weekDay(atPage: offset, from: selectedDate),
+                allTasks: allTasks,
+                zoom: weekZoom,
+                onOpenOnToday: { day in
+                    AudioHapticEngine.shared.playSelectionTick()
+                    dateTransitionForward = day >= selectedDate
+                    selectedDate = Calendar.current.startOfDay(for: day)
+                    selectedTab = .timeline
+                },
+                onAdd: { day in
+                    editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
                 }
-            }
-        )
+            )
+        }
         .navigationDestination(for: WeekDayRoute.self) { route in
             DayDialDayView(
                 date: route.day,
@@ -541,7 +538,7 @@ struct RootShellView: View {
             AudioHapticEngine.shared.playSelectionTick()
             let today = Calendar.current.startOfDay(for: Date())
             dateTransitionForward = today >= selectedDate
-            PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                 selectedDate = today
             }
         }
@@ -632,12 +629,12 @@ struct RootShellView: View {
                 // Resting on the Inbox tab after the timeline has opened brings the Inbox back,
                 // with the task still held.
                 onOpenInbox: {
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                         isInboxDragInFlight = false
                     }
                 },
                 onOpenTimeline: {
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                         perspective = .daily
                         isInboxDragInFlight = true
                     }
@@ -665,7 +662,7 @@ struct RootShellView: View {
     private func switchDayDuringDrag(_ key: String) {
         guard let d = DayKeyFormatter.date(from: key) else { return }
         dateTransitionForward = d >= selectedDate
-        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
             selectedDate = d
         }
     }
@@ -703,7 +700,7 @@ struct RootShellView: View {
                         set: { newDate in
                             let forward = calendar.startOfDay(for: newDate) >= calendar.startOfDay(for: selectedDate)
                             dateTransitionForward = forward
-                            PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                                 selectedDate = newDate
                             }
                         }
@@ -719,37 +716,27 @@ struct RootShellView: View {
             Group {
                 switch perspective {
                 case .daily:
-                    // Two transitions: the day slides sideways inside this container when the date
-                    // changes, and the container itself zooms out when you switch to week or month.
-                    ZStack {
-                    DayDialDayView(
-                        date: selectedDate,
-                        allTasks: allTasks,
-                        dragCoordinator: dragCoordinator,
-                        onTapTask: { task in
-                            // The day it was tapped on, so a repeating task's Move Into acts on that occurrence.
-                            editorPresentation = TaskEditorPresentation(
-                                taskID: task.id,
-                                prefilledDayKey: DayKeyFormatter.string(from: selectedDate)
-                            )
-                        },
-                        onFocusTask: { task in
-                            focusedTaskID = task.id
-                        },
-                        onDropComplete: handleDropResult,
-                        onSwipeDay: shiftDay
-                    )
-                    .id(DayKeyFormatter.string(from: selectedDate))
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .move(edge: dateTransitionForward ? .trailing : .leading)
-                                    .combined(with: .opacity),
-                                removal: .move(edge: dateTransitionForward ? .leading : .trailing)
-                                    .combined(with: .opacity)
-                            )
-                    )
+                    // The days lie side by side and a swipe anywhere on the day pages to the next,
+                    // following the finger as Calendar's days do.
+                    DatePager(position: dayPage, range: -3650...3650, isLocked: dragCoordinator.isDragging) { offset, isCurrent in
+                        let day = Self.day(atPage: offset)
+                        DayDialDayView(
+                            date: day,
+                            allTasks: allTasks,
+                            dragCoordinator: dragCoordinator,
+                            onTapTask: { task in
+                                // The day it was tapped on, so a repeating task's Move Into acts on that occurrence.
+                                editorPresentation = TaskEditorPresentation(
+                                    taskID: task.id,
+                                    prefilledDayKey: DayKeyFormatter.string(from: day)
+                                )
+                            },
+                            onFocusTask: { task in
+                                focusedTaskID = task.id
+                            },
+                            onDropComplete: handleDropResult,
+                            isCurrent: isCurrent
+                        )
                     }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
 
@@ -789,15 +776,52 @@ struct RootShellView: View {
         ToolbarItem(placement: .topBarTrailing) { moreMenu }
     }
 
-    /// Moves to the next day or the one before, as a sideways swipe on the dial asks for. The day
-    /// view slides the way the finger went.
-    private func shiftDay(by days: Int) {
-        guard let target = Calendar.current.date(byAdding: .day, value: days, to: selectedDate) else { return }
-        dateTransitionForward = days > 0
-        AudioHapticEngine.shared.playSelectionTick()
-        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-            selectedDate = target
-        }
+    /// The week on screen, as weeks from this week. Swiping to another week keeps the weekday.
+    private var weekPage: Binding<Int> {
+        Binding(
+            get: { Self.weekPage(of: selectedDate) },
+            set: { offset in
+                selectedDate = Self.weekDay(atPage: offset, from: selectedDate)
+            }
+        )
+    }
+
+    private static func weekPage(of date: Date) -> Int {
+        let calendar = Calendar.current
+        guard let this = calendar.dateInterval(of: .weekOfYear, for: Date())?.start,
+              let that = calendar.dateInterval(of: .weekOfYear, for: date)?.start
+        else { return 0 }
+        return calendar.dateComponents([.weekOfYear], from: this, to: that).weekOfYear ?? 0
+    }
+
+    /// The day in the week `offset` weeks from this one that falls on the same weekday as `date`.
+    private static func weekDay(atPage offset: Int, from date: Date) -> Date {
+        let calendar = Calendar.current
+        let moved = offset - weekPage(of: date)
+        return calendar.date(byAdding: .weekOfYear, value: moved, to: calendar.startOfDay(for: date)) ?? date
+    }
+
+    /// The day on screen, as days from today: the page the day pager shows.
+    private var dayPage: Binding<Int> {
+        Binding(
+            get: { Self.page(of: selectedDate) },
+            set: { offset in
+                let day = Self.day(atPage: offset)
+                dateTransitionForward = day >= selectedDate
+                selectedDate = day
+            }
+        )
+    }
+
+    private static func page(of date: Date) -> Int {
+        let calendar = Calendar.current
+        return calendar.dateComponents([.day], from: calendar.startOfDay(for: Date()), to: calendar.startOfDay(for: date)).day ?? 0
+    }
+
+    private static func day(atPage offset: Int) -> Date {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        return calendar.date(byAdding: .day, value: offset, to: today) ?? today
     }
 
     /// What the day on screen is called: Today, Tomorrow or Yesterday, and otherwise its weekday.
@@ -866,13 +890,13 @@ struct RootShellView: View {
             UndoToast(
                 entry: entry,
                 onUndo: {
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                         UndoCenter.shared.undo(in: modelContext)
                     }
                     AudioHapticEngine.shared.playSelectionTick()
                 },
                 onExpire: {
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                         UndoCenter.shared.dismiss(entry.id)
                     }
                 }
@@ -915,7 +939,7 @@ struct RootShellView: View {
               let day = DayKeyFormatter.date(from: key) else { return }
         let target = Calendar.current.startOfDay(for: day)
         dateTransitionForward = target >= selectedDate
-        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
             selectedDate = target
         }
     }
@@ -1113,7 +1137,7 @@ struct RootShellView: View {
                 }
 
             case .completeInboxTask:
-                PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                     task.isCompleted = true
                     try? modelContext.save()
                 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 import UIKit
 
 enum PlannerTheme {
@@ -116,15 +117,24 @@ struct TaskColorStyle: Sendable {
     /// blocks (pills, the editor banner) don't glow against the dark canvas. With Increase Contrast
     /// it moves far enough from the symbol drawn on it (white, or dark ink in Dark Mode) for the
     /// symbol to read as text would.
+    /// Made once per colour and kept: a colour made anew on every redraw never equals the last
+    /// one, so SwiftUI could never tell that a pill or a row had not changed, and redrew it all.
     var badgeColor: Color {
-        let base = UIColor(hex: hex)
-        return Color(uiColor: UIColor { traits in
-            let dark = traits.userInterfaceStyle == .dark
-            let color = dark ? base.dimmedForDarkMode() : base
-            guard traits.accessibilityContrast == .high else { return color }
-            return color.adjusted(toContrast: 4.5, against: dark ? UIColor(red: 0.10, green: 0.09, blue: 0.09, alpha: 1) : .white)
-        })
+        Self.badgeColors.withLock { made in
+            if let color = made[hex] { return color }
+            let base = UIColor(hex: hex)
+            let color = Color(uiColor: UIColor { traits in
+                let dark = traits.userInterfaceStyle == .dark
+                let color = dark ? base.dimmedForDarkMode() : base
+                guard traits.accessibilityContrast == .high else { return color }
+                return color.adjusted(toContrast: 4.5, against: dark ? UIColor(red: 0.10, green: 0.09, blue: 0.09, alpha: 1) : .white)
+            })
+            made[hex] = color
+            return color
+        }
     }
+
+    private static let badgeColors = Mutex<[String: Color]>([:])
 
     /// Foreground for symbols drawn on top of `badgeColor`.
     func onBadgeColor(colorScheme: ColorScheme) -> Color {
@@ -210,6 +220,15 @@ extension View {
     }
 }
 
+/// Readable shades are kept like task colours, for the same reason.
+private struct ReadableKey: Hashable {
+    let color: Color
+    let background: Color
+    let minimumContrast: CGFloat
+}
+
+private let readableColors = Mutex<[ReadableKey: Color]>([:])
+
 extension Color {
     /// The same hue at the nearest shade that reads at `minimumContrast` (WCAG, 4.5:1 for text)
     /// against `background`: mixed toward black on a light background, toward white on a dark one.
@@ -217,12 +236,18 @@ extension Color {
     /// sits behind white text (pass `.white` as the background). With Increase Contrast on, it asks
     /// for 7:1, the enhanced level.
     func readable(against background: Color = PlannerTheme.paperCanvas, minimumContrast: CGFloat = 4.5) -> Color {
-        Color(uiColor: UIColor { traits in
-            let base = UIColor(self).resolvedColor(with: traits)
-            let back = UIColor(background).resolvedColor(with: traits)
-            let minimum = traits.accessibilityContrast == .high ? max(minimumContrast, 7) : minimumContrast
-            return base.adjusted(toContrast: minimum, against: back)
-        })
+        let key = ReadableKey(color: self, background: background, minimumContrast: minimumContrast)
+        return readableColors.withLock { made in
+            if let color = made[key] { return color }
+            let color = Color(uiColor: UIColor { traits in
+                let base = UIColor(self).resolvedColor(with: traits)
+                let back = UIColor(background).resolvedColor(with: traits)
+                let minimum = traits.accessibilityContrast == .high ? max(minimumContrast, 7) : minimumContrast
+                return base.adjusted(toContrast: minimum, against: back)
+            })
+            made[key] = color
+            return color
+        }
     }
 
     /// The fill for a button or tag with a white label on it: deepened until the label reads.

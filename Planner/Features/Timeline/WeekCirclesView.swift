@@ -5,7 +5,7 @@ import SwiftUI
 /// tasks happen), so the week reads as seven days of the same thing.
 ///
 /// Tap a day and it zooms open into that day's full page, which goes back to the week. Hold a day
-/// to open it on Today or add a task on it. Swipe sideways for the week before or after.
+/// to open it on Today or add a task on it. The weeks either side are a swipe away, in a pager.
 struct WeekCirclesView: View {
     let anchorDate: Date
     let allTasks: [PlannerTask]
@@ -15,7 +15,6 @@ struct WeekCirclesView: View {
     let onOpenOnToday: (Date) -> Void
     /// Add a task on the day.
     let onAdd: (Date) -> Void
-    let onShiftWeek: (Int) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var width: CGFloat = 0
@@ -57,7 +56,6 @@ struct WeekCirclesView: View {
                 .padding(.vertical, 8)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .simultaneousGesture(weekSwipe)
         }
     }
 
@@ -200,17 +198,6 @@ struct WeekCirclesView: View {
     }
 
     // MARK: Weeks
-
-    private var weekSwipe: some Gesture {
-        DragGesture(minimumDistance: 30)
-            .onEnded { value in
-                let dx = value.translation.width
-                guard abs(dx) > abs(value.translation.height) * 2,
-                      abs(dx) > 70 || abs(value.predictedEndTranslation.width) > 220
-                else { return }
-                onShiftWeek(dx < 0 ? 1 : -1)
-            }
-    }
 
     static func days(of date: Date, calendar: Calendar) -> [Date] {
         guard let week = calendar.dateInterval(of: .weekOfYear, for: date) else { return [calendar.startOfDay(for: date)] }

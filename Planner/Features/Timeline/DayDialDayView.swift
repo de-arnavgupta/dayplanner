@@ -13,8 +13,9 @@ struct DayDialDayView: View {
     let onTapTask: (PlannerTask) -> Void
     let onFocusTask: (PlannerTask) -> Void
     let onDropComplete: ((ActiveDragPayload, DragDropTarget)) -> Void
-    /// Called with 1 or -1 when the dial is swiped sideways: the next day, or the one before.
-    var onSwipeDay: ((Int) -> Void)?
+    /// The page on screen, not a neighbour kept ready beside it: only this one tells the drag
+    /// coordinator where its dial and All-day strip are.
+    var isCurrent = true
     /// A task to bring into view in the list, cleared once shown.
     var revealTaskID: Binding<UUID?> = .constant(nil)
 
@@ -23,8 +24,6 @@ struct DayDialDayView: View {
     @Environment(\.colorScheme) private var colorScheme
     /// The width the day has on screen, which sets the size of the dial.
     @State private var width: CGFloat = 0
-    /// A pill is being held, or was during this touch: that touch is not a swipe to another day.
-    @State private var swipeBlocked = false
     @State private var isHolding = false
     /// Where this day's dial is on screen, kept so it can be told again to the drag coordinator
     /// when the page comes back into view.
@@ -80,6 +79,7 @@ struct DayDialDayView: View {
                 date: date,
                 allDayTasks: allDayTasks,
                 dragCoordinator: dragCoordinator,
+                isCurrent: isCurrent,
                 onTapTask: onTapTask,
                 onToggleComplete: { toggleCompleted($0, on: dayKey) },
                 onDropComplete: onDropComplete
@@ -105,9 +105,6 @@ struct DayDialDayView: View {
                                         .padding(.trailing, 8)
                                 }
                             }
-                            // A quick sideways swipe across the dial changes the day. The rows
-                            // beneath keep their own swipes.
-                            .simultaneousGesture(daySwipe)
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets())
                     }
@@ -174,7 +171,7 @@ struct DayDialDayView: View {
                     // jump there first, then settle on the row once it exists.
                     proxy.scrollTo(block.id, anchor: .center)
                     try? await Task.sleep(for: .milliseconds(80))
-                    withAnimation(reduceMotion ? nil : PlannerMotion.snappy) {
+                    withAnimation(reduceMotion ? nil : PlannerMotion.quick) {
                         proxy.scrollTo(block.id, anchor: .center)
                         flashedBlockID = block.id
                     }
@@ -189,24 +186,6 @@ struct DayDialDayView: View {
     }
 
     // MARK: The dial
-
-    /// A sideways swipe moves to the next or previous day. Gliding a pill begins with a hold, so
-    /// it is not a swipe: a touch that held a pill at any point changes no day.
-    private var daySwipe: some Gesture {
-        DragGesture(minimumDistance: 30)
-            .onChanged { _ in
-                if isHolding { swipeBlocked = true }
-            }
-            .onEnded { value in
-                defer { swipeBlocked = false }
-                let dx = value.translation.width
-                let dy = value.translation.height
-                guard !swipeBlocked, !isHolding, abs(dx) > abs(dy) * 2,
-                      abs(dx) > 70 || abs(value.predictedEndTranslation.width) > 220
-                else { return }
-                onSwipeDay?(dx < 0 ? 1 : -1)
-            }
-    }
 
     /// Upcoming, under way, done or missed: the same rule wherever a task is drawn (the dial, the week).
     static func state(of block: TimelineRenderBlock, relation: DayRelation, nowSecond: Int) -> DayDialPill.State {
@@ -373,13 +352,17 @@ struct DayDialDayView: View {
         // onto it lands at the time under the finger.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
             dialFrame = frame
+            guard isCurrent else { return }
             dragCoordinator.dialFrame = frame
             dragCoordinator.dialOwner = dayKey
         }
-        .onChange(of: pills, initial: true) {
+        .onChange(of: pills.placements, initial: true) {
+            guard isCurrent else { return }
             dragCoordinator.dialScale = restingScale
         }
-        .onAppear {
+        .onChange(of: isCurrent, initial: true) {
+            // Swiped to: this day's dial is now the one a carried task lands on.
+            guard isCurrent else { return }
             dragCoordinator.dialOwner = dayKey
             dragCoordinator.dialFrame = dialFrame
             dragCoordinator.dialScale = restingScale
@@ -592,7 +575,7 @@ struct DayDialDayView: View {
     /// A step under its task: tick it here and it is saved at once.
     private func stepRow(_ step: TaskSubtask) -> some View {
         Button {
-            PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                 step.isCompleted.toggle()
                 try? modelContext.save()
             }
@@ -694,7 +677,7 @@ struct DayDialDayView: View {
             Spacer(minLength: 8)
             if canFix && fits {
                 Button("Line Up") {
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                         TaskQuickActions.lineUp(tasks, on: dayKey, in: modelContext)
                     }
                 }
@@ -709,7 +692,7 @@ struct DayDialDayView: View {
     // MARK: Actions
 
     private func toggleCompleted(_ task: PlannerTask, on dayKey: String) {
-        PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
             task.toggleCompleted(on: dayKey)
             try? modelContext.save()
         }

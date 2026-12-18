@@ -43,8 +43,8 @@ struct NowBar: View {
             }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .padding(.horizontal, 16)
-        .animation(reduceMotion ? nil : PlannerMotion.snappy, value: dragCoordinator.isDragging)
-        .animation(reduceMotion ? nil : PlannerMotion.snappy, value: UndoCenter.shared.entry?.id)
+        .animation(reduceMotion ? nil : PlannerMotion.quick, value: dragCoordinator.isDragging)
+        .animation(reduceMotion ? nil : PlannerMotion.quick, value: UndoCenter.shared.entry?.id)
         .onChange(of: UndoCenter.shared.entry?.id) { old, new in
             if old != nil, new == nil { quietUntil = Date().addingTimeInterval(0.8) }
         }
