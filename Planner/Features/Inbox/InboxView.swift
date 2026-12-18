@@ -323,15 +323,25 @@ struct InboxView: View {
             .tint(.red)
 
             Button {
-                task.dayKey = DayKeyFormatter.string(from: Date())
-                task.startMinuteOfDay = TimelineLayoutEngine.snap(minute: DayKeyFormatter.minuteOfDay(from: Date()))
-                try? modelContext.save()
-                AudioHapticEngine.shared.playSelectionTick()
+                planForToday(task)
             } label: {
                 Label("Today", systemImage: "calendar")
             }
             .tint(TaskPaletteColor.sky.baseColor)
         }
+    }
+
+    /// Today, at the first free time from now, so it lands on nothing (B14), with Undo.
+    private func planForToday(_ task: PlannerTask) {
+        let today = Date()
+        let everything = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
+        let minute = FreeTime.start(for: task, on: today, among: everything)
+        UndoCenter.shared.record("Planned for today, \(DayKeyFormatter.formatTime(minuteOfDay: minute))", before: [task])
+        task.dayKey = DayKeyFormatter.string(from: today)
+        task.isAllDay = false
+        task.startMinuteOfDay = minute
+        try? modelContext.save()
+        AudioHapticEngine.shared.playSelectionTick()
     }
 
     /// The circle and the leading swipe share this: the chime only when a task is done, a tick

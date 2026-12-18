@@ -15,6 +15,15 @@ struct InboxPlanSheet: View {
         _durationMinutes = State(initialValue: max(5, task.durationMinutes))
     }
 
+    /// Opens on today's first free time, rather than the next quarter hour, which may be taken (B14).
+    private func proposeFreeTime() {
+        let today = Date()
+        let everything = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
+        let minute = FreeTime.start(for: task, on: today, among: everything)
+        let start = Calendar.current.startOfDay(for: today)
+        date = Calendar.current.date(byAdding: .minute, value: minute, to: start) ?? date
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -30,6 +39,7 @@ struct InboxPlanSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(PlannerTheme.paperCanvas)
+            .onAppear(perform: proposeFreeTime)
             .navigationTitle(task.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

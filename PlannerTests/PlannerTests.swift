@@ -672,6 +672,41 @@ struct PlannerDomainTests {
         #expect(snapshot.changeTimes(after: at(600)) == [at(660), at(1080), at(1110), at(1440)])
     }
 
+    @Test("Free time is the first quarter hour that fits, clear of every task, inside the given hours")
+    func freeTimeFindsTheFirstGap() {
+        let busy = [(start: 540, end: 600), (start: 615, end: 720), (start: 600, end: 610)]
+        // Nothing in the way: the first quarter hour from the start.
+        #expect(FreeTime.firstStart(length: 30, busy: [], notBefore: 482, notAfter: 1380) == 495)
+        // 9:00-10:00, 10:00-10:10 and 10:15-12:00 taken: 30 minutes fits only at 12:00.
+        #expect(FreeTime.firstStart(length: 30, busy: busy, notBefore: 540, notAfter: 1380) == 720)
+        // A task that ends off the quarter hour pushes to the next one, never on top of it.
+        #expect(FreeTime.firstStart(length: 5, busy: [(start: 540, end: 547)], notBefore: 540, notAfter: 1380) == 555)
+        // No room before the end: nothing.
+        #expect(FreeTime.firstStart(length: 120, busy: [(start: 1300, end: 1380)], notBefore: 1260, notAfter: 1380) == nil)
+    }
+
+    @Test("A task planned for today lands in free time after now, not on another task")
+    @MainActor
+    func planningLandsInFreeTime() {
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: Date())
+        let key = DayKeyFormatter.string(from: day)
+        let tasks = [
+            PlannerTask(title: "Wake Up", dayKey: key, startMinuteOfDay: 420, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily),
+            PlannerTask(title: "Bedtime", dayKey: key, startMinuteOfDay: 1380, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily),
+            PlannerTask(title: "Meeting", dayKey: key, startMinuteOfDay: 600, durationMinutes: 60)
+        ]
+        let errand = PlannerTask(title: "Errand", durationMinutes: 30)
+        func at(_ minute: Int) -> Date { calendar.date(byAdding: .minute, value: minute, to: day)! }
+        // At 9:50 the meeting at 10:00 is in the way: after it, at 11:00.
+        #expect(FreeTime.start(for: errand, on: day, among: tasks, now: at(590)) == 660)
+        // At 6:00, before Wake Up: from Wake Up.
+        #expect(FreeTime.start(for: errand, on: day, among: tasks, now: at(360)) == 420)
+        // Another day: from that day's Wake Up, whatever the time now.
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: day)!
+        #expect(FreeTime.start(for: errand, on: tomorrow, among: tasks, now: at(900)) == 420)
+    }
+
     @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")
     @MainActor
     func duplicateCleanupRemovesRepeatedAnchorsAndImports() throws {

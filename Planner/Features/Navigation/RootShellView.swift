@@ -159,7 +159,7 @@ struct RootShellView: View {
             }
         }
         .sheet(isPresented: $showCatchUpSheet) {
-            CatchUpSheetView(selectedTargetDate: selectedDate)
+            CatchUpSheetView()
                 .plannerSheetTint()
                 .presentationDetents([.large])
                 .presentationCornerRadius(28)

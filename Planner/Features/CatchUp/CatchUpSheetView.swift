@@ -2,7 +2,6 @@ import SwiftData
 import SwiftUI
 
 struct CatchUpSheetView: View {
-    let selectedTargetDate: Date
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -16,12 +15,9 @@ struct CatchUpSheetView: View {
     @State private var showDatePicker = false
     @State private var pendingDeleteTask: PlannerTask?
 
-    /// Tasks move to the day the timeline is showing, so name that day rather than always "Today".
-    private var targetDayName: String {
-        Calendar.current.isDateInToday(selectedTargetDate)
-            ? "Today"
-            : selectedTargetDate.formatted(.dateTime.weekday(.wide))
-    }
+    /// Late tasks move to today, whatever day the timeline was showing: moving to the day on screen
+    /// could mean a past day, or the day the task was already on, and then nothing happened (B6).
+    private var targetDayName: String { "Today" }
 
     private var pendingTasks: [PlannerTask] {
         TimelineLayoutEngine.pastIncompleteTasks(from: allTasks)
@@ -104,8 +100,7 @@ struct CatchUpSheetView: View {
                             )
                                 .datePickerStyle(.compact)
                             Button("Move Here") {
-                                current.dayKey = DayKeyFormatter.string(from: customRescheduleDate)
-                                try? modelContext.save()
+                                move(current, to: customRescheduleDate)
                                 showDatePicker = false
                                 AudioHapticEngine.shared.playCompletionFeedback()
                             }
@@ -263,10 +258,19 @@ struct CatchUpSheetView: View {
         AudioHapticEngine.shared.playCompletionFeedback()
     }
 
-    /// Moves the task to the day the timeline is showing (today, unless another day is open).
+    /// Moves the task to today, into the first free time from now, with Undo.
     private func moveToToday(_ task: PlannerTask) {
+        move(task, to: Date())
+    }
+
+    /// Moves the task to `day` at the first time it fits there, clear of other tasks (B14).
+    private func move(_ task: PlannerTask, to day: Date) {
+        let minute = task.isAllDay ? nil : FreeTime.start(for: task, on: day, among: allTasks)
+        let when = minute.map { ", \(DayKeyFormatter.formatTime(minuteOfDay: $0))" } ?? ""
+        UndoCenter.shared.record("Moved to \(TaskQuickActions.dayName(DayKeyFormatter.string(from: day)))\(when)", before: [task])
         PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-            task.dayKey = DayKeyFormatter.string(from: selectedTargetDate)
+            task.dayKey = DayKeyFormatter.string(from: day)
+            if let minute { task.startMinuteOfDay = minute }
             try? modelContext.save()
         }
         AudioHapticEngine.shared.playSelectionTick()
