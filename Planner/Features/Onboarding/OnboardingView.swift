@@ -32,7 +32,7 @@ struct OnboardingView: View {
             switch self {
             case .welcome: "Set Up My Day"
             case .day: "Continue"
-            case .connect: "Start Planning"
+            case .connect: "Continue"
             }
         }
     }
@@ -65,10 +65,25 @@ struct OnboardingView: View {
         DayWindow.normalizedSleepMinute(wake: wakeMinute, sleep: DayKeyFormatter.minuteOfDay(from: sleepDate))
     }
 
+    /// Setup is done, and the guide is showing the moves before the app opens.
+    @State private var showsTour = false
+
     var body: some View {
+        Group {
+            if showsTour {
+                GuideTour(onFinish: completeOnboarding)
+                    .transition(.opacity)
+            } else {
+                setup
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private var setup: some View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
-        NavigationStack {
+        return NavigationStack {
             List {
                 Section {
                     // The welcome is a poster, set a little down the page. The day moves up to the
@@ -104,7 +119,11 @@ struct OnboardingView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
-                    if step == .connect { completeOnboarding() } else { go(to: step.rawValue + 1) }
+                    if step == .connect {
+                        PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) { showsTour = true }
+                    } else {
+                        go(to: step.rawValue + 1)
+                    }
                 } label: {
                     Text(step.actionTitle)
                         .font(.headline.weight(.semibold))

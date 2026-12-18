@@ -18,7 +18,7 @@ struct PlannerApp: App {
         // -demoDialGallery: every made-up day the dial is tested on, each on a small dial.
         // -demoNow: any sample day, plus two tasks under way at this moment, sharing their time.
         // -demoCalendar: any sample day, plus made-up calendar events, one under way now.
-        // -demoGuide: the guide's practice page on its own, to try the glide with it.
+        // -demoGuide: the guided tour of the moves on its own, as a first launch shows it after setup.
         // -demoOnboarding: a first launch, every time. Nothing is kept: the tasks are in memory and
         // the settings go to a scratch store (see AppPreferences), so the real ones are untouched.
         let arguments = ProcessInfo.processInfo.arguments
@@ -56,7 +56,8 @@ struct PlannerApp: App {
                 if ProcessInfo.processInfo.arguments.contains("-demoDialGallery") {
                     DayDialGallery()
                 } else if ProcessInfo.processInfo.arguments.contains("-demoGuide") {
-                    GuideGlidePractice()
+                    // -guidePage N opens the tour on its Nth page (0 is the first), to check one page.
+                    GuideTour(startingAt: GuidePage(rawValue: UserDefaults.standard.integer(forKey: "guidePage")) ?? .hello) {}
                 } else {
                     shell
                 }

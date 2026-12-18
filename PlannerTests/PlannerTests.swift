@@ -1935,3 +1935,17 @@ func lineUpMovesCalendarEvents() throws {
     #expect(task.startMinuteOfDay == 540)
     #expect(event.startMinuteOfDay == 600)
 }
+
+@Test("The guide finds a time on its sample day's circle and back, so the + lands where it was let go")
+@MainActor func guideDialTimesRoundTrip() {
+    let pills = [GuideSample.breakfast(.dark), GuideSample.walk(.dark), GuideSample.reading(.dark)]
+    for minute in stride(from: 0.0, through: 1435.0, by: 35.0) {
+        let degrees = DayDialPill.degrees(atMinute: minute, among: pills)
+        #expect(degrees >= 0 && degrees <= 360)
+        #expect(abs(DayDialPill.minute(atDegrees: degrees, among: pills) - minute) < 1)
+    }
+    // The walk's middle is where the guide shows the glide from.
+    let walk = DayDialPill.degrees(of: "walk", among: pills)
+    #expect(walk.from < walk.middle && walk.middle < walk.to)
+    #expect(abs(DayDialPill.minute(atDegrees: walk.middle, among: pills) - 870) < 1)
+}

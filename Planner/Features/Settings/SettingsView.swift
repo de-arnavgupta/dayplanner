@@ -14,6 +14,8 @@ struct SettingsView: View {
     @State private var audioHaptics = AudioHapticEngine.shared
     @State private var exportDocument: PlannerBackupDocument?
     @State private var showExporter = false
+    /// The guide's tour of the moves, shown again.
+    @State private var showsGuide = false
     @State private var backups: [URL] = BackupExportService.listLocalBackups()
     @State private var statusBanner: String?
     @State private var isSyncing = false
@@ -27,8 +29,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                // Five groups, by what they are about: your day, how Planner looks, what it tells you,
-                // what it imports, and your data.
+                // Six groups, by what they are about: your day, how Planner looks, what it tells you,
+                // what it imports, your data, and help.
                 Section {
                     DatePicker("Wake Up", selection: dayTimeBinding(\.wakeMinuteOfDay), displayedComponents: .hourAndMinute)
                     DatePicker("Bedtime", selection: dayTimeBinding(\.sleepMinuteOfDay), displayedComponents: .hourAndMinute)
@@ -237,10 +239,6 @@ struct SettingsView: View {
                             }
                         }
                     }
-
-                    Button("Show the Welcome Tour Again") {
-                        preferences.hasCompletedOnboarding = false
-                    }
                 } header: {
                     Text("Data").settingsNote()
                 } footer: {
@@ -250,6 +248,20 @@ struct SettingsView: View {
                         Text("Restoring replaces your current tasks. You are asked first, and a copy is kept.")
                             .settingsNote()
                     }
+                }
+
+                Section {
+                    Button("How It Works") {
+                        showsGuide = true
+                    }
+                    Button("Show the Welcome Tour Again") {
+                        preferences.hasCompletedOnboarding = false
+                    }
+                } header: {
+                    Text("Help").settingsNote()
+                } footer: {
+                    Text("How It Works shows the four moves again, to try on a sample day. Your own tasks are not touched.")
+                        .settingsNote()
                 }
 
                 if let statusBanner {
@@ -286,6 +298,9 @@ struct SettingsView: View {
                 contentType: .json,
                 defaultFilename: "\(BackupExportService.dailyBackupPrefix)\(DayKeyFormatter.string(from: Date()))"
             ) { _ in }
+            .fullScreenCover(isPresented: $showsGuide) {
+                GuideTour(finishTitle: "Done", leaveTitle: "Close") { showsGuide = false }
+            }
         }
     }
 
