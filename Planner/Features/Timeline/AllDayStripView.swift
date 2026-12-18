@@ -1,7 +1,7 @@
 import SwiftData
 import SwiftUI
 
-struct AllDayStripView: View {
+struct AllDayStripView<MenuItems: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let date: Date
     let allDayTasks: [PlannerTask]
@@ -11,6 +11,8 @@ struct AllDayStripView: View {
     let onTapTask: (PlannerTask) -> Void
     let onToggleComplete: (PlannerTask) -> Void
     let onDropComplete: ((ActiveDragPayload, DragDropTarget)) -> Void
+    /// The same moves a row's touch-and-hold menu offers.
+    @ViewBuilder let menuItems: (PlannerTask) -> MenuItems
 
     @Environment(\.colorScheme) private var colorScheme
     /// Where the strip is, kept so it can be told again when its day is swiped to.
@@ -61,7 +63,6 @@ struct AllDayStripView: View {
                                         .contentShape(.circle.inset(by: -12))
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel(completed ? "Mark \(task.title) incomplete" : "Mark \(task.title) complete")
                             }
                             .padding(.horizontal, 11)
                             .padding(.vertical, 7)
@@ -82,6 +83,9 @@ struct AllDayStripView: View {
                                     .onChanged { value in
                                         if case .second(true, let drag) = value, let drag {
                                             if !dragCoordinator.isDragging {
+                                                // A hold that stays still is the menu's: the chip is
+                                                // picked up only once the finger moves.
+                                                guard hypot(drag.translation.width, drag.translation.height) > 4 else { return }
                                                 dragCoordinator.beginTaskDrag(task: task, at: drag.location)
                                             } else {
                                                 dragCoordinator.updateDrag(to: drag.location, onSwitchDay: { _ in }, onOpenInbox: {})
@@ -96,6 +100,22 @@ struct AllDayStripView: View {
                                         }
                                     }
                             )
+                            // Touch and hold, still: the row's moves. Move the finger instead and
+                            // the chip is carried, as the system does with a lifted item.
+                            .contextMenu { menuItems(task) }
+                            // VoiceOver hears one chip: its name, that it is all day and whether it
+                            // is done. A double-tap opens it; the tick and the moves are actions.
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(task.title)
+                            .accessibilityValue(completed ? "All day, done" : "All day")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { onTapTask(task) }
+                            .accessibilityActions {
+                                Button(completed ? "Mark incomplete" : "Mark complete") {
+                                    onToggleComplete(task)
+                                }
+                                menuItems(task)
+                            }
                         }
 
                         if isDropTargeted {

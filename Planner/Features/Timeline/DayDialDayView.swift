@@ -82,7 +82,8 @@ struct DayDialDayView: View {
                 isCurrent: isCurrent,
                 onTapTask: onTapTask,
                 onToggleComplete: { toggleCompleted($0, on: dayKey) },
-                onDropComplete: onDropComplete
+                onDropComplete: onDropComplete,
+                menuItems: { moveMenu($0, dayKey: dayKey) }
             )
 
             // One clock for the day: twice a minute is often enough for color to keep pace.
