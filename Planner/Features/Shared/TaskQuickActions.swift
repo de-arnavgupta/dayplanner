@@ -264,14 +264,15 @@ extension TaskQuickActions {
     }
 
     /// Ticks late tasks on the day they were missed, with one Undo.
-    static func markDone(_ lates: [LateTask], in context: ModelContext) {
+    /// `feedback: false` when the tick already played it, at the moment it was tapped.
+    static func markDone(_ lates: [LateTask], in context: ModelContext, feedback: Bool = true) {
         guard !lates.isEmpty else { return }
         UndoCenter.shared.record(lates.count == 1 ? "Marked \(lates[0].task.title) done" : "Marked \(lates.count) tasks done", before: lates.map(\.task))
         for late in lates where !late.task.isCompleted(on: late.dayKey) {
             late.task.toggleCompleted(on: late.dayKey)
         }
         try? context.save()
-        AudioHapticEngine.shared.playCompletionFeedback()
+        if feedback { AudioHapticEngine.shared.playCompletionFeedback() }
     }
 
     /// Deletes late tasks, with one Undo: a repeating task loses only the missed day, and a

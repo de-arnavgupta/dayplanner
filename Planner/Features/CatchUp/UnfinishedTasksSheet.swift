@@ -11,11 +11,14 @@ struct UnfinishedTasksSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @Query(sort: \PlannerTask.createdAt) private var allTasks: [PlannerTask]
+    /// Animated too, for tasks that come or go as a whole (deleted, or put back by Undo).
+    @Query(sort: \PlannerTask.createdAt, animation: PlannerMotion.quick) private var allTasks: [PlannerTask]
 
     @State private var editMode: EditMode = .inactive
     @State private var selection: Set<String> = []
     @State private var pickingLate: LateTask?
+    /// Rows just ticked: their circle fills at once, and the row leaves a moment later.
+    @State private var ticked: Set<String> = []
 
     private var isSelecting: Bool { editMode.isEditing }
 
@@ -31,6 +34,7 @@ struct UnfinishedTasksSheet: View {
                         systemImage: "checkmark.circle",
                         description: Text("Nothing from earlier days is left undone.")
                     )
+                    .transition(.opacity)
                 } else {
                     List(selection: $selection) {
                         ForEach(Self.days(of: lates), id: \.key) { day in
@@ -43,6 +47,7 @@ struct UnfinishedTasksSheet: View {
                         }
                     }
                     .listStyle(.insetGrouped)
+                    .transition(.opacity)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -93,6 +98,7 @@ struct UnfinishedTasksSheet: View {
     private func row(_ late: LateTask) -> some View {
         let task = late.task
         let style = TaskColorStyle(token: task.colorToken)
+        let isTicked = ticked.contains(late.id)
 
         return HStack(spacing: 12) {
             Image(systemName: task.iconName)
@@ -104,7 +110,7 @@ struct UnfinishedTasksSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(task.title)
                     .font(.body.weight(.medium))
-                    .foregroundStyle(PlannerTheme.inkPrimary)
+                    .foregroundStyle(isTicked ? PlannerTheme.inkSecondary : PlannerTheme.inkPrimary)
                 Text(Self.timeWords(task))
                     .font(.caption)
                     .monospacedDigit()
@@ -117,16 +123,16 @@ struct UnfinishedTasksSheet: View {
                 LateMoveButton(late: late, allTasks: allTasks) { pickingLate = $0 }
 
                 Button {
-                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
-                        TaskQuickActions.markDone([late], in: modelContext)
-                    }
+                    tick(late)
                 } label: {
-                    Image(systemName: "circle")
+                    Image(systemName: isTicked ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                        .foregroundStyle(isTicked ? style.badgeColor : Color(uiColor: .tertiaryLabel))
+                        .contentTransition(.symbolEffect(.replace))
                         .contentShape(.circle.inset(by: -10))
                 }
                 .buttonStyle(.borderless)
+                .disabled(isTicked)
                 .accessibilityLabel("Mark complete")
             }
         }
@@ -138,7 +144,9 @@ struct UnfinishedTasksSheet: View {
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button {
-                TaskQuickActions.markDone([late], in: modelContext)
+                PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+                    TaskQuickActions.markDone([late], in: modelContext)
+                }
             } label: {
                 Label("Done", systemImage: "checkmark")
             }
@@ -146,11 +154,31 @@ struct UnfinishedTasksSheet: View {
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) {
-                TaskQuickActions.delete([late], in: modelContext)
+                PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+                    TaskQuickActions.delete([late], in: modelContext)
+                }
             } label: {
                 Label("Delete", systemImage: "trash")
             }
             .tint(.red)
+        }
+    }
+
+    /// The circle fills with the task's colour and the haptic plays at once, as on Today; the row
+    /// stays long enough to be seen ticked, then leaves the list with the system's own row motion.
+    private func tick(_ late: LateTask) {
+        withAnimation(reduceMotion ? nil : PlannerMotion.crispTap) {
+            _ = ticked.insert(late.id)
+        }
+        AudioHapticEngine.shared.playCompletionFeedback()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            // A tick only changes the task, so the query's own animation does not see it: the row
+            // leaves inside this one.
+            PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+                TaskQuickActions.markDone([late], in: modelContext, feedback: false)
+                ticked.remove(late.id)
+            }
         }
     }
 
@@ -184,7 +212,7 @@ struct UnfinishedTasksSheet: View {
     }
 
     private func act(_ change: () -> Void) {
-        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+        PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
             change()
             selection = []
         }
