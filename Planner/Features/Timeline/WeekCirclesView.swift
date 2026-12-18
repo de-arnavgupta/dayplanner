@@ -87,8 +87,7 @@ struct WeekCirclesView: View {
                 color: style.badgeColor,
                 onColor: style.onBadgeColor(colorScheme: colorScheme),
                 symbol: block.iconName,
-                state: DayDialDayView.state(of: block, relation: relation, nowSecond: nowSecond),
-                isFixed: block.isExternal
+                state: DayDialDayView.state(of: block, relation: relation, nowSecond: nowSecond)
             )
         }
         let window = SpatialDragCoordinator.dayWindow(

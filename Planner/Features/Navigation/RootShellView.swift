@@ -1078,7 +1078,7 @@ struct RootShellView: View {
             case .trash:
                 // Hovering the trash already warned; the delete feedback comes from the confirmation.
                 if task.isExternal {
-                    UndoCenter.shared.record("Hid \(task.title)", before: [task])
+                    UndoCenter.shared.record("Deleted \(task.title)", before: [task])
                     task.isHiddenLocally = true
                     try? modelContext.save()
                     AudioHapticEngine.shared.playDeleteFeedback()
@@ -1154,7 +1154,7 @@ struct RootShellView: View {
               let sourceDate = DayKeyFormatter.date(from: sourceKey) else { return }
         let targetKey = DayKeyFormatter.string(from: targetDate)
         let matching = allTasks.filter { task in
-            guard !task.isExternal, !task.isBookendAnchor, task.occurs(on: sourceDate) else { return false }
+            guard !task.isBookendAnchor, task.occurs(on: sourceDate) else { return false }
             if task.recurrence != .none && !includeRecurring { return false }
             return true
         }

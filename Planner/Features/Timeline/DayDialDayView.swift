@@ -111,10 +111,8 @@ struct DayDialDayView: View {
 
                     // Tasks sharing their time are named once, together, with a fix; not on a day
                     // already past.
-                    // Calendar events that share time with each other only are the calendar's
-                    // business: the app can't move them, so they get no card.
+                    // Calendar events are moved like tasks, so their overlaps are named too.
                     let overlaps = relation == .past ? [] : Self.overlapGroups(in: blocks)
-                        .filter { group in group.contains { !$0.isExternal } }
                     if !overlaps.isEmpty {
                         Section {
                             // Their own ids: a task's id belongs to its row below.
@@ -139,7 +137,7 @@ struct DayDialDayView: View {
                                 Section(part.rawValue) {
                                     ForEach(rows) { block in
                                         let task = tasksByID[block.taskID]
-                                        if let task, !task.subtasks.isEmpty, !block.isExternal, !block.isBookendAnchor {
+                                        if let task, !task.subtasks.isEmpty, !block.isBookendAnchor {
                                             // The steps open in place, beneath the task, and save as they are ticked.
                                             DisclosureGroup(isExpanded: stepsOpen(task.id)) {
                                                 ForEach(task.sortedSubtasks) { step in
@@ -236,7 +234,7 @@ struct DayDialDayView: View {
         // Everything in the list beneath is on the circle. Wake Up and Bedtime are pills like any
         // other, at the two ends of the bright part of the line, but they are not counted as tasks.
         let tasks = blocks.filter { !$0.isBookendAnchor && !$0.isExternal }
-        // Calendar events are pills like tasks, fixed where the calendar puts them.
+        // Calendar events are pills like tasks, and are glided like them.
         let pills = blocks.map { block in
             let style = TaskColorStyle(token: block.colorToken)
             return DayDialPill(
@@ -246,8 +244,7 @@ struct DayDialDayView: View {
                 color: style.badgeColor,
                 onColor: style.onBadgeColor(colorScheme: colorScheme),
                 symbol: block.iconName,
-                state: Self.state(of: block, relation: relation, nowSecond: nowSecond),
-                isFixed: block.isExternal
+                state: Self.state(of: block, relation: relation, nowSecond: nowSecond)
             )
         }
         // Something carried onto the dial from outside it (the +, or a task from the Inbox).
@@ -278,7 +275,7 @@ struct DayDialDayView: View {
             sleepMinute: window.sleep,
             diameter: dialDiameter,
             onMove: { id, startMinute in
-                guard let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }), !task.isExternal else { return }
+                guard let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }) else { return }
                 // A repeating task moves on this day only.
                 TaskQuickActions.change(
                     task,
@@ -403,7 +400,10 @@ struct DayDialDayView: View {
         let nowMinute = nowSecond / 60
         let isRunning = relation == .today && !block.isCompleted
             && block.startMinute <= nowMinute && nowMinute < block.startMinute + block.durationMinutes
+        // Only the app's own tasks are ticked: a calendar event is over when its time has passed.
         let canTick = !block.isBookendAnchor && !block.isExternal
+        // Everything but Wake Up and Bedtime is moved, duplicated and deleted alike.
+        let canMove = !block.isBookendAnchor
         // Wake Up and Bedtime mark the day's ends: they are never struck through.
         let isDone = block.isCompleted && canTick
 
@@ -502,7 +502,7 @@ struct DayDialDayView: View {
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if canTick, let task {
+            if canMove, let task {
                 Button(role: .destructive) {
                     delete(task, on: dayKey)
                 } label: {
@@ -514,13 +514,13 @@ struct DayDialDayView: View {
         }
         // Touch and hold: the moves a drag can't make on the dial, which only changes the time.
         .contextMenu {
-            if canTick, let task {
+            if canMove, let task {
                 moveMenu(task, dayKey: dayKey)
             }
         }
         // The same moves, and a nudge either way, as named actions for VoiceOver.
         .accessibilityActions {
-            if canTick, let task {
+            if canMove, let task {
                 if task.startMinuteOfDay != nil {
                     Button("Move 15 minutes earlier") {
                         TaskQuickActions.shift(task, on: dayKey, byMinutes: -15, in: modelContext)
@@ -636,9 +636,7 @@ struct DayDialDayView: View {
         let ids = Set(group.map(\.id))
         var end = first.startMinute + first.durationMinutes
         for block in group.dropFirst() {
-            end = block.isExternal
-                ? max(end, block.startMinute + block.durationMinutes)
-                : max(block.startMinute, end) + block.durationMinutes
+            end = max(block.startMinute, end) + block.durationMinutes
         }
         let next = blocks
             .filter { !ids.contains($0.id) && $0.startMinute >= first.startMinute }
@@ -654,8 +652,6 @@ struct DayDialDayView: View {
         let start = group.map(\.startMinute).min() ?? 0
         let end = group.map { $0.startMinute + $0.durationMinutes }.max() ?? start
         let tasks = group.compactMap { tasksByID[$0.taskID] }
-        // Something to move: a task of the app's own after the first.
-        let canFix = group.dropFirst().contains { !$0.isExternal }
         return HStack(spacing: 12) {
             Image(systemName: "square.on.square")
                 .font(.body)
@@ -668,14 +664,14 @@ struct DayDialDayView: View {
                 Text(DayKeyFormatter.formatTimeRange(startMinute: start, durationMinutes: end - start))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(PlannerTheme.inkSecondary)
-                if canFix && !fits {
+                if !fits {
                     Text("No room to line them up. Hold a task to move it.")
                         .font(.caption)
                         .foregroundStyle(PlannerTheme.inkSecondary)
                 }
             }
             Spacer(minLength: 8)
-            if canFix && fits {
+            if fits {
                 Button("Line Up") {
                     PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                         TaskQuickActions.lineUp(tasks, on: dayKey, in: modelContext)
@@ -704,10 +700,13 @@ struct DayDialDayView: View {
     }
 
     /// A repeating task loses only this day; any other task is deleted. Either can be undone.
+    /// A calendar event is kept out of sight rather than removed, so the next import does not
+    /// bring it back; the calendar itself is left as it is.
     private func delete(_ task: PlannerTask, on dayKey: String) {
-        guard !task.isExternal else { return }
         UndoCenter.shared.record("Deleted \(task.title)", before: [task])
-        if task.recurrence != .none {
+        if task.isExternal {
+            task.isHiddenLocally = true
+        } else if task.recurrence != .none {
             if !task.excludedDayKeys.contains(dayKey) {
                 task.excludedDayKeys.append(dayKey)
             }

@@ -77,12 +77,10 @@ final class EventKitImporter {
                 let duration = max(15, Int(event.endDate.timeIntervalSince(event.startDate) / 60))
                 let uniqueKey = "cal-\(eventID)-\(dayKey)"
 
-                if let existing = existingByExternalID[uniqueKey] {
-                    existing.title = event.title ?? "Calendar Event"
-                    existing.startMinuteOfDay = startMinute
-                    existing.durationMinutes = duration
-                    existing.isAllDay = event.isAllDay
-                } else {
+                // Copied in once, then the user's to move and change like any task: a later import
+                // leaves it alone, so a move made here stays. (Two-way sync with the calendar
+                // comes later.)
+                if existingByExternalID[uniqueKey] == nil {
                     let imported = PlannerTask(
                         title: event.title ?? "Calendar Event",
                         notes: event.notes ?? "",
@@ -118,12 +116,8 @@ final class EventKitImporter {
                 let startMinute = (dueDate != nil && hasTime) ? DayKeyFormatter.minuteOfDay(from: dueDate!, calendar: calendar) : nil
                 let isAllDay = dayKey != nil && !hasTime
 
-                if let existing = existingByExternalID[remID] {
-                    existing.title = reminder.title ?? "Reminder"
-                    existing.dayKey = dayKey
-                    existing.startMinuteOfDay = startMinute
-                    existing.isAllDay = isAllDay
-                } else {
+                // Like an event: copied once, then left to the user.
+                if existingByExternalID[remID] == nil {
                     let imported = PlannerTask(
                         title: reminder.title ?? "Reminder",
                         notes: reminder.notes ?? "",

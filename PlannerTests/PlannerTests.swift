@@ -1874,3 +1874,19 @@ func lengthsAndDatesReadPlainly() {
     #expect(!DayKeyFormatter.shortDate(sameYear, now: now, calendar: calendar).contains("2026"))
     #expect(DayKeyFormatter.shortDate(lastYear, now: now, calendar: calendar).contains("2025"))
 }
+
+@Test("Line Up moves a calendar event like any task, since events are the user's to move once copied in")
+@MainActor
+func lineUpMovesCalendarEvents() throws {
+    let container = try ModelContainer(for: PlannerTask.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    let context = container.mainContext
+    let key = "2026-12-18"
+    let task = PlannerTask(title: "Write", dayKey: key, startMinuteOfDay: 540, durationMinutes: 60)
+    let event = PlannerTask(title: "Team call", dayKey: key, startMinuteOfDay: 570, durationMinutes: 30,
+                            externalSource: .appleCalendar, externalIdentifier: "cal-x-\(key)")
+    context.insert(task)
+    context.insert(event)
+    TaskQuickActions.lineUp([task, event], on: key, in: context)
+    #expect(task.startMinuteOfDay == 540)
+    #expect(event.startMinuteOfDay == 600)
+}

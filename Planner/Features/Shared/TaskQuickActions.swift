@@ -62,10 +62,6 @@ enum TaskQuickActions {
         var end = firstStart + first.durationMinutes
         for task in ordered.dropFirst() {
             let start = task.startMinuteOfDay ?? 0
-            if task.isExternal {
-                end = max(end, start + task.durationMinutes)
-                continue
-            }
             let wanted = max(start, end)
             let placed = min(1440 - task.durationMinutes, wanted)
             if placed != start { changes.append((task, placed)) }

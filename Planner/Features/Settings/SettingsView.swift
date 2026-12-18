@@ -187,7 +187,7 @@ struct SettingsView: View {
                                 Link("Open Settings", destination: url)
                             }
                         }
-                        Text("Events are copied in, never changed in your calendars. Hiding one here leaves it in the calendar.")
+                        Text("Events are copied in once and are then yours to move, change or delete here. Your calendars stay as they are.")
                             .settingsNote()
                     }
                 }

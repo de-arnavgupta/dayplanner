@@ -153,10 +153,7 @@ struct TaskEditorSheet: View {
                         Button(role: .destructive) {
                             requestDelete(existing)
                         } label: {
-                            Label(
-                                existing.isExternal ? "Hide" : "Delete Task",
-                                systemImage: existing.isExternal ? "eye.slash" : "trash"
-                            )
+                            Label("Delete Task", systemImage: "trash")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(PlannerTheme.destructiveRed)
                             .frame(maxWidth: .infinity)
@@ -1108,6 +1105,8 @@ struct TaskEditorSheet: View {
 
     private func requestDelete(_ existing: PlannerTask) {
         if existing.isExternal {
+            // Kept out of sight rather than removed, so the next import does not bring it back.
+            UndoCenter.shared.record("Deleted \(existing.title)", before: [existing])
             existing.isHiddenLocally = true
             try? modelContext.save()
             AudioHapticEngine.shared.playDeleteFeedback()
