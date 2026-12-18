@@ -47,6 +47,10 @@ struct TaskEditorSheet: View {
 
     @State private var scheduleMode: TaskScheduleMode = .timeline
     @State private var selectedDate: Date = Date()
+    /// A repeating task opened from one of its days: that day, and the day the series starts.
+    /// The editor shows and acts on the day it was opened on (Done, Delete This Occurrence, Focus);
+    /// saving keeps the series' start, moved by as many days as the date was changed.
+    @State private var openedOccurrence: (dayKey: String, seriesStartKey: String)?
     @State private var startTime: Date = Date()
     @State private var durationMinutes: Double = 15
 
@@ -986,11 +990,16 @@ struct TaskEditorSheet: View {
                 scheduleMode = .inbox
             } else if existing.isAllDay {
                 scheduleMode = .allDay
-                selectedDate = DayKeyFormatter.date(from: existing.dayKey ?? "") ?? Date()
+                selectedDate = Self.shownDate(of: existing, openedOn: presentation.prefilledDayKey)
             } else {
                 scheduleMode = .timeline
-                selectedDate = DayKeyFormatter.date(from: existing.dayKey ?? "") ?? Date()
+                selectedDate = Self.shownDate(of: existing, openedOn: presentation.prefilledDayKey)
                 startTime = Self.dateForMinute(existing.startMinuteOfDay ?? 540)
+            }
+            if existing.recurrence != .none, let start = existing.dayKey,
+               let opened = presentation.prefilledDayKey, opened != start,
+               let openedDate = DayKeyFormatter.date(from: opened), existing.occurs(on: openedDate) {
+                openedOccurrence = (opened, start)
             }
 
             durationMinutes = Double(existing.durationMinutes)
@@ -1056,7 +1065,7 @@ struct TaskEditorSheet: View {
         task.notes = notes
         task.iconName = iconName
         task.colorToken = colorToken
-        task.dayKey = targetDayKey
+        task.dayKey = Self.seriesDayKey(for: targetDayKey, openedOccurrence: openedOccurrence, keepsRepeating: recurrence != .none)
         task.startMinuteOfDay = targetStartMinute
         task.isAllDay = targetAllDay
         task.durationMinutes = Int(durationMinutes)
@@ -1172,6 +1181,33 @@ struct TaskEditorSheet: View {
         case .weekly: "Weekly"
         case .monthly: "Monthly"
         }
+    }
+
+    /// The date the editor shows for a task: for a repeating task opened from one of its days,
+    /// that day; otherwise the task's own day.
+    static func shownDate(of task: PlannerTask, openedOn dayKey: String?) -> Date {
+        if task.recurrence != .none, let dayKey, let date = DayKeyFormatter.date(from: dayKey), task.occurs(on: date) {
+            return date
+        }
+        return DayKeyFormatter.date(from: task.dayKey ?? "") ?? Date()
+    }
+
+    /// The day a saved task belongs to. A repeating task opened on one of its days keeps the day its
+    /// series starts, moved by as many days as the shown date was changed.
+    static func seriesDayKey(
+        for targetDayKey: String?,
+        openedOccurrence: (dayKey: String, seriesStartKey: String)?,
+        keepsRepeating: Bool,
+        calendar: Calendar = .current
+    ) -> String? {
+        guard keepsRepeating, let targetDayKey, let opened = openedOccurrence,
+              let target = DayKeyFormatter.date(from: targetDayKey, calendar: calendar),
+              let shown = DayKeyFormatter.date(from: opened.dayKey, calendar: calendar),
+              let start = DayKeyFormatter.date(from: opened.seriesStartKey, calendar: calendar),
+              let shift = calendar.dateComponents([.day], from: shown, to: target).day,
+              let moved = calendar.date(byAdding: .day, value: shift, to: start)
+        else { return targetDayKey }
+        return DayKeyFormatter.string(from: moved, calendar: calendar)
     }
 
     private static func dateForMinute(_ minute: Int) -> Date {

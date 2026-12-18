@@ -622,6 +622,25 @@ struct PlannerDomainTests {
         #expect(WeekCirclesView.caption(day(0, 0, 2)) == "2 all-day")
     }
 
+    @Test("A repeating task opened on a later day shows that day, and saving keeps the series' start")
+    func editorActsOnTheOpenedDay() {
+        let task = PlannerTask(title: "Stretch", dayKey: "2026-12-17", startMinuteOfDay: 480, durationMinutes: 15, recurrence: .daily)
+        #expect(DayKeyFormatter.string(from: TaskEditorSheet.shownDate(of: task, openedOn: "2026-12-25")) == "2026-12-25")
+        // A day it doesn't happen on, or no day given: its own first day.
+        #expect(DayKeyFormatter.string(from: TaskEditorSheet.shownDate(of: task, openedOn: "2026-12-10")) == "2026-12-17")
+        #expect(DayKeyFormatter.string(from: TaskEditorSheet.shownDate(of: task, openedOn: nil)) == "2026-12-17")
+
+        let opened = (dayKey: "2026-12-25", seriesStartKey: "2026-12-17")
+        // Saved without touching the date: the series still starts on the 17th.
+        #expect(TaskEditorSheet.seriesDayKey(for: "2026-12-25", openedOccurrence: opened, keepsRepeating: true) == "2026-12-17")
+        // Date moved a day later: the series moves a day later.
+        #expect(TaskEditorSheet.seriesDayKey(for: "2026-12-26", openedOccurrence: opened, keepsRepeating: true) == "2026-12-18")
+        // Made a one-off: it becomes the day shown.
+        #expect(TaskEditorSheet.seriesDayKey(for: "2026-12-25", openedOccurrence: opened, keepsRepeating: false) == "2026-12-25")
+        // Moved to the Inbox: no day.
+        #expect(TaskEditorSheet.seriesDayKey(for: nil, openedOccurrence: opened, keepsRepeating: true) == nil)
+    }
+
     @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")
     @MainActor
     func duplicateCleanupRemovesRepeatedAnchorsAndImports() throws {
