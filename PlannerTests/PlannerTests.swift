@@ -707,6 +707,42 @@ struct PlannerDomainTests {
         #expect(FreeTime.start(for: errand, on: tomorrow, among: tasks, now: at(900)) == 420)
     }
 
+    @Test("Alerts cover a week, only a start is Time Sensitive, and the evening reminder counts today's unfinished tasks")
+    @MainActor
+    func alertsCoverAWeek() {
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: Date())
+        let key = DayKeyFormatter.string(from: day)
+        func at(_ minute: Int) -> Date { calendar.date(byAdding: .minute, value: minute, to: day)! }
+        let walk = PlannerTask(title: "Walk", dayKey: key, startMinuteOfDay: 600, durationMinutes: 30, recurrence: .daily)
+        walk.alertOffsets = [0, -5]
+        walk.alertAtEnd = true
+        let tasks = [
+            PlannerTask(title: "Wake Up", dayKey: key, startMinuteOfDay: 420, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily),
+            PlannerTask(title: "Bedtime", dayKey: key, startMinuteOfDay: 1320, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily),
+            walk
+        ]
+        let alerts = NotificationScheduler.taskAlerts(for: tasks, now: at(480))
+        // Three a day (5 minutes before, at the start, at the end) for seven days, not two.
+        #expect(alerts.count == 21)
+        #expect(alerts.filter(\.isStart).count == 7)
+        #expect(alerts.first?.title == "Walk" && alerts.first?.body == "Starts in 5 min")
+        #expect(alerts.contains { $0.title == "Time's up: Walk" })
+        // The limit keeps room for the other reminders.
+        #expect(NotificationScheduler.taskAlerts(for: tasks, now: at(480), limit: 4).count == 4)
+
+        // At 9:00 the walk is still ahead, but it will be over and not done by 21:00, an hour
+        // before Bedtime: the reminder counts it then.
+        let reminder = NotificationScheduler.unfinishedReminder(for: tasks, now: at(540), fallbackBedtime: 1380)
+        #expect(reminder?.title == "1 task from today is not done")
+        #expect(reminder?.when.hour == 21 && reminder?.when.minute == 0)
+        // After 21:00, nothing.
+        #expect(NotificationScheduler.unfinishedReminder(for: tasks, now: at(1270), fallbackBedtime: 1380) == nil)
+        // Done: nothing to remind about.
+        walk.toggleCompleted(on: key)
+        #expect(NotificationScheduler.unfinishedReminder(for: tasks, now: at(540), fallbackBedtime: 1380) == nil)
+    }
+
     @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")
     @MainActor
     func duplicateCleanupRemovesRepeatedAnchorsAndImports() throws {

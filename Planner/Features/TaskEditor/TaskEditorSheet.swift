@@ -1072,7 +1072,9 @@ struct TaskEditorSheet: View {
         task.recurrence = scheduleMode == .inbox ? .none : recurrence
         task.energyImpact = scheduleMode == .timeline ? energyImpact : .neutral
         task.alertOffsets = offsets
-        task.alertAtEnd = scheduleMode == .timeline ? alertAtEnd : false
+        // Kept whatever the kind: alerts fire only for timed tasks anyway, and an Inbox or All-Day
+        // task that is later given a time should still say Time's up (B7).
+        task.alertAtEnd = alertAtEnd
         if editingTask != nil {
             let completionKey = DayKeyFormatter.string(from: selectedDate)
             if task.isCompleted(on: completionKey) != isCompletedDraft {
