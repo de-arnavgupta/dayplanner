@@ -15,6 +15,8 @@ struct DayDialDayView: View {
     let onDropComplete: ((ActiveDragPayload, DragDropTarget)) -> Void
     /// Called with 1 or -1 when the dial is swiped sideways: the next day, or the one before.
     var onSwipeDay: ((Int) -> Void)?
+    /// A task to bring into view in the list (picked in the Week), cleared once shown.
+    var revealTaskID: Binding<UUID?> = .constant(nil)
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -29,6 +31,8 @@ struct DayDialDayView: View {
     @State private var dialFrame = CGRect.zero
     /// Tasks whose steps are open in the list.
     @State private var openSteps: Set<UUID> = []
+    /// The row just brought into view, marked for a moment so the eye finds it.
+    @State private var flashedBlockID: UUID?
 
     private var preferences: AppPreferences { .shared }
     private var calendar: Calendar { .current }
@@ -86,6 +90,7 @@ struct DayDialDayView: View {
                 let relation = TimelineLayoutEngine.dayRelation(for: date, relativeTo: context.date, calendar: calendar)
                 let nowSecond = DayKeyFormatter.secondOfDay(from: context.date, calendar: calendar)
 
+                ScrollViewReader { proxy in
                 List {
                     Section {
                         dial(blocks, tasksByID: tasksByID, window: window, relation: relation, nowSecond: nowSecond)
@@ -112,7 +117,8 @@ struct DayDialDayView: View {
                     let overlaps = relation == .past ? [] : Self.overlapGroups(in: blocks)
                     if !overlaps.isEmpty {
                         Section {
-                            ForEach(overlaps, id: \.first!.id) { group in
+                            // Their own ids: a task's id belongs to its row below.
+                            ForEach(overlaps, id: \.overlapID) { group in
                                 overlapRow(group, fits: Self.lineUpFits(group, in: blocks), tasksByID: tasksByID, dayKey: dayKey)
                             }
                         }
@@ -156,6 +162,24 @@ struct DayDialDayView: View {
                 .scrollContentBackground(.hidden)
                 .contentMargins(.top, 0, for: .scrollContent)
                 .contentMargins(.bottom, 96, for: .scrollContent)
+                .task(id: revealTaskID.wrappedValue) {
+                    guard let id = revealTaskID.wrappedValue,
+                          let block = blocks.first(where: { $0.taskID == id }) else { return }
+                    // Once the tab has changed, so the list is on screen to scroll.
+                    try? await Task.sleep(for: .milliseconds(350))
+                    // Rows far down are not built yet, so a single animated scroll stops short:
+                    // jump there first, then settle on the row once it exists.
+                    proxy.scrollTo(block.id, anchor: .center)
+                    try? await Task.sleep(for: .milliseconds(80))
+                    withAnimation(reduceMotion ? nil : PlannerMotion.snappy) {
+                        proxy.scrollTo(block.id, anchor: .center)
+                        flashedBlockID = block.id
+                    }
+                    revealTaskID.wrappedValue = nil
+                    try? await Task.sleep(for: .seconds(1.6))
+                    withAnimation(.easeOut(duration: 0.6)) { flashedBlockID = nil }
+                }
+                }
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -181,7 +205,8 @@ struct DayDialDayView: View {
             }
     }
 
-    private func state(of block: TimelineRenderBlock, relation: DayRelation, nowSecond: Int) -> DayDialPill.State {
+    /// Upcoming, under way, done or missed: the same rule wherever a task is drawn (the dial, the week).
+    static func state(of block: TimelineRenderBlock, relation: DayRelation, nowSecond: Int) -> DayDialPill.State {
         // Wake Up and Bedtime are not ticked: they have happened once their time has come.
         if block.isBookendAnchor {
             switch relation {
@@ -224,7 +249,7 @@ struct DayDialDayView: View {
                 color: style.badgeColor,
                 onColor: style.onBadgeColor(colorScheme: colorScheme),
                 symbol: block.iconName,
-                state: state(of: block, relation: relation, nowSecond: nowSecond)
+                state: Self.state(of: block, relation: relation, nowSecond: nowSecond)
             )
         }
         let bands = blocks.filter(\.isExternal).map { block in
@@ -451,6 +476,7 @@ struct DayDialDayView: View {
             }
             .contentShape(Rectangle())
         }
+        .listRowBackground(block.id == flashedBlockID ? style.badgeColor.opacity(0.2) : nil)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if canTick, let task {
                 Button {
@@ -683,4 +709,9 @@ struct DayDialDayView: View {
         try? modelContext.save()
         AudioHapticEngine.shared.playDeleteFeedback()
     }
+}
+
+private extension Array where Element == TimelineRenderBlock {
+    /// An overlap row's id, apart from the ids of the task rows it names.
+    var overlapID: String { "overlap-" + map(\.id.uuidString).joined(separator: ",") }
 }

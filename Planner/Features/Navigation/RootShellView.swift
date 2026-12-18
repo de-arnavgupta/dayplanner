@@ -67,6 +67,8 @@ struct RootShellView: View {
     @State private var plusFrame = CGRect.zero
     /// The present minute, so the Now bar comes and goes as tasks start and end.
     @State private var nowTick = Date()
+    /// A task to scroll Today to, picked in the Week.
+    @State private var revealTaskID: UUID?
     /// The window the tabs are in, kept to find where each tab sits while something is carried.
     @State private var windowBox = WindowBox()
     /// Bottom safe-area inset inside a tab (includes the system tab bar) and at the root (home indicator only).
@@ -466,24 +468,30 @@ struct RootShellView: View {
 
     /// The Week tab: seven days side by side. Tapping a day opens it on Today.
     private var weekWorkspace: some View {
-        WeeklyPerspectiveView(
+        WeekStripsView(
             anchorDate: selectedDate,
             allTasks: allTasks,
-            onSelectDay: { day in
+            onOpenDay: { day, taskID in
                 AudioHapticEngine.shared.playSelectionTick()
                 dateTransitionForward = day >= selectedDate
                 selectedDate = Calendar.current.startOfDay(for: day)
+                revealTaskID = taskID
                 selectedTab = .timeline
+            },
+            onAdd: { day, minute in
+                editorPresentation = TaskEditorPresentation(
+                    prefilledDayKey: DayKeyFormatter.string(from: day),
+                    prefilledStartMinute: minute
+                )
+            },
+            onPickDay: { day in
+                selectedDate = Calendar.current.startOfDay(for: day)
             },
             onShiftWeek: { delta in
                 guard let moved = Calendar.current.date(byAdding: .day, value: 7 * delta, to: selectedDate) else { return }
                 PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
                     selectedDate = moved
                 }
-            },
-            // The week's own card and grid animate the move; this only records the day.
-            onFocusDay: { day in
-                selectedDate = day
             }
         )
         .background(PlannerTheme.paperCanvas.ignoresSafeArea())
@@ -525,12 +533,22 @@ struct RootShellView: View {
         .tint(TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable())
     }
 
+    /// "Week", with its dates beneath: the same two lines as Today's title, so the bar keeps its shape.
     private var weekTitle: some View {
-        Text("\(Text(selectedDate.formatted(.dateTime.month(.wide))).foregroundStyle(PlannerTheme.inkPrimary)) \(Text(selectedDate.formatted(.dateTime.year())).foregroundStyle(PlannerTheme.inkSecondary))")
-            .font(.title3.weight(.bold))
-            .lineLimit(1)
-            .fixedSize()
-            .accessibilityAddTraits(.isHeader)
+        let days = WeekStripsView.days(of: selectedDate, calendar: .current)
+        let range = (days.first ?? selectedDate)..<(days.last ?? selectedDate)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("Week")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(PlannerTheme.inkPrimary)
+            Text(range.formatted(.interval.day().month(.wide)))
+                .font(.caption)
+                .foregroundStyle(PlannerTheme.inkSecondary)
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     /// The ••• menu: the places visited now and then.
@@ -708,7 +726,8 @@ struct RootShellView: View {
                             focusedTaskID = task.id
                         },
                         onDropComplete: handleDropResult,
-                        onSwipeDay: shiftDay
+                        onSwipeDay: shiftDay,
+                        revealTaskID: $revealTaskID
                     )
                     .id(DayKeyFormatter.string(from: selectedDate))
                     .transition(
