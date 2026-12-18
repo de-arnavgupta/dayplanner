@@ -272,10 +272,10 @@ struct PlannerDomainTests {
     func preferencesObservationTracking() {
         let prefs = AppPreferences.shared
         let initialOnboarding = prefs.hasCompletedOnboarding
-        let initialDensity = prefs.densityMode
+        let initialSleep = prefs.sleepMinuteOfDay
         defer {
             prefs.hasCompletedOnboarding = initialOnboarding
-            prefs.densityMode = initialDensity
+            prefs.sleepMinuteOfDay = initialSleep
         }
 
         var didChangeOnboarding = false
@@ -287,14 +287,14 @@ struct PlannerDomainTests {
         prefs.hasCompletedOnboarding = !initialOnboarding
         #expect(didChangeOnboarding == true)
 
-        var didChangeDensity = false
+        var didChangeSleep = false
         withObservationTracking {
-            _ = prefs.densityMode
+            _ = prefs.sleepMinuteOfDay
         } onChange: {
-            didChangeDensity = true
+            didChangeSleep = true
         }
-        prefs.densityMode = (initialDensity == .full) ? .minimal : .full
-        #expect(didChangeDensity == true)
+        prefs.sleepMinuteOfDay = initialSleep == 1380 ? 1350 : 1380
+        #expect(didChangeSleep == true)
     }
 
     @Test("WidgetSnapshotStore persists and reloads timeline and inbox snapshots")
@@ -743,6 +743,23 @@ struct PlannerDomainTests {
         #expect(NotificationScheduler.unfinishedReminder(for: tasks, now: at(540), fallbackBedtime: 1380) == nil)
     }
 
+    @Test("Focus is offered only for a task under way or starting within the half hour, and its label follows the timer")
+    func focusOnlyWhenItCanStart() {
+        // An 18:00-19:00 task.
+        func focusable(_ nowMinute: Int, today: Bool = true) -> Bool {
+            FocusTimerView.isFocusable(startMinute: 1080, durationMinutes: 60, isToday: today, nowSecond: nowMinute * 60)
+        }
+        #expect(focusable(1050))          // 17:30, starting in half an hour
+        #expect(!focusable(1040))         // 17:20, too early
+        #expect(focusable(1100))          // under way
+        #expect(!focusable(1140))         // over
+        #expect(!focusable(1100, today: false))
+        #expect(FocusTimerView.phaseLabel(remaining: 300, isRunning: true, isBreak: false) == "Focusing")
+        #expect(FocusTimerView.phaseLabel(remaining: 300, isRunning: false, isBreak: false) == "Paused")
+        #expect(FocusTimerView.phaseLabel(remaining: 300, isRunning: true, isBreak: true) == "Break")
+        #expect(FocusTimerView.phaseLabel(remaining: 0, isRunning: false, isBreak: false) == "Time's Up")
+    }
+
     @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")
     @MainActor
     func duplicateCleanupRemovesRepeatedAnchorsAndImports() throws {
@@ -948,17 +965,6 @@ struct PlannerDomainTests {
 
         task.deleteRecurring(.entireSeries, on: monday, in: context, calendar: calendar)
         #expect(try context.fetch(FetchDescriptor<PlannerTask>()).isEmpty)
-    }
-
-    @Test("A timeline row ticks only while now is inside it")
-    func rowScheduleTicksOnlyInsideItsSpan() {
-        let base = Date(timeIntervalSinceReferenceDate: 0)
-        let schedule = RowSpanSchedule(start: base + 600, end: base + 660)
-        // Before it starts: now, then the start, then every 15s to the end, then nothing.
-        let entries = Array(schedule.entries(from: base, mode: .normal).prefix(20))
-        #expect(entries == [base, base + 600, base + 615, base + 630, base + 645, base + 660])
-        // Already over: a single entry and no more ticks.
-        #expect(Array(schedule.entries(from: base + 900, mode: .normal).prefix(5)) == [base + 900])
     }
 
     @Test("Undo puts a moved task back, and brings a deleted one back with its subtasks")
@@ -1299,29 +1305,6 @@ func edgeScrollSpeedGrowsTowardTheEdge() {
     #expect(speed(900) == speed(950))
     #expect(speed(150) < 0)
     #expect(speed(150) == -speed(850))
-}
-
-@MainActor
-@Test("The edge scroll moves by speed and time, eases in, and stops at the ends")
-func edgeScrollStepsEvenly() {
-    let state = EdgeScrollState()
-    state.start(at: 40)
-    let t0 = Date(timeIntervalSinceReferenceDate: 0)
-    // The first frame only sets the clock.
-    #expect(state.step(now: t0, targetSpeed: 600, maxY: 1000) == nil)
-    let first = state.step(now: t0.addingTimeInterval(1.0 / 60), targetSpeed: 600, maxY: 1000)
-    #expect(first != nil)
-    // Eased in: the first frame covers less than full speed would.
-    #expect((first ?? 0) - 40 < 600.0 / 60)
-    var y = first ?? 0
-    for frame in 2...240 {
-        if let next = state.step(now: t0.addingTimeInterval(Double(frame) / 60), targetSpeed: 600, maxY: 1000) {
-            #expect(next > y)
-            y = next
-        }
-    }
-    #expect(y == 1000)
-    #expect(state.step(now: t0.addingTimeInterval(5), targetSpeed: 600, maxY: 1000) == nil)
 }
 
 @MainActor

@@ -490,10 +490,17 @@ struct DayDialDayView: View {
                 }
                 .tint(style.badgeColor)
 
-                Button {
-                    onFocusTask(task)
-                } label: {
-                    Label("Focus", systemImage: "timer")
+                if FocusTimerView.isFocusable(
+                    startMinute: block.startMinute,
+                    durationMinutes: block.durationMinutes,
+                    isToday: relation == .today,
+                    nowSecond: nowSecond
+                ) {
+                    Button {
+                        onFocusTask(task)
+                    } label: {
+                        Label("Focus", systemImage: "timer")
+                    }
                 }
             }
         }

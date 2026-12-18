@@ -24,6 +24,9 @@ struct FocusTimerView: View {
 
     @State private var preset: FocusIntervalPreset = .block
     @State private var totalSeconds: Int = 900
+    /// What the ring measures against: the whole block in Full Block, so a task a third done
+    /// starts a third full; the phase's own length otherwise (B15).
+    @State private var ringSeconds: Int = 900
     /// The phase's deadline. The display reads it on each tick, so the time left stays right while
     /// the app is in the background, and it matches the Live Activity, which counts to the same date.
     @State private var countdown = FocusCountdown(seconds: 900, startingAt: .now)
@@ -96,7 +99,7 @@ struct FocusTimerView: View {
                 // Redraws only the digits and the ring, on the whole seconds of the deadline.
                 TimelineView(.periodic(from: tickAnchor, by: 1)) { context in
                     let remainingSeconds = countdown.remainingSeconds(at: context.date)
-                    let progress = totalSeconds > 0 ? 1.0 - (Double(remainingSeconds) / Double(totalSeconds)) : 1.0
+                    let progress = ringSeconds > 0 ? min(1, max(0, 1.0 - (Double(remainingSeconds) / Double(ringSeconds)))) : 1.0
                     VStack(spacing: 20) {
                         // Tap-to-Hide-Seconds Countdown
                         Button {
@@ -107,7 +110,7 @@ struct FocusTimerView: View {
                             }
                         } label: {
                             VStack(spacing: 4) {
-                                Text(isBreakPhase ? "Break" : "Focusing")
+                                Text(Self.phaseLabel(remaining: remainingSeconds, isRunning: countdown.isRunning, isBreak: isBreakPhase))
                                     .font(.subheadline.weight(.semibold))
                                     .fontDesign(.rounded)
                                     .foregroundStyle(activeColor.readable())
@@ -286,7 +289,10 @@ struct FocusTimerView: View {
         AudioHapticEngine.shared.playFocusBell()
         if preset != .block {
             isBreakPhase.toggle()
-            totalSeconds = breakOrWorkMinutes(for: preset, isBreak: isBreakPhase) * 60
+            totalSeconds = isBreakPhase
+                ? breakOrWorkMinutes(for: preset, isBreak: true) * 60
+                : workSeconds(for: preset, at: now)
+            ringSeconds = totalSeconds
             countdown = FocusCountdown(seconds: totalSeconds, startingAt: now)
         } else {
             countdown.pause(at: now)
@@ -309,14 +315,11 @@ struct FocusTimerView: View {
         isBreakPhase = false
         if preset == .block {
             let now = Date()
-            totalSeconds = Self.fullBlockSeconds(
-                startMinute: task.startMinuteOfDay,
-                durationMinutes: task.durationMinutes,
-                isToday: dayKey == DayKeyFormatter.string(from: now),
-                nowSecond: DayKeyFormatter.secondOfDay(from: now)
-            )
+            totalSeconds = blockSecondsLeft(at: now)
+            ringSeconds = max(1, task.durationMinutes) * 60
         } else {
-            totalSeconds = breakOrWorkMinutes(for: preset, isBreak: false) * 60
+            totalSeconds = workSeconds(for: preset, at: Date())
+            ringSeconds = totalSeconds
         }
         countdown = FocusCountdown(seconds: totalSeconds, startingAt: .now)
         FocusLiveActivityManager.shared.start(task: task, countdown: countdown, isBreakPhase: false)
@@ -331,6 +334,36 @@ struct FocusTimerView: View {
         let endSecond = startSecond + whole
         guard nowSecond >= startSecond, nowSecond < endSecond else { return whole }
         return max(60, endSecond - nowSecond)
+    }
+
+    private func blockSecondsLeft(at now: Date) -> Int {
+        Self.fullBlockSeconds(
+            startMinute: task.startMinuteOfDay,
+            durationMinutes: task.durationMinutes,
+            isToday: dayKey == DayKeyFormatter.string(from: now),
+            nowSecond: DayKeyFormatter.secondOfDay(from: now)
+        )
+    }
+
+    /// A Pomodoro or Deep Work round, but never past the task's end: 9 minutes left gives 9, not 25.
+    private func workSeconds(for preset: FocusIntervalPreset, at now: Date) -> Int {
+        min(breakOrWorkMinutes(for: preset, isBreak: false) * 60, blockSecondsLeft(at: now))
+    }
+
+    /// Focus is offered for a task that is under way or starts within the half hour, on today only:
+    /// a task next week, or one already over, can't be focused on now (MIN-4.6).
+    nonisolated static func isFocusable(startMinute: Int, durationMinutes: Int, isToday: Bool, nowSecond: Int) -> Bool {
+        guard isToday else { return false }
+        let start = startMinute * 60
+        let end = start + max(1, durationMinutes) * 60
+        return nowSecond < end && start - nowSecond <= 30 * 60
+    }
+
+    /// The word over the countdown follows what the timer is doing.
+    nonisolated static func phaseLabel(remaining: Int, isRunning: Bool, isBreak: Bool) -> String {
+        if remaining <= 0 { return "Time's Up" }
+        if !isRunning { return "Paused" }
+        return isBreak ? "Break" : "Focusing"
     }
 
     private func breakOrWorkMinutes(for preset: FocusIntervalPreset, isBreak: Bool) -> Int {
