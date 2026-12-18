@@ -288,7 +288,8 @@ struct DayDialDayView: View {
                 if let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }) { onTapTask(task) }
             },
             onHold: { isHolding = $0 },
-            arriving: arrival
+            arriving: arrival,
+            onCarry: { carry in carryOffDial(carry, tasksByID: tasksByID) }
         ) { move in
             let moving = move.flatMap { move in blocks.first { $0.taskID.uuidString == move.id } }
             let done = tasks.filter(\.isCompleted).count
@@ -696,6 +697,29 @@ struct DayDialDayView: View {
             AudioHapticEngine.shared.playCompletionFeedback()
         } else {
             AudioHapticEngine.shared.playSelectionTick()
+        }
+    }
+
+    /// A pill glided out past the circle is carried like a task from the Inbox: let go on a day in
+    /// the week strip it moves there at the same time, on All-day it becomes all-day, on the Inbox
+    /// tab it goes to the Inbox, and back on the dial it takes the time under the finger. Resting
+    /// on a day does not open it: the page under the finger stays.
+    private func carryOffDial(_ carry: DayDialCarry, tasksByID: [UUID: PlannerTask]) {
+        switch carry {
+        case .began(let id, let point):
+            guard let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }) else { return }
+            dragCoordinator.beginTaskDrag(task: task, at: point)
+            dragCoordinator.dropsOnInboxTab = true
+        case .moved(let point):
+            guard dragCoordinator.isDragging else { return }
+            dragCoordinator.updateDrag(to: point, onSwitchDay: { _ in }, onOpenInbox: {})
+        case .ended:
+            guard dragCoordinator.isDragging else { return }
+            if let result = dragCoordinator.endDrag(), result.1 != .none {
+                onDropComplete(result)
+            } else {
+                dragCoordinator.cancelDrag()
+            }
         }
     }
 

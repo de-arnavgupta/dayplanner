@@ -41,6 +41,14 @@ extension DayDialPill {
     }
 }
 
+/// A pill glided out past the circle is carried off it, to another day, All-day or the Inbox.
+/// The dial only reports the finger: where the task lands is the app's business.
+enum DayDialCarry: Equatable {
+    case began(id: String, at: CGPoint)
+    case moved(CGPoint)
+    case ended
+}
+
 /// Something carried onto the dial from outside it (the +, or a task from the Inbox), and the
 /// stretch it would take if it were let go now.
 struct DayDialArrival: Equatable {
@@ -87,6 +95,9 @@ struct DayDial<Center: View>: View {
     var onHold: ((Bool) -> Void)?
     /// Something carried onto the dial from outside it: where it would land is marked on the line.
     var arriving: DayDialArrival?
+    /// Told when a glided pill is carried out past the circle, and of every move after that. Without
+    /// it, a pill stays on the dial however far the finger goes.
+    var onCarry: ((DayDialCarry) -> Void)?
     private let center: (DayDialMove?) -> Center
 
     /// - Parameter center: What stands in the middle. It is given the pill being glided, if any,
@@ -101,6 +112,7 @@ struct DayDial<Center: View>: View {
         onTap: ((_ id: String) -> Void)? = nil,
         onHold: ((Bool) -> Void)? = nil,
         arriving: DayDialArrival? = nil,
+        onCarry: ((DayDialCarry) -> Void)? = nil,
         @ViewBuilder center: @escaping (DayDialMove?) -> Center
     ) {
         self.pills = pills
@@ -112,6 +124,7 @@ struct DayDial<Center: View>: View {
         self.onTap = onTap
         self.onHold = onHold
         self.arriving = arriving
+        self.onCarry = onCarry
         self.center = center
     }
 
@@ -123,6 +136,8 @@ struct DayDial<Center: View>: View {
     @State private var landed: DayDialMove?
     /// A press that began where there is no pill: nothing moves until it ends.
     @State private var pressMissed = false
+    /// The pill carried off the dial, if one is: it waits, faded, where it was.
+    @State private var carrying: String?
     @State private var frame = CGRect.zero
 
     // The drawing is laid out for a dial 260 points across and scaled from there.
@@ -137,6 +152,9 @@ struct DayDial<Center: View>: View {
     /// where it would land. Riding on the line it hid the task it was passing; riding inside it
     /// sat on the hour numbers.
     private static var heldRadius: CGFloat { outerLaneRadius }
+    /// How far out the finger must go, in the dial's design points, for a glided pill to come off
+    /// the dial: clear of the held pill's outer edge, so a wobble while gliding never lifts it.
+    private static var carryRadius: CGFloat { 152 }
     /// A press that is let go before the finger has travelled this far changes nothing.
     private static var leastTravelDegrees: Double { 1.5 }
     /// Color meets gray in a running pill over a soft band, as it did on the old timeline: at
@@ -188,6 +206,7 @@ struct DayDial<Center: View>: View {
 
                 ForEach(pieces) { piece in
                     pill(piece)
+                        .opacity(piece.id == carrying ? 0.3 : 1)
                         .zIndex(piece.isHeld ? 1 : 0)
                 }
 
@@ -579,7 +598,20 @@ struct DayDial<Center: View>: View {
 
     private func glideChanged(_ globalPoint: CGPoint) {
         guard !pressMissed else { return }
+        if carrying != nil {
+            onCarry?(.moved(globalPoint))
+            return
+        }
         let finger = polar(globalPoint)
+
+        // Glided out well past the outer lane: the task is lifted off the dial and carried. The
+        // pill goes back to rest, faded, and the app draws the carried task by the finger.
+        if let current = glide, let onCarry, finger.radius > Self.carryRadius {
+            carrying = current.id
+            PlannerMotion.run(PlannerMotion.settle, reduceMotion: reduceMotion) { glide = nil }
+            onCarry(.began(id: current.id, at: globalPoint))
+            return
+        }
 
         guard var current = glide else {
             // Picking up: find the pill under the finger as the day rests.
@@ -634,6 +666,12 @@ struct DayDial<Center: View>: View {
 
     private func glideEnded() {
         pressMissed = false
+        if carrying != nil {
+            onCarry?(.ended)
+            onHold?(false)
+            withAnimation(PlannerMotion.quick) { carrying = nil }
+            return
+        }
         guard let current = glide else { return }
         onHold?(false)
         let start = snapped(current)

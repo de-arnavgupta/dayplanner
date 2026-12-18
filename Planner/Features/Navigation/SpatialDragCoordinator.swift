@@ -66,6 +66,9 @@ final class SpatialDragCoordinator {
     var isHoveringPlusHome = false
     @ObservationIgnored private var hasLeftPlusHome = false
     @ObservationIgnored private var isFABDragInboxOnly = false
+    /// A task carried off the day dial is let go on the Inbox tab to go to the Inbox, as the + is:
+    /// opening the Inbox would take away the page the finger is still on.
+    @ObservationIgnored var dropsOnInboxTab = false
     /// True when the last drag was let go over nothing (or cancelled on the +). The timeline then
     /// goes back to where it was scrolled before the drag instead of staying where the drag left it.
     @ObservationIgnored private(set) var lastDragEndedWithoutDrop = false
@@ -409,7 +412,7 @@ final class SpatialDragCoordinator {
             clearDayHover()
             return
         }
-        if inboxTabFrame.insetBy(dx: -6, dy: -6).contains(dragLocation), payload == .creatingFromFAB {
+        if inboxTabFrame.insetBy(dx: -6, dy: -6).contains(dragLocation), payload == .creatingFromFAB || dropsOnInboxTab {
             // The + opens nothing here: letting go on the bar adds the new task to the Inbox.
             if !isHoveringInboxTab {
                 setIfChanged(\.isHoveringInboxTab, true)
@@ -687,6 +690,7 @@ final class SpatialDragCoordinator {
         setIfChanged(\.isHoveringPlusHome, false)
         hasLeftPlusHome = false
         isFABDragInboxOnly = false
+        dropsOnInboxTab = false
         autoScrollSpeed = 0
         lastOnSwitchDay = { _ in }
         lastOnOpenInbox = {}
