@@ -1281,7 +1281,7 @@ func dragBelowTimelineStillScrolls() {
     #expect(drag.currentTarget == .none)
 }
 
-@Test("Wake Up and Bedtime are on every day; a repeating task keeps its first day when moved")
+@Test("Wake Up and Bedtime are on every day; a repeating task moved on one day changes on that day only")
 @MainActor
 func dayMarkersAreOnEveryDay() throws {
     let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
@@ -1314,14 +1314,25 @@ func dayMarkersAreOnEveryDay() throws {
     context.insert(stretch)
     #expect(!stretch.occurs(on: monday, calendar: calendar))
 
-    // Dropped on a later day it already happens on, it keeps its first day, so this week keeps it.
-    #expect(stretch.dayKey(afterDropOn: key(nextMonday), calendar: calendar) == key(thursday))
-    // Dropped on a day before it began, it starts there instead.
-    #expect(stretch.dayKey(afterDropOn: key(monday), calendar: calendar) == key(monday))
-    // A one-off task simply moves.
+
+    // Moved on one day (glided on the circle, or dropped), it changes on that day only: a one-off
+    // copy stands in for the day and the series keeps its time everywhere else.
+    TaskQuickActions.change(stretch, on: key(nextMonday), message: "Moved", in: context) {
+        $0.startMinuteOfDay = 600
+    }
+    #expect(stretch.startMinuteOfDay == 480)
+    #expect(stretch.dayKey == key(thursday))
+    #expect(!stretch.occurs(on: nextMonday, calendar: calendar))
+    let moved = TimelineLayoutEngine.dayBlocks(
+        from: try context.fetch(FetchDescriptor<PlannerTask>()), on: nextMonday, calendar: calendar
+    ).filter { $0.title == "Stretch" }
+    #expect(moved.map(\.startMinute) == [600])
+
+    // A one-off task simply changes.
     let errand = PlannerTask(title: "Errand", dayKey: key(thursday), startMinuteOfDay: 600, durationMinutes: 30)
     context.insert(errand)
-    #expect(errand.dayKey(afterDropOn: key(nextMonday), calendar: calendar) == key(nextMonday))
+    TaskQuickActions.change(errand, on: key(thursday), message: "Moved", in: context) { $0.dayKey = key(nextMonday) }
+    #expect(errand.dayKey == key(nextMonday))
 }
 
 @Suite("Day dial scale")

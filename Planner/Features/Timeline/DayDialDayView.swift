@@ -288,9 +288,13 @@ struct DayDialDayView: View {
             diameter: dialDiameter,
             onMove: { id, startMinute in
                 guard let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }), !task.isExternal else { return }
-                UndoCenter.shared.record("Moved to \(DayKeyFormatter.formatTime(minuteOfDay: startMinute))", before: [task])
-                task.startMinuteOfDay = startMinute
-                try? modelContext.save()
+                // A repeating task moves on this day only.
+                TaskQuickActions.change(
+                    task,
+                    on: dayKey,
+                    message: "Moved to \(DayKeyFormatter.formatTime(minuteOfDay: startMinute))",
+                    in: modelContext
+                ) { $0.startMinuteOfDay = startMinute }
             },
             onTap: { id in
                 if let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }) { onTapTask(task) }

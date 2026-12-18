@@ -100,8 +100,8 @@ enum TaskQuickActions {
     // MARK: Shared
 
     /// Records Undo, then applies `edit` to the task, or, for a repeating task, to a one-off copy
-    /// standing in for this day.
-    private static func change(
+    /// standing in for this day. Every change to one day of a task goes through here.
+    static func change(
         _ task: PlannerTask,
         on dayKey: String,
         message: String,

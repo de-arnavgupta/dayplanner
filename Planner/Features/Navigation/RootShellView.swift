@@ -1133,44 +1133,43 @@ struct RootShellView: View {
                     sleepMinute: window.sleep
                 )
                 let note = outside == .wake ? ", before wake-up" : (outside == .sleep ? ", after bedtime" : "")
-                UndoCenter.shared.record("Moved to \(DayKeyFormatter.formatTime(minuteOfDay: minute))\(note)", before: [task])
-                task.dayKey = task.dayKey(afterDropOn: targetDayKey)
-                task.isAllDay = false
-                task.startMinuteOfDay = minute
-                try? modelContext.save()
-                AudioHapticEngine.shared.playSelectionTick()
+                // Dropped on the day on screen. A repeating task (an all-day chip) changes on this
+                // day only; an Inbox task takes this day.
+                TaskQuickActions.change(
+                    task,
+                    on: targetDayKey,
+                    message: "Moved to \(DayKeyFormatter.formatTime(minuteOfDay: minute))\(note)",
+                    in: modelContext
+                ) {
+                    $0.dayKey = targetDayKey
+                    $0.isAllDay = false
+                    $0.startMinuteOfDay = minute
+                }
 
             case .allDay:
-                UndoCenter.shared.record("Moved to all-day", before: [task])
-                task.dayKey = task.dayKey(afterDropOn: targetDayKey)
-                task.isAllDay = true
-                task.startMinuteOfDay = nil
-                try? modelContext.save()
-                AudioHapticEngine.shared.playSelectionTick()
+                TaskQuickActions.change(task, on: targetDayKey, message: "Moved to all-day", in: modelContext) {
+                    $0.dayKey = targetDayKey
+                    $0.isAllDay = true
+                    $0.startMinuteOfDay = nil
+                }
 
             case .inbox:
-                UndoCenter.shared.record("Moved to Inbox", before: [task])
-                task.dayKey = nil
-                task.isAllDay = false
-                task.startMinuteOfDay = nil
-                try? modelContext.save()
-                AudioHapticEngine.shared.playSelectionTick()
+                // A repeating chip goes to the Inbox for this day only.
+                TaskQuickActions.moveToInbox(task, from: targetDayKey, in: modelContext)
                 // Dropped on the Inbox opened from the tab bar: follow the task there.
                 selectedTab = .inbox
 
             case .dayChip(let dayKey):
                 let dayName = DayKeyFormatter.date(from: dayKey)?.formatted(.dateTime.weekday(.wide)) ?? dayKey
-                UndoCenter.shared.record("Moved to \(dayName)", before: [task])
-                task.dayKey = dayKey
-                // An unscheduled (Inbox) task has no time yet; make it an all-day item so it stays visible.
-                if task.startMinuteOfDay == nil && !task.isAllDay {
-                    task.isAllDay = true
+                // A repeating chip moves from the day on screen only.
+                TaskQuickActions.change(task, on: targetDayKey, message: "Moved to \(dayName)", in: modelContext) {
+                    $0.dayKey = dayKey
+                    // An unscheduled (Inbox) task has no time yet; make it an all-day item so it stays visible.
+                    if $0.startMinuteOfDay == nil && !$0.isAllDay { $0.isAllDay = true }
                 }
                 if let d = DayKeyFormatter.date(from: dayKey) {
                     selectedDate = d
                 }
-                try? modelContext.save()
-                AudioHapticEngine.shared.playSelectionTick()
 
             case .completeInboxTask:
                 PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {

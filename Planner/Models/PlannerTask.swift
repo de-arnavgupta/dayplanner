@@ -301,18 +301,6 @@ final class PlannerTask {
         }
     }
 
-    /// The day this task belongs to after it is dropped on `targetKey`. A repeating task that
-    /// already happens on that day keeps its first day: the drop changes its time, not when the
-    /// series began, so its earlier days are not lost.
-    func dayKey(afterDropOn targetKey: String, calendar: Calendar = .current) -> String {
-        guard recurrence != .none, let current = dayKey,
-              let target = DayKeyFormatter.date(from: targetKey, calendar: calendar),
-              occurs(on: target, calendar: calendar) else {
-            return targetKey
-        }
-        return current
-    }
-
     func occurs(on date: Date, calendar: Calendar = .current) -> Bool {
         guard !isHiddenLocally, let originKey = dayKey, let originDate = DayKeyFormatter.date(from: originKey, calendar: calendar) else {
             return false
