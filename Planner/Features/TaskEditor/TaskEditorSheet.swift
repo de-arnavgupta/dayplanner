@@ -57,8 +57,9 @@ struct TaskEditorSheet: View {
     @State private var subtaskDrafts: [(id: UUID, title: String, isCompleted: Bool, startMinuteOfDay: Int?)] = []
     @State private var newSubtaskTitle = ""
 
+    /// A new task alerts once, at its start (MED-4.1). At End is a choice.
     @State private var alertAtStart = true
-    @State private var alertAtEnd = true
+    @State private var alertAtEnd = false
     @State private var alert5MinBefore = false
     @State private var alert15MinBefore = false
 
@@ -858,7 +859,8 @@ struct TaskEditorSheet: View {
     }
 
     private var hasUnsavedChanges: Bool {
-        hasLoaded && draftSignature != initialDraftSignature
+        // What was typed in the add sheet before More is unsaved too.
+        hasLoaded && (draftSignature != initialDraftSignature || (editingTask == nil && presentation.prefilledTitle != nil))
     }
 
     // MARK: - Helpers
@@ -964,6 +966,23 @@ struct TaskEditorSheet: View {
                 )
                 startTime = Self.dateForMinute(startMin)
                 durationMinutes = Double(max(5, presentation.prefilledDuration))
+            }
+        }
+
+        if editingTask == nil {
+            if let prefilledTitle = presentation.prefilledTitle {
+                title = prefilledTitle
+            }
+            if let prefilledRecurrence = presentation.prefilledRecurrence {
+                recurrence = prefilledRecurrence
+            }
+            if let offsets = presentation.prefilledAlertOffsets {
+                alertAtStart = offsets.contains(0)
+                alert5MinBefore = offsets.contains(-5)
+                alert15MinBefore = offsets.contains(-15)
+            }
+            if let atEnd = presentation.prefilledAlertAtEnd {
+                alertAtEnd = atEnd
             }
         }
 

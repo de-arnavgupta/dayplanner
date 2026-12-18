@@ -563,6 +563,54 @@ struct PlannerDomainTests {
         #expect(TaskTitleParser.parse("Buy oat milk") == nil)
     }
 
+    @Test("The audit's typed titles are read whole, and words that only look like times are left alone (B4)")
+    func typedTitlesAreReadWhole() {
+        let gym = TaskTitleParser.parse("Gym 6pm 1h")
+        #expect(gym?.cleanedTitle == "Gym")
+        #expect(gym?.startMinute == 18 * 60)
+        #expect(gym?.durationMinutes == 60)
+        #expect(gym?.matchedText == [.time: "6pm", .length: "1h"])
+
+        let standup = TaskTitleParser.parse("Standup 9:15am 15 min")
+        #expect(standup?.cleanedTitle == "Standup")
+        #expect(standup?.startMinute == 9 * 60 + 15)
+        #expect(standup?.durationMinutes == 15)
+
+        let lunch = TaskTitleParser.parse("Lunch with Sam at 12:30")
+        #expect(lunch?.cleanedTitle == "Lunch with Sam")
+        #expect(lunch?.startMinute == 12 * 60 + 30)
+
+        let dinner = TaskTitleParser.parse("Dinner at 7.30pm for 1h30")
+        #expect(dinner?.cleanedTitle == "Dinner")
+        #expect(dinner?.startMinute == 19 * 60 + 30)
+        #expect(dinner?.durationMinutes == 90)
+
+        #expect(TaskTitleParser.parse("Room 101 cleanup") == nil)
+        #expect(TaskTitleParser.parse("Pay 2 bills") == nil)
+        #expect(TaskTitleParser.parse("Sun cream") == nil)
+    }
+
+    @Test("A weekday typed is the next one, or today if it is today")
+    func typedWeekdayIsTheNextOne() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        // A Friday.
+        let friday = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 9)))
+        #expect(TaskTitleParser.parse("Plan sunday", now: friday, calendar: calendar)?.dayOffset == 2)
+        #expect(TaskTitleParser.parse("Gym on fri 7am", now: friday, calendar: calendar)?.dayOffset == 0)
+        #expect(TaskTitleParser.parse("Dentist Thursday 9:30", now: friday, calendar: calendar)?.dayOffset == 6)
+        #expect(TaskTitleParser.parse("Dentist Thursday 9:30", now: friday, calendar: calendar)?.cleanedTitle == "Dentist")
+    }
+
+    @Test("Waving away what was understood puts its words back in the title")
+    func ignoredReadingsStayInTheTitle() {
+        let parsed = TaskTitleParser.parse("Read 2 chapters tomorrow 30 min", ignoring: [.length])
+        #expect(parsed?.cleanedTitle == "Read 2 chapters 30 min")
+        #expect(parsed?.dayOffset == 1)
+        #expect(parsed?.durationMinutes == nil)
+        #expect(TaskTitleParser.parse("Gym 6pm", ignoring: [.time]) == nil)
+    }
+
     @Test("Timeline drop time is read at the lifted drag ghost, not under the fingertip")
     @MainActor
     func timelineDropUsesGhostPosition() {

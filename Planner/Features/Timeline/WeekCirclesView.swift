@@ -77,19 +77,9 @@ struct WeekCirclesView: View {
     private func summary(of day: Date, now: Date, nowSecond: Int) -> DaySummary {
         let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: day, calendar: calendar)
             .sorted { ($0.startMinute, $0.durationMinutes) < ($1.startMinute, $1.durationMinutes) }
-        let relation = TimelineLayoutEngine.dayRelation(for: day, relativeTo: now, calendar: calendar)
-        let pills = blocks.map { block in
-            let style = TaskColorStyle(token: block.colorToken)
-            return DayDialPill(
-                id: block.id.uuidString,
-                startMinute: block.startMinute,
-                endMinute: min(1440, block.startMinute + max(1, block.durationMinutes)),
-                color: style.badgeColor,
-                onColor: style.onBadgeColor(colorScheme: colorScheme),
-                symbol: block.iconName,
-                state: DayDialDayView.state(of: block, relation: relation, nowSecond: nowSecond)
-            )
-        }
+        let pills = DayDialPill.pills(
+            for: blocks, on: day, now: now, nowSecond: nowSecond, colorScheme: colorScheme, calendar: calendar
+        )
         let window = SpatialDragCoordinator.dayWindow(
             in: TimelineLayoutEngine.buildSlots(blocks: blocks, includeGaps: false),
             draggedTaskID: nil,
@@ -207,4 +197,30 @@ struct WeekCirclesView: View {
 /// A day opened from the week.
 struct WeekDayRoute: Hashable {
     let day: Date
+}
+
+extension DayDialPill {
+    /// A day's timed tasks as pills, coloured as far as the day has got.
+    static func pills(
+        for blocks: [TimelineRenderBlock],
+        on day: Date,
+        now: Date,
+        nowSecond: Int,
+        colorScheme: ColorScheme,
+        calendar: Calendar = .current
+    ) -> [DayDialPill] {
+        let relation = TimelineLayoutEngine.dayRelation(for: day, relativeTo: now, calendar: calendar)
+        return blocks.map { block in
+            let style = TaskColorStyle(token: block.colorToken)
+            return DayDialPill(
+                id: block.id.uuidString,
+                startMinute: block.startMinute,
+                endMinute: min(1440, block.startMinute + max(1, block.durationMinutes)),
+                color: style.badgeColor,
+                onColor: style.onBadgeColor(colorScheme: colorScheme),
+                symbol: block.iconName,
+                state: DayDialDayView.state(of: block, relation: relation, nowSecond: nowSecond)
+            )
+        }
+    }
 }

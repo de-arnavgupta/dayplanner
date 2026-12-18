@@ -1,10 +1,22 @@
 import Foundation
+import Synchronization
 
+/// What was read from a typed title: the day, the time and the length, each with the words it was
+/// read from, so they can be shown as what was understood and waved away one by one.
 nonisolated struct ParsedTaskDetails: Equatable, Sendable {
+    /// What a reading is of.
+    enum Kind: String, Hashable, Sendable, CaseIterable {
+        case day, time, length
+    }
+
+    /// The title with the words that were read taken out.
     let cleanedTitle: String
     let startMinute: Int?
     let durationMinutes: Int?
+    /// Days from today: 0 today, 1 tomorrow, up to 6 for a weekday named.
     let dayOffset: Int?
+    /// The words each reading came from, as typed ("tomorrow", "6pm", "1h").
+    var matchedText: [Kind: String] = [:]
 
     var hasAnyMatch: Bool {
         startMinute != nil || durationMinutes != nil || dayOffset != nil
@@ -19,117 +31,153 @@ nonisolated enum TaskTitleParser {
         return !isDismissed && !isEditing
     }
 
-    static func parse(_ input: String) -> ParsedTaskDetails? {
+    /// Reads a day, a time and a length from what was typed. A kind in `ignoring` is not read, so
+    /// its words stay in the title. Times are read with am or pm ("6pm", "9.30 am") or as a 24-hour
+    /// clock with a colon ("18:00"); a bare number is never taken for a time.
+    static func parse(
+        _ input: String,
+        ignoring: Set<ParsedTaskDetails.Kind> = [],
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> ParsedTaskDetails? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
         var working = trimmed
+        var matched: [ParsedTaskDetails.Kind: String] = [:]
         var detectedDayOffset: Int?
         var detectedStartMinute: Int?
         var detectedDuration: Int?
 
-        // 1. Day offset ("today" / "tomorrow")
-        if let match = firstMatch(pattern: #"\b(tomorrow|today)\b"#, in: working) {
-            let token = substring(working, range: match.range(at: 1)).lowercased()
-            detectedDayOffset = (token == "tomorrow") ? 1 : 0
+        func take(_ match: NSTextCheckingResult, as kind: ParsedTaskDetails.Kind) {
+            matched[kind] = substring(working, range: match.range).trimmingCharacters(in: .whitespaces)
             working = removing(range: match.range, from: working)
         }
 
-        // 2. Duration: combined "1h 30m" / "1 hr 30 min" / "1 hour 30 minutes"
-        if let match = firstMatch(
-            pattern: #"(?:\bfor\s+)?\b(\d{1,2})\s*(?:h|hr|hrs|hour|hours)\s*(\d{1,2})\s*(?:m|min|mins|minute|minutes)\b"#,
-            in: working
-        ) {
-            let hours = Int(substring(working, range: match.range(at: 1))) ?? 0
-            let mins = Int(substring(working, range: match.range(at: 2))) ?? 0
-            let total = hours * 60 + mins
-            if total > 0 && total <= 720 {
-                detectedDuration = total
-                working = removing(range: match.range, from: working)
-            }
-        } else if let match = firstMatch(
-            pattern: #"(?:\bfor\s+)?\b(\d{1,2})\s*(?:h|hr|hrs|hour|hours)\b"#,
-            in: working
-        ) {
-            let hours = Int(substring(working, range: match.range(at: 1))) ?? 0
-            let total = hours * 60
-            if total > 0 && total <= 720 {
-                detectedDuration = total
-                working = removing(range: match.range, from: working)
-            }
-        } else if let match = firstMatch(
-            pattern: #"(?:\bfor\s+)?\b(\d{1,3})\s*(?:m|min|mins|minute|minutes)\b"#,
-            in: working
-        ) {
-            let mins = Int(substring(working, range: match.range(at: 1))) ?? 0
-            if mins > 0 && mins <= 720 {
-                detectedDuration = mins
-                working = removing(range: match.range, from: working)
+        // 1. The day: today, tomorrow, or a weekday ("friday", "on fri").
+        if !ignoring.contains(.day) {
+            if let match = firstMatch(pattern: #"\b(tomorrow|today)\b"#, in: working) {
+                detectedDayOffset = substring(working, range: match.range(at: 1)).lowercased() == "tomorrow" ? 1 : 0
+                take(match, as: .day)
+            } else if let match = firstMatch(
+                pattern: #"(?:\bon\s+)?\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\bon\s+(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b"#,
+                in: working
+            ) {
+                let full = substring(working, range: match.range(at: 1))
+                let short = substring(working, range: match.range(at: 2))
+                if let weekday = weekdayNumber(full.isEmpty ? short : full) {
+                    let today = calendar.component(.weekday, from: now)
+                    // The next one, or today if it is today.
+                    detectedDayOffset = (weekday - today + 7) % 7
+                    take(match, as: .day)
+                }
             }
         }
 
-        // 3. Time: 12-hour ("6pm", "6:30 pm", "at 9:15am")
-        if let match = firstMatch(
-            pattern: #"(?:\bat\s+)?\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\b"#,
-            in: working
-        ) {
-            let rawHour = Int(substring(working, range: match.range(at: 1))) ?? 0
-            let minute = match.range(at: 2).location != NSNotFound
-                ? (Int(substring(working, range: match.range(at: 2))) ?? 0)
-                : 0
-            let meridiem = substring(working, range: match.range(at: 3)).lowercased()
-            var hour24 = rawHour % 12
-            if meridiem == "pm" {
-                hour24 += 12
+        // 2. The length: "1h 30m", "1h30", "1 hour", "45 min".
+        if !ignoring.contains(.length) {
+            let patterns: [(String, (NSTextCheckingResult) -> Int)] = [
+                (#"(?:\bfor\s+)?\b(\d{1,2})\s*(?:h|hr|hrs|hour|hours)\s*(\d{1,2})\s*(?:m|min|mins|minute|minutes)\b"#,
+                 { m in hourMinutes(m, in: working) }),
+                (#"(?:\bfor\s+)?\b(\d{1,2})h(\d{2})\b"#,
+                 { m in hourMinutes(m, in: working) }),
+                (#"(?:\bfor\s+)?\b(\d{1,2})\s*(?:h|hr|hrs|hour|hours)\b"#,
+                 { m in (Int(substring(working, range: m.range(at: 1))) ?? 0) * 60 }),
+                (#"(?:\bfor\s+)?\b(\d{1,3})\s*(?:m|min|mins|minute|minutes)\b"#,
+                 { m in Int(substring(working, range: m.range(at: 1))) ?? 0 }),
+            ]
+            for (pattern, minutes) in patterns {
+                guard let match = firstMatch(pattern: pattern, in: working) else { continue }
+                let total = minutes(match)
+                if total > 0 && total <= 720 {
+                    detectedDuration = total
+                    take(match, as: .length)
+                }
+                break
             }
-            detectedStartMinute = hour24 * 60 + minute
-            working = removing(range: match.range, from: working)
-        } else if let match = firstMatch(
-            // 24-hour ("14:00", "09:30", "at 18:45")
-            pattern: #"(?:\bat\s+)?\b([01]?\d|2[0-3]):([0-5]\d)\b"#,
-            in: working
-        ) {
-            let hour24 = Int(substring(working, range: match.range(at: 1))) ?? 0
-            let minute = Int(substring(working, range: match.range(at: 2))) ?? 0
-            detectedStartMinute = hour24 * 60 + minute
-            working = removing(range: match.range, from: working)
+        }
+
+        // 3. The time: "6pm", "6:30 pm", "9.15am", "at 18:45".
+        if !ignoring.contains(.time) {
+            if let match = firstMatch(
+                pattern: #"(?:\bat\s+)?\b(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?\s*(am|pm)\b"#,
+                in: working
+            ) {
+                let rawHour = Int(substring(working, range: match.range(at: 1))) ?? 0
+                let minute = match.range(at: 2).location != NSNotFound
+                    ? (Int(substring(working, range: match.range(at: 2))) ?? 0)
+                    : 0
+                let isPM = substring(working, range: match.range(at: 3)).lowercased() == "pm"
+                detectedStartMinute = (rawHour % 12 + (isPM ? 12 : 0)) * 60 + minute
+                take(match, as: .time)
+            } else if let match = firstMatch(
+                pattern: #"(?:\bat\s+)?\b([01]?\d|2[0-3]):([0-5]\d)\b"#,
+                in: working
+            ) {
+                let hour = Int(substring(working, range: match.range(at: 1))) ?? 0
+                let minute = Int(substring(working, range: match.range(at: 2))) ?? 0
+                detectedStartMinute = hour * 60 + minute
+                take(match, as: .time)
+            }
         }
 
         guard detectedDayOffset != nil || detectedStartMinute != nil || detectedDuration != nil else {
             return nil
         }
 
-        // Clean up dangling connectors ("at", "for", "on") and whitespace
+        // Connectors left hanging ("at", "for", "on") and doubled spaces go.
         working = working.replacingOccurrences(
             of: #"\s+(?:at|for|on)\s*$"#,
             with: "",
             options: [.regularExpression, .caseInsensitive]
         )
-        working = working.replacingOccurrences(
-            of: #"\s{2,}"#,
-            with: " ",
-            options: .regularExpression
-        )
+        working = working.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
         let cleaned = working.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return ParsedTaskDetails(
             cleanedTitle: cleaned.isEmpty ? trimmed : cleaned,
             startMinute: detectedStartMinute,
             durationMinutes: detectedDuration,
-            dayOffset: detectedDayOffset
+            dayOffset: detectedDayOffset,
+            matchedText: matched
         )
     }
 
+    private static func hourMinutes(_ match: NSTextCheckingResult, in text: String) -> Int {
+        let hours = Int(substring(text, range: match.range(at: 1))) ?? 0
+        let minutes = Int(substring(text, range: match.range(at: 2))) ?? 0
+        return hours * 60 + minutes
+    }
+
+    /// Sunday is 1, as `Calendar` counts.
+    private static func weekdayNumber(_ name: String) -> Int? {
+        switch name.lowercased().prefix(3) {
+        case "sun": 1
+        case "mon": 2
+        case "tue": 3
+        case "wed": 4
+        case "thu": 5
+        case "fri": 6
+        case "sat": 7
+        default: nil
+        }
+    }
+
+    /// Each pattern is compiled once: the add sheet reads the line on every keystroke.
+    private static let compiled = Mutex<[String: NSRegularExpression]>([:])
+
     private static func firstMatch(pattern: String, in text: String) -> NSTextCheckingResult? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+        let cached = compiled.withLock { $0[pattern] }
+        guard let regex = cached ?? (try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])) else {
             return nil
         }
+        if cached == nil { compiled.withLock { $0[pattern] = regex } }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         return regex.firstMatch(in: text, options: [], range: range)
     }
 
     private static func substring(_ text: String, range: NSRange) -> String {
-        guard let swiftRange = Range(range, in: text) else { return "" }
+        guard range.location != NSNotFound, let swiftRange = Range(range, in: text) else { return "" }
         return String(text[swiftRange])
     }
 

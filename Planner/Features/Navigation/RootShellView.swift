@@ -37,6 +37,11 @@ struct TaskEditorPresentation: Identifiable, Equatable {
     var prefilledDuration: Int = 15
     var prefilledAllDay: Bool = false
     var prefilledInbox: Bool = false
+    /// What the add sheet's More carries into the form.
+    var prefilledTitle: String?
+    var prefilledRecurrence: RecurrenceFrequency?
+    var prefilledAlertOffsets: [Int]?
+    var prefilledAlertAtEnd: Bool?
 }
 
 struct RootShellView: View {
@@ -143,11 +148,11 @@ struct RootShellView: View {
         }
         .environment(\.appFontStyle, preferences.fontStyle)
         .sheet(item: $editorPresentation, onDismiss: followSavedTask) { presentation in
-            TaskEditorSheet(presentation: presentation) { dayKey in
+            TaskSheet(presentation: presentation) { dayKey in
                 savedTaskDayKey = dayKey
             }
                 .plannerSheetTint()
-                // The editor sets its own height from its content.
+                // Each sheet sets its own height from its content.
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
@@ -268,8 +273,7 @@ struct RootShellView: View {
                     AudioHapticEngine.shared.playSelectionTick()
                     selectedTab = .timeline
                     editorPresentation = TaskEditorPresentation(
-                        prefilledDayKey: DayKeyFormatter.string(from: selectedDate),
-                        prefilledStartMinute: TimelineLayoutEngine.nextStartMinute(after: Date())
+                        prefilledDayKey: DayKeyFormatter.string(from: selectedDate)
                     )
                 }
                 .keyboardShortcut("n", modifiers: .command)
@@ -1038,8 +1042,7 @@ struct RootShellView: View {
             editorPresentation = TaskEditorPresentation(prefilledInbox: true)
         } else {
             editorPresentation = TaskEditorPresentation(
-                prefilledDayKey: DayKeyFormatter.string(from: selectedDate),
-                prefilledStartMinute: TimelineLayoutEngine.nextStartMinute(after: Date())
+                prefilledDayKey: DayKeyFormatter.string(from: selectedDate)
             )
         }
     }
@@ -1286,8 +1289,7 @@ struct RootShellView: View {
             selectedTab = .timeline
             perspective = .daily
             editorPresentation = TaskEditorPresentation(
-                prefilledDayKey: DayKeyFormatter.string(from: selectedDate),
-                prefilledStartMinute: TimelineLayoutEngine.nextStartMinute(after: Date())
+                prefilledDayKey: DayKeyFormatter.string(from: selectedDate)
             )
         case .createInboxTask:
             selectedTab = .inbox
