@@ -17,6 +17,8 @@ struct DayClock: View {
                 .monospacedDigit()
                 .foregroundStyle(PlannerTheme.inkPrimary)
                 .lineLimit(1)
+                // It shares its corner with the dial, so it grows only as far as the corner allows.
+                .railTextSize()
                 .accessibilityElement()
                 .accessibilityLabel("Time now")
                 // Read to the minute: nobody wants the seconds spoken as they pass.

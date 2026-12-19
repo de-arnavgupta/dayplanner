@@ -138,6 +138,9 @@ struct SettingsView: View {
                     .accessibilityHidden(true)
                 }
             }
+            // Hiding the colour dots took the row's name with them; it is said again here.
+            .accessibilityLabel("Categories")
+            .accessibilityHint("The color and symbol of each kind of task")
         } header: {
             Text("Look").settingsNote()
         } footer: {

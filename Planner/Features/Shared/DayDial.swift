@@ -218,6 +218,8 @@ struct DayDial<Center: View>: View {
                         Text(Self.hourLabel(hour))
                             .font(.caption2)
                             .monospacedDigit()
+                            // The ring has a fixed room for them: they stop growing where it ends.
+                            .railTextSize()
                             .foregroundStyle(PlannerTheme.inkSecondary)
                             .modifier(DayDialPlace(degrees: dayScale.angle(at: Double(hour * 60)), radius: Self.hourRadius * scale))
                             .transition(.opacity)
@@ -229,6 +231,8 @@ struct DayDial<Center: View>: View {
             // What the middle says changes at once: words that fade through each other cannot
             // be read, and the time is changing under the finger anyway.
             center(glide.map { DayDialMove(id: $0.id, startMinute: snapped($0)) })
+                // The middle is a fixed circle too; the list below says the same in full size.
+                .railTextSize()
                 .frame(width: 104 * scale)
                 .transaction { $0.animation = nil }
         }

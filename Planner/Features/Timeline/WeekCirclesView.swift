@@ -118,6 +118,8 @@ struct WeekCirclesView: View {
                             .font(.title2.weight(.semibold).monospacedDigit())
                             .foregroundStyle(isToday ? accent.readable() : PlannerTheme.inkPrimary)
                     }
+                    // Inside a small fixed circle: it grows as far as the circle has room.
+                    .railTextSize()
                 }
                 .frame(width: diameter, height: diameter)
                 // The circle is only a picture here: the whole card is the button.
@@ -128,6 +130,7 @@ struct WeekCirclesView: View {
                     .foregroundStyle(PlannerTheme.inkSecondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+                    .railTextSize()
             }
             .padding(.vertical, Self.inset)
             .frame(maxWidth: .infinity)
@@ -178,6 +181,8 @@ struct WeekCirclesView: View {
                 .font(.subheadline)
                 .foregroundStyle(PlannerTheme.inkSecondary)
         }
+        .multilineTextAlignment(.center)
+        .railTextSize()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
     }

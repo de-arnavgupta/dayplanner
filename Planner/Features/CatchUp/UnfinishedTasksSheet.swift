@@ -100,13 +100,14 @@ struct UnfinishedTasksSheet: View {
         let style = TaskColorStyle(token: task.colorToken)
         let isTicked = ticked.contains(late.id)
 
-        return HStack(spacing: 12) {
+        return TaskRowStack {
             Image(systemName: task.iconName)
                 .font(.footnote.weight(.semibold))
+                .taskRowPillSymbol()
                 .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
                 .frame(width: 30, height: 40)
                 .background(style.badgeColor, in: .capsule)
-
+        } words: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(task.title)
                     .font(.body.weight(.medium))
@@ -116,11 +117,11 @@ struct UnfinishedTasksSheet: View {
                     .monospacedDigit()
                     .foregroundStyle(PlannerTheme.inkSecondary)
             }
-
-            Spacer(minLength: 0)
-
+        } controls: {
             if !isSelecting {
+                // Its choices are among the row's own VoiceOver actions, so it is not read again here.
                 LateMoveButton(late: late, allTasks: allTasks) { pickingLate = $0 }
+                    .accessibilityHidden(true)
 
                 Button {
                     tick(late)
@@ -133,7 +134,8 @@ struct UnfinishedTasksSheet: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(isTicked)
-                .accessibilityLabel("Mark complete")
+                // Mark Complete is one of the row's own actions, so the row reads as just the task.
+                .accessibilityHidden(true)
             }
         }
         .accessibilityElement(children: .combine)

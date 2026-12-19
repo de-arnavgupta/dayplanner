@@ -383,6 +383,8 @@ struct InboxView: View {
                 onDragChanged: { location in onDragTask(task, location) },
                 onDragEnded: onDragTaskEnded
             ))
+            // The length chip is its own control, so the row says the length itself.
+            .accessibilityValue(DayKeyFormatter.formatDuration(minutes: task.durationMinutes))
             .accessibilityActions {
                 if !task.isCompleted {
                     Button("Plan for Today") { planToday(task) }
@@ -434,15 +436,16 @@ struct InboxView: View {
         let isDone = task.isCompleted || ticked.contains(task.id)
         let steps = task.subtasks.count
 
-        return HStack(spacing: 12) {
+        return TaskRowStack {
             // The pill the task will have on the dial.
             Image(systemName: task.iconName)
                 .font(.footnote.weight(.semibold))
+                .taskRowPillSymbol()
                 .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
                 .frame(width: 30, height: 40)
                 .background(style.badgeColor.opacity(task.isCompleted ? 0.5 : 1), in: .capsule)
                 .accessibilityHidden(true)
-
+        } words: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(task.title)
                     .font(.body.weight(.medium))
@@ -450,7 +453,7 @@ struct InboxView: View {
                     .foregroundStyle(isDone ? PlannerTheme.inkSecondary : PlannerTheme.inkPrimary)
                     .strikethrough(task.isCompleted)
 
-                HStack(spacing: 6) {
+                TaskRowDetails(spacing: 6) {
                     if task.isCompleted || isSelecting {
                         Text(DayKeyFormatter.formatDuration(minutes: task.durationMinutes))
                     } else {
@@ -464,14 +467,15 @@ struct InboxView: View {
                 .monospacedDigit()
                 .foregroundStyle(PlannerTheme.inkSecondary)
             }
-
-            Spacer(minLength: 0)
-
+        } controls: {
             if !isSelecting {
                 if !task.isCompleted {
-                    Button("Plan") {
+                    Button {
                         AudioHapticEngine.shared.playSelectionTick()
                         planningTask = task
+                    } label: {
+                        Text("Plan")
+                            .foregroundStyle(Color.plannerChipText)
                     }
                     .font(.subheadline.weight(.semibold))
                     .buttonStyle(.bordered)

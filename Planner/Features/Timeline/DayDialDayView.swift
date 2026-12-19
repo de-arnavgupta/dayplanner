@@ -390,7 +390,10 @@ struct DayDialDayView: View {
                     } else if next != nil {
                         Text("Next")
                     } else {
-                        Text(tasks.isEmpty ? "Nothing planned" : "\(done) of \(tasks.count) done")
+                        // A day ahead with nothing ticked yet is counted as Week counts it: "3 tasks".
+                        Text(tasks.isEmpty ? "Nothing planned"
+                             : relation == .future && done == 0 ? (tasks.count == 1 ? "1 task" : "\(tasks.count) tasks")
+                             : "\(done) of \(tasks.count) done")
                     }
                 }
                 .font(.footnote.weight(.semibold))
@@ -513,14 +516,15 @@ struct DayDialDayView: View {
         return Button {
             if let task { onTapTask(task) }
         } label: {
-            HStack(spacing: 12) {
+            TaskRowStack {
                 // The same symbol the task's pill carries on the dial, always in its own color.
                 Image(systemName: block.iconName)
                     .font(.footnote.weight(.semibold))
+                    .taskRowPillSymbol()
                     .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
                     .frame(width: 30, height: 40)
                     .background(style.badgeColor.opacity(isDone ? 0.5 : 1), in: .capsule)
-
+            } words: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(block.title)
                         .font(.body.weight(.medium))
@@ -528,7 +532,7 @@ struct DayDialDayView: View {
                         .foregroundStyle(isDone ? PlannerTheme.inkSecondary : PlannerTheme.inkPrimary)
                         .strikethrough(isDone)
 
-                    HStack(spacing: 4) {
+                    TaskRowDetails {
                         if late != nil {
                             Text("Not done")
                                 .fontWeight(.semibold)
@@ -560,20 +564,20 @@ struct DayDialDayView: View {
                                 .accessibilityLabel("Overlaps \(sharesWith)")
                         }
                         if block.subtaskCount > 0 {
-                            Image(systemName: "checklist")
-                                .padding(.leading, 4)
-                                .accessibilityHidden(true)
-                            Text("\(block.completedSubtaskCount)/\(block.subtaskCount)")
-                                .monospacedDigit()
-                                .accessibilityLabel("\(block.completedSubtaskCount) of \(block.subtaskCount) steps done")
+                            HStack(spacing: 4) {
+                                Image(systemName: "checklist")
+                                    .accessibilityHidden(true)
+                                Text("\(block.completedSubtaskCount)/\(block.subtaskCount)")
+                                    .monospacedDigit()
+                                    .accessibilityLabel("\(block.completedSubtaskCount) of \(block.subtaskCount) steps done")
+                            }
+                            .padding(.leading, 4)
                         }
                     }
                     .font(.caption)
                     .foregroundStyle(PlannerTheme.inkSecondary)
                 }
-
-                Spacer(minLength: 0)
-
+            } controls: {
                 if let late {
                     LateMoveButton(late: late, allTasks: allTasks) { pickingLate = $0 }
                 }

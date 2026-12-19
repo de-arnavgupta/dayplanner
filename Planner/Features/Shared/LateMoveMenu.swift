@@ -51,6 +51,7 @@ struct LateMoveButton: View {
         } label: {
             Text("Move")
                 .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.plannerChipText)
         }
         .buttonStyle(.bordered)
         .buttonBorderShape(.capsule)
