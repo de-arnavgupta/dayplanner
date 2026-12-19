@@ -34,6 +34,8 @@ struct DayDialDayView: View {
     /// Where this day's dial is on screen, kept so it can be told again to the drag coordinator
     /// when the page comes back into view.
     @State private var dialFrame = CGRect.zero
+    /// A copy of a Calendar event being deleted, while it asks about Calendar.
+    @State private var deletingCalendarCopy: PlannerTask?
     /// Tasks whose steps are open in the list.
     @State private var openSteps: Set<UUID> = []
     /// The row just brought into view, marked for a moment so the eye finds it.
@@ -214,6 +216,7 @@ struct DayDialDayView: View {
         .sheet(item: $pickingLate) { late in
             LatePickTimeSheet(late: late, allTasks: allTasks)
         }
+        .calendarDeleteDialog(task: $deletingCalendarCopy)
     }
 
     // MARK: The dial
@@ -816,9 +819,13 @@ struct DayDialDayView: View {
     }
 
     /// A repeating task loses only this day; any other task is deleted. Either can be undone.
-    /// A calendar event is kept out of sight rather than removed, so the next import does not
-    /// bring it back; the calendar itself is left as it is.
+    /// A copy of a Calendar event asks whether its event goes too; a reminder's copy is kept out of
+    /// sight rather than removed, so the next import does not bring it back.
     private func delete(_ task: PlannerTask, on dayKey: String) {
+        if task.isCalendarCopy {
+            deletingCalendarCopy = task
+            return
+        }
         UndoCenter.shared.record("Deleted \(task.title)", before: [task])
         if task.isExternal {
             task.isHiddenLocally = true

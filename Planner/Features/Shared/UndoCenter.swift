@@ -173,6 +173,11 @@ final class UndoCenter {
         self.entry = nil
     }
 
+    /// No Undo for the last change: it reached somewhere Undo can't reach (Calendar).
+    func clear() {
+        entry = nil
+    }
+
     /// Clears the bar, unless a newer change has replaced it in the meantime.
     func dismiss(_ id: Entry.ID) {
         if entry?.id == id { entry = nil }

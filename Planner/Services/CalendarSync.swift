@@ -2,8 +2,10 @@ import EventKit
 import Foundation
 import SwiftData
 
-/// Keeps copied calendar events in step with Calendar (user's choice, 19 Dec 2026):
+/// Keeps copied calendar events in step with Calendar, both ways (user's choice, 19 Dec 2026):
 /// - a new event is copied in;
+/// - a copy moved, renamed or changed here is written to its event (`EventKitImporter.writeChanges`);
+/// - deleting a copy here asks whether to delete the event too;
 /// - an event changed in Calendar changes its copy, unless the copy was changed here (moved,
 ///   renamed, ticked or deleted), which is then left as the user made it;
 /// - an event deleted in Calendar takes its copy with it, unless the copy was ticked as done.
@@ -48,6 +50,41 @@ enum CalendarSync {
         let suffix = String(key.suffix(10))
         return DayKeyFormatter.date(from: suffix) == nil ? nil : suffix
     }
+
+    /// The event a copy stands for: its identifier, and for one time of a repeating event (or a
+    /// key from an older version) the day that ends the key.
+    static func eventReference(from key: String) -> (id: String, day: String?)? {
+        guard key.hasPrefix("cal-") else { return nil }
+        let rest = String(key.dropFirst(4))
+        if rest.count > 11 {
+            let suffix = String(rest.suffix(10))
+            let dash = rest[rest.index(rest.endIndex, offsetBy: -11)]
+            if dash == "-", DayKeyFormatter.date(from: suffix) != nil {
+                return (String(rest.dropLast(11)), suffix)
+            }
+        }
+        return rest.isEmpty ? nil : (rest, nil)
+    }
+
+    /// Copies changed here since Calendar was last read, to be written to their events: on a day
+    /// (the Inbox has no place in Calendar), not deleted here, read at least once with this
+    /// version's fingerprint, and not among those kept apart.
+    static func changedHere(_ tasks: [PlannerTask], keptApart: Set<String>) -> [PlannerTask] {
+        tasks.filter { task in
+            task.externalSource == .appleCalendar
+                && !task.isHiddenLocally
+                && task.dayKey != nil
+                && task.externalFingerprint != nil
+                && task.externalFingerprint != fingerprint(of: task)
+                && !keptApart.contains(task.id.uuidString)
+        }
+    }
+
+    /// Where the IDs of copies that are never written to Calendar are kept. Absent until the first
+    /// run with two-way sync, which puts there every copy already changed here: those were changed
+    /// when copies were apart from Calendar, so they stay apart. Copies whose event can't be
+    /// changed (a subscribed calendar, Birthdays) or that went to the Inbox join them.
+    static let keptApartKey = "calendarCopiesKeptApart"
 
     @MainActor
     static func apply(

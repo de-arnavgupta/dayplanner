@@ -56,7 +56,7 @@
         "INFOPLIST_FILE": "Support/Planner-Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "$(APP_DISPLAY_NAME)",
         "INFOPLIST_KEY_ITSAppUsesNonExemptEncryption": "NO",
-        "INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription": "Imports your Apple Calendar events onto your daily timeline alongside your tasks.",
+        "INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription": "Shows your Calendar events on your day, and changes or deletes an event in Calendar when you move, rename or delete it here.",
         "INFOPLIST_KEY_NSRemindersFullAccessUsageDescription": "Imports your Apple Reminders so scheduled and unscheduled to-dos appear in your planner.",
         "INFOPLIST_KEY_NSSupportsLiveActivities": "YES",
         "INFOPLIST_KEY_NSUserNotificationsUsageDescription": "Sends gentle start, end, and planning nudges to keep your day on track.",

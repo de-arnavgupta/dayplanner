@@ -98,6 +98,7 @@ struct TaskEditorSheet: View {
     @State private var showIconPicker = false
     @State private var showRecurringDeleteDialog = false
     @State private var showDeleteConfirmation = false
+    @State private var deletingCalendarCopy: PlannerTask?
     @State private var choosingDate = false
     @State private var choosingLength = false
     @State private var hasLoaded = false
@@ -1124,6 +1125,9 @@ struct TaskEditorSheet: View {
             ) {
                 dismiss()
             }
+            .calendarDeleteDialog(task: $deletingCalendarCopy) {
+                dismiss()
+            }
         }
     }
 
@@ -1429,7 +1433,9 @@ struct TaskEditorSheet: View {
     }
 
     private func requestDelete(_ existing: PlannerTask) {
-        if existing.isExternal {
+        if existing.isCalendarCopy {
+            deletingCalendarCopy = existing
+        } else if existing.isExternal {
             // Kept out of sight rather than removed, so the next import does not bring it back.
             UndoCenter.shared.record("Deleted \(existing.title)", before: [existing])
             existing.isHiddenLocally = true

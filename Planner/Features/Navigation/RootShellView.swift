@@ -71,6 +71,8 @@ struct RootShellView: View {
     @State private var showEnergySheet = false
     @State private var copiedDayTasksSourceKey: String?
     @State private var pendingRecurringDeleteTask: PlannerTask?
+    /// A copy of a Calendar event dropped on the trash, while it asks about Calendar.
+    @State private var pendingCalendarDeleteTask: PlannerTask?
     @State private var pendingSingleDeleteTask: PlannerTask?
     @State private var showMonthCalendarSheet = false
     @State private var showSettings = false
@@ -107,6 +109,8 @@ struct RootShellView: View {
         syncTask = Task {
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled else { return }
+            // A copy of a Calendar event changed here goes to its event (two-way sync).
+            EventKitImporter.shared.writeChanges(in: modelContext)
             refreshPastIncompleteCount()
             syncWidgetAndSpotlight()
             await NotificationScheduler.shared.syncNotifications(
@@ -231,6 +235,7 @@ struct RootShellView: View {
                 pendingSingleDeleteTask = nil
             }
         }
+        .calendarDeleteDialog(task: $pendingCalendarDeleteTask)
         .recurringDeleteDialog(
             isPresented: Binding(
                 get: { pendingRecurringDeleteTask != nil },
@@ -1125,7 +1130,9 @@ struct RootShellView: View {
             switch target {
             case .trash:
                 // Hovering the trash already warned; the delete feedback comes from the confirmation.
-                if task.isExternal {
+                if task.isCalendarCopy {
+                    pendingCalendarDeleteTask = task
+                } else if task.isExternal {
                     UndoCenter.shared.record("Deleted \(task.title)", before: [task])
                     task.isHiddenLocally = true
                     try? modelContext.save()

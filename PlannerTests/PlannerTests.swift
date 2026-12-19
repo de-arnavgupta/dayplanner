@@ -928,6 +928,48 @@ struct PlannerDomainTests {
         #expect(!names.contains("Laundry") && names.last == "Call mum")
     }
 
+    @Test("A copy changed here is written to Calendar, unless it is kept apart, deleted, in the Inbox or never read")
+    @MainActor
+    func copiesChangedHereGoToCalendar() throws {
+        // Keys: an event, one time of a repeating event, and a key that is not an event.
+        #expect(CalendarSync.eventReference(from: "cal-AB12:CD-34")?.id == "AB12:CD-34")
+        #expect(CalendarSync.eventReference(from: "cal-AB12:CD-34")?.day == nil)
+        #expect(CalendarSync.eventReference(from: "cal-AB12-2026-12-20")?.id == "AB12")
+        #expect(CalendarSync.eventReference(from: "cal-AB12-2026-12-20")?.day == "2026-12-20")
+        #expect(CalendarSync.eventReference(from: "rem-AB12") == nil)
+
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        func copy(_ title: String) -> PlannerTask {
+            let task = PlannerTask(title: title, dayKey: "2026-12-20", startMinuteOfDay: 600, durationMinutes: 60,
+                                   externalSource: .appleCalendar, externalIdentifier: "cal-\(title)")
+            task.externalFingerprint = CalendarSync.fingerprint(of: task)
+            context.insert(task)
+            return task
+        }
+        let moved = copy("Moved")
+        moved.startMinuteOfDay = 660
+        let renamed = copy("Renamed")
+        renamed.title = "Renamed again"
+        let untouched = copy("Untouched")
+        let apart = copy("Apart")
+        apart.durationMinutes = 30
+        let hidden = copy("Hidden")
+        hidden.startMinuteOfDay = 700
+        hidden.isHiddenLocally = true
+        let inbox = copy("Inbox")
+        inbox.dayKey = nil
+        let neverRead = copy("Never read")
+        neverRead.externalFingerprint = nil
+        let mine = PlannerTask(title: "Mine", dayKey: "2026-12-20", startMinuteOfDay: 600)
+        context.insert(mine)
+
+        let changed = CalendarSync.changedHere([moved, renamed, untouched, apart, hidden, inbox, neverRead, mine],
+                                               keptApart: [apart.id.uuidString])
+        #expect(Set(changed.map(\.title)) == ["Moved", "Renamed again"])
+        _ = untouched
+    }
+
     @Test("A calendar change reaches its copy unless it was changed here; a deleted event takes its copy unless ticked")
     @MainActor
     func calendarChangesReachCopies() throws {

@@ -77,3 +77,70 @@ private struct RecurringDeleteDialog: ViewModifier {
         }
     }
 }
+
+extension PlannerTask {
+    /// A copy of a Calendar event, whose deletion asks about the event too.
+    var isCalendarCopy: Bool { externalSource == .appleCalendar }
+
+    /// Deletes a copied event or reminder here only: kept out of sight rather than removed, so the
+    /// next read of Calendar does not bring it back. Undo puts it back.
+    @MainActor
+    func hideCopy(in context: ModelContext) {
+        UndoCenter.shared.record("Deleted \(title)", before: [self])
+        isHiddenLocally = true
+        try? context.save()
+        AudioHapticEngine.shared.playDeleteFeedback()
+    }
+}
+
+extension View {
+    /// Deleting a copy of a Calendar event asks, each time, whether the event goes from Calendar
+    /// too (user's choice, 19 Dec 2026). Here only can be undone; in Calendar too can't, and says
+    /// so. A copy whose event can't be changed (a subscribed calendar) is only offered Here Only.
+    func calendarDeleteDialog(task: Binding<PlannerTask?>, onDeleted: @escaping () -> Void = {}) -> some View {
+        modifier(CalendarDeleteDialog(task: task, onDeleted: onDeleted))
+    }
+}
+
+private struct CalendarDeleteDialog: ViewModifier {
+    @Binding var task: PlannerTask?
+    let onDeleted: () -> Void
+
+    @Environment(\.modelContext) private var modelContext
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            "Also delete “\(task?.title ?? "")” from Calendar?",
+            isPresented: Binding(get: { task != nil }, set: { if !$0 { task = nil } }),
+            titleVisibility: .visible,
+            presenting: task
+        ) { task in
+            if EventKitImporter.shared.canDeleteEvent(of: task) {
+                Button("Delete Here and in Calendar", role: .destructive) {
+                    if EventKitImporter.shared.deleteEvent(of: task) {
+                        UndoCenter.shared.clear()
+                        modelContext.delete(task)
+                        try? modelContext.save()
+                        AudioHapticEngine.shared.playDeleteFeedback()
+                    } else {
+                        task.hideCopy(in: modelContext)
+                    }
+                    onDeleted()
+                }
+            }
+            Button("Delete Here Only", role: .destructive) {
+                task.hideCopy(in: modelContext)
+                onDeleted()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { task in
+            if !EventKitImporter.shared.canDeleteEvent(of: task) {
+                Text("Its calendar can't be changed from this app, so it stays in Calendar.")
+            } else if EventKitImporter.shared.isRepeating(task) {
+                Text("It repeats in Calendar: only this time would be deleted there, on all your devices. That can't be undone.")
+            } else {
+                Text("In Calendar it would go on all your devices, and that can't be undone.")
+            }
+        }
+    }
+}

@@ -218,7 +218,7 @@ struct PrivacyView: View {
             section("Your tasks stay on this iPhone",
                     "Everything you plan is kept on this iPhone, in the app's own storage. There is no account, and the app sends nothing to anyone.")
             section("Calendar and Reminders",
-                    "Only after you allow it, events and reminders are read so they can be copied in. You can turn this off at any time in Settings.")
+                    "Only after you allow it, events and reminders are read so they can be copied in. An event you move, rename or delete here is changed in Calendar too, which then syncs it as it always does. You can turn this off at any time in Settings.")
             section("Alerts",
                     "Alerts are set on this iPhone and delivered by iOS. Nothing is sent through a server.")
             section("Siri and widgets",

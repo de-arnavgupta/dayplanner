@@ -20,6 +20,7 @@ struct TaskReadSheet: View {
     @State private var isEditing = false
     @State private var isFocusing = false
     @State private var askingRecurringDelete = false
+    @State private var deletingCalendarCopy: PlannerTask?
 
     init(presentation: TaskEditorPresentation, onSaved: ((_ dayKey: String?) -> Void)? = nil) {
         self.presentation = presentation
@@ -282,6 +283,9 @@ struct TaskReadSheet: View {
         ) {
             dismiss()
         }
+        .calendarDeleteDialog(task: $deletingCalendarCopy) {
+            dismiss()
+        }
     }
 
     // MARK: Words
@@ -376,6 +380,10 @@ struct TaskReadSheet: View {
 
     /// As the row's Delete: a repeating task asks which; anything else goes, with Undo.
     private func delete(_ task: PlannerTask) {
+        if task.isCalendarCopy {
+            deletingCalendarCopy = task
+            return
+        }
         if task.recurrence != .none, !task.isExternal {
             askingRecurringDelete = true
             return

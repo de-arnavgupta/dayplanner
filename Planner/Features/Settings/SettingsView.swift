@@ -271,7 +271,7 @@ struct SettingsView: View {
         } header: {
             Text("Calendars").settingsNote()
         } footer: {
-            Text("Events and reminders are copied in. An event changed in Calendar changes here too, unless you changed it here; one deleted there goes, unless you ticked it.")
+            Text("Events and reminders are copied in. Events stay in step both ways: moving or renaming one here changes it in Calendar, and a change there comes here. Deleting one here asks whether to delete it in Calendar too; one deleted there goes, unless you ticked it.")
                 .settingsNote()
         }
     }
