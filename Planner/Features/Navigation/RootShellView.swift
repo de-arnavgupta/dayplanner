@@ -1,5 +1,7 @@
 import AppIntents
+import Combine
 import CoreSpotlight
+import EventKit
 import SwiftData
 import SwiftUI
 import TipKit
@@ -253,6 +255,12 @@ struct RootShellView: View {
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
             scheduleSync()
         }
+        // Calendar was changed (here, in Calendar, or by another device's sync): read it again,
+        // so an edit or deletion reaches the copies while the app is open.
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged).debounce(for: .seconds(1), scheduler: RunLoop.main)) { _ in
+            guard preferences.importCalendarsEnabled || preferences.importRemindersEnabled else { return }
+            Task { await refreshExternalAndNotifications() }
+        }
         .onChange(of: PendingIntentActionStore.shared.pendingAction) { _, newAction in
             guard newAction != nil else { return }
             handlePendingDeepLink()
@@ -266,7 +274,7 @@ struct RootShellView: View {
                 refreshPastIncompleteCount()
                 syncWidgetAndSpotlight()
                 // Pick up calendar changes made while away, not only at launch.
-                if let lastExternalImport, Date().timeIntervalSince(lastExternalImport) > 600 {
+                if let lastExternalImport, Date().timeIntervalSince(lastExternalImport) > 5 {
                     Task { await refreshExternalAndNotifications() }
                 }
             } else if newPhase == .background {

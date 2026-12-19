@@ -69,35 +69,17 @@ final class EventKitImporter {
 
         if importCalendars && hasCalendarAccess {
             let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
-            let events = store.events(matching: predicate)
-            for event in events {
-                guard let eventID = event.eventIdentifier else { continue }
-                let dayKey = DayKeyFormatter.string(from: event.startDate, calendar: calendar)
-                let startMinute = event.isAllDay ? nil : DayKeyFormatter.minuteOfDay(from: event.startDate, calendar: calendar)
-                let duration = max(15, Int(event.endDate.timeIntervalSince(event.startDate) / 60))
-                let uniqueKey = "cal-\(eventID)-\(dayKey)"
-
-                // Copied in once, then the user's to move and change like any task: a later import
-                // leaves it alone, so a move made here stays. (Two-way sync with the calendar
-                // comes later.)
-                if existingByExternalID[uniqueKey] == nil {
-                    let imported = PlannerTask(
-                        title: event.title ?? "Calendar Event",
-                        notes: event.notes ?? "",
-                        iconName: IconSuggestionEngine.suggestSymbol(for: event.title ?? ""),
-                        dayKey: dayKey,
-                        startMinuteOfDay: startMinute,
-                        durationMinutes: duration,
-                        isAllDay: event.isAllDay,
-                        energyImpact: .neutral,
-                        alertOffsets: [],
-                        alertAtEnd: false,
-                        externalSource: .appleCalendar,
-                        externalIdentifier: uniqueKey
-                    )
-                    context.insert(imported)
-                }
-            }
+            let events = store.events(matching: predicate).compactMap { CalendarSync.Event($0, calendar: calendar) }
+            // A deletion is only believed when the calendar could be read in full: with add-only
+            // access every event would look deleted.
+            let canRead = EKEventStore.authorizationStatus(for: .event) == .fullAccess
+            CalendarSync.apply(
+                events,
+                window: DayKeyFormatter.string(from: start, calendar: calendar)...DayKeyFormatter.string(from: end, calendar: calendar),
+                removesMissing: canRead,
+                to: existingTasks,
+                in: context
+            )
         }
 
         if importReminders && hasRemindersAccess {

@@ -909,6 +909,79 @@ struct PlannerDomainTests {
         #expect(!names.contains("Laundry") && names.last == "Call mum")
     }
 
+    @Test("A calendar change reaches its copy unless it was changed here; a deleted event takes its copy unless ticked")
+    @MainActor
+    func calendarChangesReachCopies() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        func all() -> [PlannerTask] { (try? context.fetch(FetchDescriptor<PlannerTask>())) ?? [] }
+        func event(_ key: String, _ title: String, day: String = "2026-12-20", at start: Int? = 600, legacy: [String] = []) -> CalendarSync.Event {
+            CalendarSync.Event(key: key, legacyKeys: legacy, title: title, notes: "", dayKey: day, startMinute: start, durationMinutes: 60, isAllDay: start == nil)
+        }
+        let window = "2026-12-18"..."2027-01-02"
+        func sync(_ events: [CalendarSync.Event], removes: Bool = true) {
+            CalendarSync.apply(events, window: window, removesMissing: removes, to: all(), in: context)
+            try? context.save()
+        }
+
+        // Copied in once.
+        sync([event("cal-a", "Standup"), event("cal-b", "Lunch"), event("cal-c", "Review"), event("cal-d", "Gym")])
+        #expect(all().count == 4)
+        sync([event("cal-a", "Standup"), event("cal-b", "Lunch"), event("cal-c", "Review"), event("cal-d", "Gym")])
+        #expect(all().count == 4)
+        func copy(_ title: String) -> PlannerTask? { all().first { $0.title == title } }
+
+        // Moved in Calendar, untouched here: the copy follows.
+        sync([event("cal-a", "Standup", day: "2026-12-21", at: 540), event("cal-b", "Lunch"), event("cal-c", "Review"), event("cal-d", "Gym")])
+        #expect(copy("Standup")?.dayKey == "2026-12-21" && copy("Standup")?.startMinuteOfDay == 540)
+
+        // Moved here first: Calendar's later change leaves it where the user put it.
+        copy("Lunch")?.startMinuteOfDay = 780
+        try context.save()
+        sync([event("cal-a", "Standup", day: "2026-12-21", at: 540), event("cal-b", "Lunch break", at: 720), event("cal-c", "Review"), event("cal-d", "Gym")])
+        #expect(copy("Lunch")?.startMinuteOfDay == 780)
+        #expect(copy("Lunch break") == nil)
+
+        // Deleted in Calendar: gone, unless ticked.
+        copy("Review")?.toggleCompleted(on: "2026-12-20")
+        try context.save()
+        sync([event("cal-a", "Standup", day: "2026-12-21", at: 540), event("cal-b", "Lunch break", at: 720)], removes: false)
+        #expect(all().count == 4)
+        sync([event("cal-a", "Standup", day: "2026-12-21", at: 540), event("cal-b", "Lunch break", at: 720)])
+        #expect(copy("Gym") == nil)
+        #expect(copy("Review") != nil)
+
+        // A copy from before: found by its old key, renamed, and kept as it is the first time.
+        let old = PlannerTask(title: "Dentist", dayKey: "2026-12-22", startMinuteOfDay: 900, durationMinutes: 60, externalSource: .appleCalendar, externalIdentifier: "cal-e-2026-12-22")
+        context.insert(old)
+        try context.save()
+        // One that already differs from Calendar may have been moved here, so it stays.
+        let moved = PlannerTask(title: "Physio", dayKey: "2026-12-22", startMinuteOfDay: 600, durationMinutes: 60, externalSource: .appleCalendar, externalIdentifier: "cal-g-2026-12-22")
+        context.insert(moved)
+        try context.save()
+        let before = [event("cal-a", "Standup", day: "2026-12-21", at: 540), event("cal-b", "Lunch break", at: 720)]
+        sync(before + [
+            event("cal-e", "Dentist", day: "2026-12-22", at: 900, legacy: ["cal-e-2026-12-22"]),
+            event("cal-g", "Physio", day: "2026-12-22", at: 660, legacy: ["cal-g-2026-12-22"])
+        ])
+        #expect(old.externalIdentifier == "cal-e" && old.startMinuteOfDay == 900)
+        #expect(moved.externalIdentifier == "cal-g" && moved.startMinuteOfDay == 600)
+        // Afterwards a matching one follows Calendar like the rest.
+        sync(before + [
+            event("cal-e", "Dentist", day: "2026-12-22", at: 1000, legacy: ["cal-e-2026-12-22"]),
+            event("cal-g", "Physio", day: "2026-12-22", at: 660, legacy: ["cal-g-2026-12-22"])
+        ])
+        #expect(old.startMinuteOfDay == 1000)
+
+        // Outside the days read, nothing is taken for deleted.
+        let far = PlannerTask(title: "Trip", dayKey: "2027-03-01", startMinuteOfDay: 600, durationMinutes: 60, externalSource: .appleCalendar, externalIdentifier: "cal-f-2027-03-01")
+        context.insert(far)
+        try context.save()
+        sync([])
+        #expect(copy("Trip") != nil && copy("Review") != nil)
+        #expect(copy("Standup") == nil)
+    }
+
     @Test("Focus is offered only for a task under way or starting within the half hour, and its label follows the timer")
     func focusOnlyWhenItCanStart() {
         // An 18:00-19:00 task.

@@ -196,6 +196,9 @@ final class PlannerTask {
 
     var externalSourceRaw: String = ExternalTaskSource.native.rawValue
     var externalIdentifier: String?
+    /// A copied calendar event as Calendar last had it (`CalendarSync`): a change made in Calendar
+    /// reaches the copy only if the copy still matches this, so a move made here is never undone.
+    var externalFingerprint: String?
     var isHiddenLocally: Bool = false
     var createdAt: Date = Date()
 
