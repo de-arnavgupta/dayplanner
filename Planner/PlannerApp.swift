@@ -39,6 +39,10 @@ struct PlannerApp: App {
             }
             #endif
             self.sharedModelContainer = container
+            // The Live Activity's Pause and Done act on the session and the saved tasks.
+            FocusActivityBridge.handler = { command in
+                FocusSessionStore.shared.perform(command, in: container.mainContext)
+            }
         } catch {
             fatalError("Failed to initialize ModelContainer: \(error)")
         }

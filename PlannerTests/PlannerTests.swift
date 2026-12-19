@@ -1087,6 +1087,49 @@ struct PlannerDomainTests {
         #expect(FocusTimerView.formatted(3725, hideSeconds: true) == "1 h 3 min")
     }
 
+    @Test("The Live Activity's Pause and Done act on the session and the saved task")
+    @MainActor
+    func focusActivityButtons() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        let now = Date()
+        let task = PlannerTask(
+            title: "Write report",
+            iconName: "pencil",
+            dayKey: DayKeyFormatter.string(from: now),
+            // Started now, or earlier if that would run past midnight.
+            startMinuteOfDay: min(DayKeyFormatter.minuteOfDay(from: now), 1440 - 30),
+            durationMinutes: 30
+        )
+        context.insert(task)
+        try context.save()
+
+        let suite = "focusActivityButtons-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = FocusSessionStore(defaults: defaults)
+        store.open(task, present: false, now: now)
+        #expect(store.session?.isRunning == true)
+
+        store.perform(.togglePause, in: context, now: now.addingTimeInterval(60))
+        #expect(store.session?.isRunning == false)
+        store.perform(.togglePause, in: context, now: now.addingTimeInterval(90))
+        #expect(store.session?.isRunning == true)
+
+        // The arch the Lock Screen draws fills by itself: the task's length, ending when the
+        // work left runs out.
+        let session = try #require(store.session)
+        let (state, stale) = FocusLiveActivityManager.contentState(for: session, now: now.addingTimeInterval(90))
+        let span = try #require(state.taskInterval)
+        #expect(abs(span.upperBound.timeIntervalSince(span.lowerBound) - 1800) < 1)
+        #expect(stale == session.task.endDate)
+        #expect(!state.isPaused && !state.isTimeUp)
+
+        store.perform(.complete, in: context, now: now.addingTimeInterval(120))
+        #expect(task.isCompleted(on: DayKeyFormatter.string(from: now)))
+        #expect(store.session == nil)
+    }
+
     @Test("A widget reads what is on now, what is next and what is still to come; old saved days load")
     func widgetNowNextAndLeft() throws {
         let calendar = Calendar.current

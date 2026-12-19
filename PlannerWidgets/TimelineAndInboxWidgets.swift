@@ -290,24 +290,27 @@ struct SingleTaskWidgetView: View {
     @ViewBuilder
     private func circular(running: WidgetTaskItem?, next: WidgetTaskItem?) -> some View {
         if let running, let span = span(of: running) {
-            ProgressView(timerInterval: span, countsDown: false) {
-                Text(running.title)
-            } currentValueLabel: {
-                // The symbol, and the time left counting down, as the system timer shows it.
+            // The ring alone, with the words laid over it in the full width: the ring's own
+            // middle is too narrow for a running timer, and clipped its first digit.
+            ZStack {
+                ProgressView(timerInterval: span, countsDown: false) {
+                    Text(running.title)
+                } currentValueLabel: {
+                    EmptyView()
+                }
+                .progressViewStyle(.circular)
+                .widgetAccentable()
                 VStack(spacing: 0) {
                     Image(systemName: running.iconName)
-                        .font(.caption.weight(.semibold))
-                    Text(timerInterval: span, countsDown: true)
                         .font(.caption2.weight(.semibold))
+                    Text(timerInterval: span, countsDown: true)
+                        .font(.caption.weight(.semibold))
                         .monospacedDigit()
                         .multilineTextAlignment(.center)
-                        .minimumScaleFactor(0.6)
-                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, 2)
+                .padding(.horizontal, 6)
             }
-            .progressViewStyle(.circular)
-            .widgetAccentable()
         } else {
             ZStack {
                 AccessoryWidgetBackground()

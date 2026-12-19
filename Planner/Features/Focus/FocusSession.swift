@@ -166,7 +166,20 @@ nonisolated struct FocusSession: Codable, Equatable, Sendable {
 @MainActor
 @Observable
 final class FocusSessionStore {
-    static let shared = FocusSessionStore()
+    static let shared = FocusSessionStore(defaults: launchDefaults)
+
+    /// Where the session is kept. A sample day's session is kept apart and thrown away, so it
+    /// never turns up on a real launch.
+    private static var launchDefaults: UserDefaults {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-demo") }) {
+            let name = "demo-focus-session"
+            UserDefaults.standard.removePersistentDomain(forName: name)
+            if let scratch = UserDefaults(suiteName: name) { return scratch }
+        }
+        #endif
+        return .standard
+    }
 
     private(set) var session: FocusSession? {
         didSet { save() }
@@ -209,7 +222,7 @@ final class FocusSessionStore {
                 now: now
             )
             if let session {
-                FocusLiveActivityManager.shared.start(task: task, countdown: session.shown, isBreakPhase: false)
+                FocusLiveActivityManager.shared.start(task: task, session: session, now: now)
             }
             scheduleBell()
         }
@@ -252,15 +265,37 @@ final class FocusSessionStore {
         if current.advance(to: now) {
             session = current
             AudioHapticEngine.shared.playFocusBell()
-            FocusLiveActivityManager.shared.update(countdown: current.shown, isBreakPhase: current.isBreak)
+            FocusLiveActivityManager.shared.update(session: current, now: now)
         }
         scheduleBell()
     }
 
     private func changed() {
         guard let session else { return }
-        FocusLiveActivityManager.shared.update(countdown: session.shown, isBreakPhase: session.isBreak)
+        FocusLiveActivityManager.shared.update(session: session)
         scheduleBell()
+    }
+
+    /// The Live Activity's buttons, run in the app's process even while it is closed: Pause or
+    /// Resume, and Done, which ticks the task off for the session's day and ends the session.
+    func perform(_ command: FocusActivityCommand, in context: ModelContext, now: Date = Date()) {
+        guard let current = session else {
+            FocusLiveActivityManager.shared.endAll()
+            return
+        }
+        switch command {
+        case .togglePause:
+            if !current.isTimeUp(at: now) { togglePause(now: now) }
+        case .complete:
+            let id = current.taskID
+            let descriptor = FetchDescriptor<PlannerTask>(predicate: #Predicate { $0.id == id })
+            if let task = try? context.fetch(descriptor).first, !task.isCompleted(on: current.dayKey) {
+                task.toggleCompleted(on: current.dayKey)
+                try? context.save()
+                WidgetSnapshotStore.markCompleted(id)
+            }
+            end()
+        }
     }
 
     /// Sleeps until the next round, break or end, then rings. A sleep doesn't run while the app is

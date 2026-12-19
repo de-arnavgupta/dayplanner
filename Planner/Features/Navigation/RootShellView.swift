@@ -164,9 +164,10 @@ struct RootShellView: View {
                 FocusTimerView(task: task, session: session) { focus.isPresented = false }
             }
         }
-        // A session whose task is gone (deleted, or Undo took it away) ends with it.
-        .onChange(of: allTasks.map(\.id)) { _, ids in
-            if let session = focus.session, !ids.contains(session.taskID) { focus.end() }
+        // A session whose task is gone (deleted, or Undo took it away) ends with it, and so does
+        // one found at launch for a task that is no longer there.
+        .onChange(of: allTasks.map(\.id), initial: true) { _, ids in
+            if let session = focus.session, !ids.isEmpty, !ids.contains(session.taskID) { focus.end() }
         }
         .sheet(isPresented: $showCatchUpSheet) {
             UnfinishedTasksSheet()
@@ -424,7 +425,7 @@ struct RootShellView: View {
     private var showsNowBar: Bool {
         guard !(isInboxSelecting && selectedTab == .inbox) else { return false }
         return UndoCenter.shared.entry != nil
-            || focus.session != nil
+            || focus.session.map { session in allTasks.contains { $0.id == session.taskID } } == true
             || !NowBar.underWay(in: allTasks, at: nowTick).isEmpty
     }
 

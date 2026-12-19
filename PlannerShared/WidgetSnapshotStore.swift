@@ -197,6 +197,21 @@ nonisolated enum WidgetSnapshotStore {
         return true
     }
 
+    /// Shows a task done on the widgets at once, when it was ticked off away from them (the Live
+    /// Activity's Done), before the app next writes the day.
+    nonisolated static func markCompleted(_ id: UUID) {
+        guard var snapshot = loadLive() else { return }
+        snapshot.upcomingBlocks = snapshot.upcomingBlocks.map { item in
+            guard item.id == id else { return item }
+            return WidgetTaskItem(
+                id: item.id, title: item.title, iconName: item.iconName, colorToken: item.colorToken,
+                startMinute: item.startMinute, durationMinutes: item.durationMinutes,
+                isCompleted: true, isAllDay: item.isAllDay
+            )
+        }
+        save(snapshot)
+    }
+
     nonisolated static func load() -> WidgetDaySnapshot {
         loadLive() ?? .preview
     }
