@@ -117,6 +117,7 @@ enum BackupExportService {
 
     nonisolated static let dailyBackupPrefix = "planner-backup-"
     nonisolated static let preRestorePrefix = "planner-pre-restore-"
+    nonisolated static let preDeletePrefix = "planner-pre-delete-"
     /// Names written before the rename (B25), still read so older backups keep their labels.
     private nonisolated static let legacyDailyPrefix = "struct" + "-backup-"
     private nonisolated static let legacyPreRestorePrefix = "struct" + "-pre-restore-"
@@ -181,6 +182,34 @@ enum BackupExportService {
         return snapshotURL
     }
 
+    /// Delete Everything: every task, Inbox and repeating ones included, after saving them to a
+    /// copy that the backups list can restore. Wake Up and Bedtime stay, as the ends of every day.
+    /// Calendar and Reminders are not touched; their items are copied in again at the next read.
+    @discardableResult
+    static func deleteEverythingSafely(
+        in context: ModelContext,
+        snapshotDirectory: URL? = backupsDirectory,
+        now: Date = Date()
+    ) throws -> URL {
+        guard let directory = snapshotDirectory else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let tasks = try context.fetch(FetchDescriptor<PlannerTask>())
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        let snapshotURL = try writeSnapshot(
+            tasks: tasks,
+            name: "\(preDeletePrefix)\(formatter.string(from: now))",
+            in: directory
+        )
+        for task in tasks where !task.isBookendAnchor {
+            context.delete(task)
+        }
+        try context.save()
+        return snapshotURL
+    }
+
     static func listLocalBackups(in directory: URL? = backupsDirectory) -> [URL] {
         guard let directory else { return [] }
         return sortedNewestFirst(jsonFiles(in: directory))
@@ -200,6 +229,11 @@ enum BackupExportService {
                 if let date = parser.date(from: stamp) {
                     return "Saved before restore, \(date.formatted(date: .abbreviated, time: .shortened))"
                 }
+            }
+        } else if name.hasPrefix(preDeletePrefix) {
+            parser.dateFormat = "yyyy-MM-dd-HHmmss"
+            if let date = parser.date(from: String(name.dropFirst(preDeletePrefix.count))) {
+                return "Saved before Delete Everything, \(date.formatted(date: .abbreviated, time: .shortened))"
             }
         } else if let prefix = [dailyBackupPrefix, legacyDailyPrefix].first(where: name.hasPrefix) {
             let stamp = String(name.dropFirst(prefix.count))

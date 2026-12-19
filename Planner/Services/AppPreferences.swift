@@ -24,9 +24,9 @@ final class AppPreferences {
         didSet { defaults.set(hasCompletedOnboarding, forKey: "hasCompletedOnboarding") }
     }
 
-    var fontStyle: AppFontStyle {
-        didSet { defaults.set(fontStyle.rawValue, forKey: "fontStyle") }
-    }
+    /// The app's own text: rounded. The choice left Settings (MED-12.3); the phone's own text
+    /// settings (Bold Text, Larger Text) are the way to change it.
+    let fontStyle: AppFontStyle = .rounded
 
     /// The app colour: buttons, today, the + and selection. Tasks take their category's colour.
     var defaultColorToken: String {
@@ -94,6 +94,21 @@ final class AppPreferences {
         }
     }
 
+    /// How long a task added in the app or by Siri lasts, unless it says otherwise.
+    var defaultTaskMinutes: Int {
+        didSet { defaults.set(defaultTaskMinutes, forKey: "defaultTaskMinutes") }
+    }
+
+    /// When a new task alerts: minutes from its start (0 is at the start, -15 is 15 before).
+    var defaultAlertOffsets: [Int] {
+        didSet { defaults.set(defaultAlertOffsets, forKey: "defaultAlertOffsets") }
+    }
+
+    /// Whether a new task also alerts at its end.
+    var defaultAlertAtEnd: Bool {
+        didSet { defaults.set(defaultAlertAtEnd, forKey: "defaultAlertAtEnd") }
+    }
+
     var wakeMinuteOfDay: Int {
         didSet { defaults.set(wakeMinuteOfDay, forKey: "wakeMinuteOfDay") }
     }
@@ -104,7 +119,6 @@ final class AppPreferences {
 
     private init() {
         self.hasCompletedOnboarding = defaults.bool(forKey: "hasCompletedOnboarding")
-        self.fontStyle = AppFontStyle(rawValue: defaults.string(forKey: "fontStyle") ?? "") ?? .rounded
         self.defaultColorToken = defaults.string(forKey: "defaultColorToken") ?? TaskPaletteColor.appDefault.rawValue
         self.energyMonitorEnabled = defaults.object(forKey: "energyMonitorEnabled") as? Bool ?? true
 
@@ -121,6 +135,11 @@ final class AppPreferences {
 
         let storedRetention = defaults.integer(forKey: "backupRetentionCount")
         self.backupRetentionCount = storedRetention > 0 ? storedRetention : 7
+
+        let storedLength = defaults.integer(forKey: "defaultTaskMinutes")
+        self.defaultTaskMinutes = storedLength > 0 ? storedLength : 15
+        self.defaultAlertOffsets = defaults.array(forKey: "defaultAlertOffsets") as? [Int] ?? [0]
+        self.defaultAlertAtEnd = defaults.bool(forKey: "defaultAlertAtEnd")
 
         self.wakeMinuteOfDay = defaults.object(forKey: "wakeMinuteOfDay") as? Int ?? 450
         self.sleepMinuteOfDay = defaults.object(forKey: "sleepMinuteOfDay") as? Int ?? 1380

@@ -37,7 +37,7 @@ struct TaskEditorPresentation: Identifiable, Equatable {
     var taskID: UUID?
     var prefilledDayKey: String?
     var prefilledStartMinute: Int?
-    var prefilledDuration: Int = 15
+    var prefilledDuration: Int = AppPreferences.shared.defaultTaskMinutes
     var prefilledAllDay: Bool = false
     var prefilledInbox: Bool = false
     /// What the add sheet's More carries into the form.

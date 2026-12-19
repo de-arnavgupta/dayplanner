@@ -2405,3 +2405,57 @@ func lateTaskFreeTime() {
     // Four hours from 21:30 do not fit before midnight.
     #expect(FreeTime.firstStart(length: 240, busy: busy, notBefore: 1290, notAfter: 1440) == nil)
 }
+
+@Test("A category given another's colour swaps with it, and every task follows; the standard colours come back")
+@MainActor
+func categoryColorsSwap() throws {
+    CategoryStyle.reset()
+    defer { CategoryStyle.reset() }
+    let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+    let context = container.mainContext
+    let run = PlannerTask(title: "Run", category: .health)
+    let report = PlannerTask(title: "Write report", category: .productivity)
+    context.insert(run)
+    context.insert(report)
+
+    CategoryStyle.setColor(.sky, for: .health)
+    #expect(TaskCategory.health.palette == .sky)
+    #expect(TaskCategory.productivity.palette == .sage)
+    TaskCategorizing.assignMissing([run, report], in: context)
+    #expect(run.colorToken == TaskPaletteColor.sky.rawValue)
+    #expect(report.colorToken == TaskPaletteColor.sage.rawValue)
+
+    // Back to its own colour: the other gets its own back too.
+    CategoryStyle.setColor(.sage, for: .health)
+    #expect(!CategoryStyle.isChanged)
+
+    CategoryStyle.setSymbol("dumbbell.fill", for: .health)
+    #expect(TaskCategory.health.symbol == "dumbbell.fill")
+    CategoryStyle.reset()
+    #expect(TaskCategory.health.symbol == TaskCategory.health.standardSymbol)
+    #expect(TaskCategory.health.palette == .sage)
+}
+
+@Test("Delete Everything keeps Wake Up and Bedtime, saves a copy first, and the copy restores")
+@MainActor
+func deleteEverythingKeepsACopy() throws {
+    let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+    let context = container.mainContext
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    context.insert(PlannerTask(title: "Wake Up", dayKey: "2026-12-19", startMinuteOfDay: 450, isBookendAnchor: true, recurrence: .daily))
+    context.insert(PlannerTask(title: "Gym", dayKey: "2026-12-19", startMinuteOfDay: 1080, durationMinutes: 60))
+    context.insert(PlannerTask(title: "Someday", durationMinutes: 30))
+    try context.save()
+
+    let copy = try BackupExportService.deleteEverythingSafely(in: context, snapshotDirectory: directory)
+    let left = try context.fetch(FetchDescriptor<PlannerTask>())
+    #expect(left.map(\.title) == ["Wake Up"])
+    #expect(BackupExportService.displayName(for: copy).hasPrefix("Saved before Delete Everything"))
+
+    try BackupExportService.restoreBackup(from: copy, into: context)
+    let back = try context.fetch(FetchDescriptor<PlannerTask>()).map(\.title).sorted()
+    #expect(back.contains("Gym") && back.contains("Someday"))
+}

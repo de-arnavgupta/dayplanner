@@ -126,7 +126,7 @@ struct AddTaskIntent: AppIntent {
             title: title,
             iconName: guessed ? IconSuggestionEngine.suggestSymbol(for: title) : "checklist",
             category: guessed ? TaskCategory.guess(title: title) : .misc,
-            durationMinutes: parse?.durationMinutes ?? 30
+            durationMinutes: parse?.durationMinutes ?? AppPreferences.shared.defaultTaskMinutes
         )
         let today = calendar.startOfDay(for: now)
         let day = parse?.dayOffset.flatMap { calendar.date(byAdding: .day, value: $0, to: today) }
@@ -137,6 +137,8 @@ struct AddTaskIntent: AppIntent {
             let on = day ?? today
             task.dayKey = DayKeyFormatter.string(from: on)
             task.startMinuteOfDay = start
+            task.alertOffsets = AppPreferences.shared.defaultAlertOffsets.sorted()
+            task.alertAtEnd = AppPreferences.shared.defaultAlertAtEnd
             task.energyImpact = AppPreferences.shared.energyImpact(forNewTaskTitled: title)
             let name = TaskWhen.dayName(on, now: now)
             let from = DayKeyFormatter.formatTime(minuteOfDay: start)

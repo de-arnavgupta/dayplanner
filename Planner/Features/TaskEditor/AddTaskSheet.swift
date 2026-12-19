@@ -52,8 +52,8 @@ struct AddTaskSheet: View {
     @State private var chosenLength: Int?
     @State private var recurrence: RecurrenceFrequency = .none
     /// One alert, at the start (MED-4.1).
-    @State private var alertOffsets: Set<Int> = [0]
-    @State private var alertAtEnd = false
+    @State private var alertOffsets = Set(AppPreferences.shared.defaultAlertOffsets)
+    @State private var alertAtEnd = AppPreferences.shared.defaultAlertAtEnd
     /// The title of the task Return last added, until the next is typed.
     @State private var lastAdded: String?
     @State private var choosingDate = false
@@ -663,8 +663,8 @@ struct AddTaskSheet: View {
         chosenTime = nil
         chosenLength = nil
         recurrence = .none
-        alertOffsets = [0]
-        alertAtEnd = false
+        alertOffsets = Set(AppPreferences.shared.defaultAlertOffsets)
+        alertAtEnd = AppPreferences.shared.defaultAlertAtEnd
         isTyping = true
     }
 

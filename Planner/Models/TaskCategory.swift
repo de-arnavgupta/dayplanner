@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// The kind of thing a task is. Every task and calendar event has one, and it alone sets the
 /// colour, so a colour means one kind of task everywhere: on the circle, in the list, in widgets.
@@ -26,9 +27,14 @@ nonisolated enum TaskCategory: String, CaseIterable, Identifiable, Codable, Send
         }
     }
 
+    /// The category's colour: the one picked in Settings › Categories, else its own.
+    var palette: TaskPaletteColor {
+        CategoryStyle.color(for: self) ?? standardPalette
+    }
+
     /// Seven hues spread round the wheel at one lightness, so no two are confused and none is
     /// the gray of a task still ahead.
-    var palette: TaskPaletteColor {
+    var standardPalette: TaskPaletteColor {
         switch self {
         case .productivity: .sky
         case .health: .sage
@@ -42,8 +48,12 @@ nonisolated enum TaskCategory: String, CaseIterable, Identifiable, Codable, Send
 
     var colorToken: String { palette.rawValue }
 
-    /// Shown beside the name in the category picker.
+    /// Shown beside the name in the category picker: the one picked in Settings, else its own.
     var symbol: String {
+        CategoryStyle.symbol(for: self) ?? standardSymbol
+    }
+
+    var standardSymbol: String {
         switch self {
         case .productivity: "laptopcomputer"
         case .health: "figure.run"
@@ -72,4 +82,60 @@ nonisolated enum TaskCategory: String, CaseIterable, Identifiable, Codable, Send
         if isBookendAnchor { return .routines }
         return IconSuggestionEngine.suggestion(for: title).map { TaskCategory($0.category) } ?? .misc
     }
+}
+
+/// The colours and symbols picked for categories in Settings. Kept in the app's settings, read
+/// wherever a category is drawn; a task keeps its own copy of the colour, which is brought in
+/// line when the colour changes (`TaskCategorizing`).
+nonisolated enum CategoryStyle {
+    private static let colorsKey = "categoryColors"
+    private static let symbolsKey = "categorySymbols"
+    private static var defaults: UserDefaults { SharedContainer.sharedDefaults }
+
+    static func color(for category: TaskCategory) -> TaskPaletteColor? {
+        (defaults.dictionary(forKey: colorsKey) as? [String: String])?[category.rawValue]
+            .flatMap(TaskPaletteColor.init(rawValue:))
+    }
+
+    static func symbol(for category: TaskCategory) -> String? {
+        (defaults.dictionary(forKey: symbolsKey) as? [String: String])?[category.rawValue]
+    }
+
+    /// Gives `category` this colour. A colour is one kind of task's, so the category that had it
+    /// takes the one `category` gave up: the two swap.
+    static func setColor(_ color: TaskPaletteColor, for category: TaskCategory) {
+        var colors = (defaults.dictionary(forKey: colorsKey) as? [String: String]) ?? [:]
+        let previous = category.palette
+        if let other = TaskCategory.allCases.first(where: { $0 != category && $0.palette == color }) {
+            colors[other.rawValue] = previous == other.standardPalette ? nil : previous.rawValue
+        }
+        colors[category.rawValue] = color == category.standardPalette ? nil : color.rawValue
+        defaults.set(colors, forKey: colorsKey)
+    }
+
+    static func setSymbol(_ symbol: String, for category: TaskCategory) {
+        var symbols = (defaults.dictionary(forKey: symbolsKey) as? [String: String]) ?? [:]
+        symbols[category.rawValue] = symbol == category.standardSymbol ? nil : symbol
+        defaults.set(symbols, forKey: symbolsKey)
+    }
+
+    /// Every category back to its own colour and symbol.
+    static func reset() {
+        defaults.removeObject(forKey: colorsKey)
+        defaults.removeObject(forKey: symbolsKey)
+    }
+
+    static var isChanged: Bool {
+        !((defaults.dictionary(forKey: colorsKey) ?? [:]).isEmpty && (defaults.dictionary(forKey: symbolsKey) ?? [:]).isEmpty)
+    }
+}
+
+/// Counts changes to the categories' colours and symbols, so views that draw them (read from the
+/// settings, which SwiftUI does not watch) redraw when one changes.
+@MainActor
+@Observable
+final class CategoryStyleChanges {
+    static let shared = CategoryStyleChanges()
+    private(set) var count = 0
+    func changed() { count += 1 }
 }

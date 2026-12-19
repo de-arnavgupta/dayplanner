@@ -64,9 +64,10 @@ struct TaskEditorSheet: View {
     @State private var subtaskDrafts: [(id: UUID, title: String, isCompleted: Bool, startMinuteOfDay: Int?)] = []
     @State private var newSubtaskTitle = ""
 
-    /// A new task alerts once, at its start (MED-4.1). At End is a choice.
-    @State private var alertOffsets: Set<Int> = [0]
-    @State private var alertAtEnd = false
+    /// A new task alerts as Settings › New Tasks says: once, at its start, unless changed there
+    /// (MED-4.1). At End is a choice.
+    @State private var alertOffsets = Set(AppPreferences.shared.defaultAlertOffsets)
+    @State private var alertAtEnd = AppPreferences.shared.defaultAlertAtEnd
     @State private var allDayAlert: AllDayAlert = .wakeUp
     @State private var allDayAlertTime: Date = Date()
     /// That day's Wake Up, which an all-day alert follows unless a time is set.
@@ -103,7 +104,7 @@ struct TaskEditorSheet: View {
     }
 
     /// The minutes before the start a timed task can alert at, and At Start (0).
-    private static let alertChoices = [0, -5, -15, -30, -60]
+    static let alertChoices = [0, -5, -15, -30, -60]
 
     var body: some View {
         let style = TaskColorStyle(token: category.colorToken)
@@ -1004,7 +1005,7 @@ private struct WeekdayChoiceList: View {
 }
 
 /// The alerts of a timed task, ticked in a list as Calendar's alerts are; any number, or none.
-private struct AlertChoiceList: View {
+struct AlertChoiceList: View {
     let choices: [Int]
     @Binding var offsets: Set<Int>
     @Binding var atEnd: Bool
