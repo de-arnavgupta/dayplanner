@@ -29,8 +29,6 @@ struct SettingsView: View {
     @State private var confirmsDeleteEverything = false
     /// Whether iOS lets this app's alerts through; nil until read.
     @State private var alertStatus: UNAuthorizationStatus?
-    /// The icons other than the standard one left Settings (MED-12.3); someone still on one can go back.
-    @State private var usesOtherIcon = UIApplication.shared.alternateIconName != nil
 
     /// Lengths offered for a new task.
     private static let lengthChoices = [5, 10, 15, 20, 30, 45, 60, 90, 120]
@@ -138,14 +136,6 @@ struct SettingsView: View {
                     }
                     .id(CategoryStyleChanges.shared.count)
                     .accessibilityHidden(true)
-                }
-            }
-
-            if usesOtherIcon {
-                Button("Use the Standard App Icon") {
-                    UIApplication.shared.setAlternateIconName(nil) { error in
-                        if error == nil { usesOtherIcon = false }
-                    }
                 }
             }
         } header: {

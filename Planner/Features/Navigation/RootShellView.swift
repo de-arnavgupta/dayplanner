@@ -247,6 +247,10 @@ struct RootShellView: View {
             pendingRecurringDeleteTask = nil
         }
         .task {
+            // The app has one icon now (MED-1.2); someone still on one of the old ones goes back to it.
+            if UIApplication.shared.alternateIconName != nil {
+                try? await UIApplication.shared.setAlternateIconName(nil)
+            }
             TaskDeduplicator.removeDuplicates(in: modelContext)
             reconcilePendingWidgetToggles()
             await refreshExternalAndNotifications()
