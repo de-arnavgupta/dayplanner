@@ -1,12 +1,12 @@
 import Foundation
 import Synchronization
 
-/// What was read from a typed title: the day, the time and the length, each with the words it was
-/// read from, so they can be shown as what was understood and waved away one by one.
+/// What was read from a typed title: the day, the time, the length and the place, each with the
+/// words it was read from, so they can be shown as what was understood and waved away one by one.
 nonisolated struct ParsedTaskDetails: Equatable, Sendable {
     /// What a reading is of.
     enum Kind: String, Hashable, Sendable, CaseIterable {
-        case day, time, length
+        case day, time, length, place
     }
 
     /// The title with the words that were read taken out.
@@ -15,11 +15,13 @@ nonisolated struct ParsedTaskDetails: Equatable, Sendable {
     let durationMinutes: Int?
     /// Days from today: 0 today, 1 tomorrow, up to 6 for a weekday named.
     let dayOffset: Int?
+    /// Where it happens ("Pure Gym"), read only when asked for, from "at" or "@" and a capital.
+    var place: String? = nil
     /// The words each reading came from, as typed ("tomorrow", "6pm", "1h").
     var matchedText: [Kind: String] = [:]
 
     var hasAnyMatch: Bool {
-        startMinute != nil || durationMinutes != nil || dayOffset != nil
+        startMinute != nil || durationMinutes != nil || dayOffset != nil || place != nil
     }
 }
 
@@ -37,10 +39,15 @@ nonisolated enum TaskTitleParser {
     ///
     /// `spoken` is for words Siri wrote down: "p.m." is read as pm, and a bare hour after "at" is a
     /// time, as people say it: 1 to 6 in the afternoon, 7 to 11 in the morning, 12 at noon.
+    ///
+    /// `readsPlace` also reads a place: "at" or "@" followed by a name with a capital ("at Pure
+    /// Gym", "@ Café Nero"), up to a comma, "with" or the end. Only the add sheet asks for it, since
+    /// only it keeps the place; elsewhere those words stay in the title.
     static func parse(
         _ input: String,
         ignoring: Set<ParsedTaskDetails.Kind> = [],
         spoken: Bool = false,
+        readsPlace: Bool = false,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> ParsedTaskDetails? {
@@ -57,6 +64,7 @@ nonisolated enum TaskTitleParser {
         var detectedDayOffset: Int?
         var detectedStartMinute: Int?
         var detectedDuration: Int?
+        var detectedPlace: String?
 
         func take(_ match: NSTextCheckingResult, as kind: ParsedTaskDetails.Kind) {
             matched[kind] = substring(working, range: match.range).trimmingCharacters(in: .whitespaces)
@@ -134,7 +142,24 @@ nonisolated enum TaskTitleParser {
             }
         }
 
-        guard detectedDayOffset != nil || detectedStartMinute != nil || detectedDuration != nil else {
+        // 4. The place: "at Pure Gym", "@ home". After the time, so "at 18:00" is never a place.
+        if readsPlace, !ignoring.contains(.place) {
+            working = working.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            if let match = firstMatch(pattern: #"(\bat\s+|@\s*)([^,@]+?)(?=\s+with\b|\s*,|$)"#, in: working) {
+                let marker = substring(working, range: match.range(at: 1))
+                let name = substring(working, range: match.range(at: 2))
+                    .trimmingCharacters(in: CharacterSet.whitespaces.union(.punctuationCharacters))
+                // After "at", only a name: "look at the report" has no place in it.
+                let isName = marker.hasPrefix("@") || name.first?.isUppercase == true
+                if isName, !name.isEmpty, name.count <= 40, name.split(separator: " ").count <= 5 {
+                    detectedPlace = name
+                    take(match, as: .place)
+                }
+            }
+        }
+
+        guard detectedDayOffset != nil || detectedStartMinute != nil || detectedDuration != nil || detectedPlace != nil else {
             return nil
         }
 
@@ -152,6 +177,7 @@ nonisolated enum TaskTitleParser {
             startMinute: detectedStartMinute,
             durationMinutes: detectedDuration,
             dayOffset: detectedDayOffset,
+            place: detectedPlace,
             matchedText: matched
         )
     }

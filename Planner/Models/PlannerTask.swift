@@ -230,6 +230,8 @@ final class PlannerTask {
     /// When it goes off, in minutes from midnight; nil means at that day's Wake Up.
     var allDayAlertMinute: Int?
     var customSoundName: String = "Chime"
+    /// Where it happens, as typed ("Pure Gym"); nil for none. Optional, as tasks made before it have none.
+    var location: String?
 
     var externalSourceRaw: String = ExternalTaskSource.native.rawValue
     var externalIdentifier: String?

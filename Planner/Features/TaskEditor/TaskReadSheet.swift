@@ -94,6 +94,9 @@ struct TaskReadSheet: View {
                 }
                 // Read as one: "When, Today, 18 December, 9:00 to 10:30".
                 .accessibilityElement(children: .combine)
+                if let place = task.location {
+                    LabeledContent("Place", value: place)
+                }
                 if task.recurrence != .none {
                     LabeledContent("Repeat", value: task.repeatWords())
                 }

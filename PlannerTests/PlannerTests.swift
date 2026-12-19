@@ -559,6 +559,24 @@ struct PlannerDomainTests {
         #expect(parsed?.durationMinutes == 90)
     }
 
+    @Test("A place after at or @ is read only when asked for, and only as a name")
+    func titleParserReadsPlaces() {
+        let gym = TaskTitleParser.parse("Gym with Sam at 18:00 for 1h at Pure Gym", readsPlace: true)
+        #expect(gym?.cleanedTitle == "Gym with Sam")
+        #expect(gym?.startMinute == 18 * 60)
+        #expect(gym?.durationMinutes == 60)
+        #expect(gym?.place == "Pure Gym")
+
+        let lunch = TaskTitleParser.parse("Lunch at Café Nero with Sam", readsPlace: true)
+        #expect(lunch?.place == "Café Nero")
+        #expect(lunch?.cleanedTitle == "Lunch with Sam")
+
+        #expect(TaskTitleParser.parse("Call mum @ home", readsPlace: true)?.place == "home")
+        // "at" before a word in lower case is not a place, and nothing is read without asking.
+        #expect(TaskTitleParser.parse("Look at the report", readsPlace: true) == nil)
+        #expect(TaskTitleParser.parse("Gym at Pure Gym")?.place == nil)
+    }
+
     @Test func taskTitleParserReturnsNilWhenNoScheduleTokensPresent() {
         #expect(TaskTitleParser.parse("Buy oat milk") == nil)
     }

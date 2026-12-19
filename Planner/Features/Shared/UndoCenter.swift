@@ -34,6 +34,7 @@ struct PlannerTaskSnapshot: Equatable {
     let alertOffsets: [Int]
     let alertAtEnd: Bool
     let customSoundName: String
+    let location: String?
     let externalSourceRaw: String
     let externalIdentifier: String?
     let isHiddenLocally: Bool
@@ -63,6 +64,7 @@ struct PlannerTaskSnapshot: Equatable {
         alertOffsets = task.alertOffsets
         alertAtEnd = task.alertAtEnd
         customSoundName = task.customSoundName
+        location = task.location
         externalSourceRaw = task.externalSourceRaw
         externalIdentifier = task.externalIdentifier
         isHiddenLocally = task.isHiddenLocally
@@ -103,6 +105,7 @@ struct PlannerTaskSnapshot: Equatable {
         task.alertOffsets = alertOffsets
         task.alertAtEnd = alertAtEnd
         task.customSoundName = customSoundName
+        task.location = location
         task.externalSourceRaw = externalSourceRaw
         task.externalIdentifier = externalIdentifier
         task.isHiddenLocally = isHiddenLocally

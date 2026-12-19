@@ -135,6 +135,7 @@ enum TaskQuickActions {
             alertOffsets: task.alertOffsets,
             alertAtEnd: task.alertAtEnd
         )
+        copy.location = task.location
         for sub in task.sortedSubtasks {
             copy.subtasks.append(TaskSubtask(
                 title: sub.title,
