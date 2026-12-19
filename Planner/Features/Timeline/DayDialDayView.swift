@@ -68,8 +68,15 @@ struct DayDialDayView: View {
     /// The dial is as wide as the screen lets it be, up to 340 points. At that size a pill is 31
     /// points thick, over the 28 points the system asks of anything that is touched.
     private var dialDiameter: CGFloat {
-        width > 0 ? min(340, max(240, width - 56)) : 340
+        if isWide { return min(480, max(320, wideColumnWidth - 44)) }
+        return width > 0 ? min(340, max(240, width - 56)) : 340
     }
+
+    /// A wide window (iPad, or a Mac-sized one): the dial takes a column of its own on the left,
+    /// larger, and the day's list sits beside it. Narrower windows keep the iPhone layout.
+    private var isWide: Bool { width >= 700 }
+
+    private var wideColumnWidth: CGFloat { min(560, width * 0.5) }
 
     var body: some View {
         let dayKey = DayKeyFormatter.string(from: date, calendar: calendar)
@@ -103,23 +110,41 @@ struct DayDialDayView: View {
                 let relation = TimelineLayoutEngine.dayRelation(for: date, relativeTo: context.date, calendar: calendar)
                 let nowSecond = DayKeyFormatter.secondOfDay(from: context.date, calendar: calendar)
 
+                HStack(alignment: .top, spacing: 0) {
+                if isWide {
+                    dial(blocks, tasksByID: tasksByID, window: window, relation: relation, nowSecond: nowSecond)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 36)
+                        .overlay(alignment: .topTrailing) {
+                            if relation == .today {
+                                DayClock()
+                                    .fixedSize()
+                                    .padding(.trailing, 20)
+                            }
+                        }
+                        .padding(.leading, 12)
+                        .frame(width: wideColumnWidth)
+                }
+
                 ScrollViewReader { proxy in
                 List {
-                    Section {
-                        dial(blocks, tasksByID: tasksByID, window: window, relation: relation, nowSecond: nowSecond)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
-                            // The time now sits in the corner the circle leaves empty, on today
-                            // only: it belongs to the dial, and takes no row of its own.
-                            .overlay(alignment: .topTrailing) {
-                                if relation == .today {
-                                    DayClock()
-                                        .fixedSize()
-                                        .padding(.trailing, 8)
+                    if !isWide {
+                        Section {
+                            dial(blocks, tasksByID: tasksByID, window: window, relation: relation, nowSecond: nowSecond)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 4)
+                                // The time now sits in the corner the circle leaves empty, on today
+                                // only: it belongs to the dial, and takes no row of its own.
+                                .overlay(alignment: .topTrailing) {
+                                    if relation == .today {
+                                        DayClock()
+                                            .fixedSize()
+                                            .padding(.trailing, 8)
+                                    }
                                 }
-                            }
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets())
+                                .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets())
+                        }
                     }
 
                     // Left undone on earlier days: one row, on today, that opens them all (MED-11.1).
@@ -219,6 +244,7 @@ struct DayDialDayView: View {
                     revealTaskID.wrappedValue = nil
                     try? await Task.sleep(for: .seconds(1.6))
                     withAnimation(.easeOut(duration: 0.6)) { flashedBlockID = nil }
+                }
                 }
                 }
             }

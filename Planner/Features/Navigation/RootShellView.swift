@@ -88,7 +88,6 @@ struct RootShellView: View {
     /// Set while a drag starts from the +, so lifting the finger doesn't also count as a tap.
     @State private var fabDragStarted = false
     @State private var isInboxDragInFlight = false
-    @Namespace private var chromeNamespace
     /// The Week's circles zoom open into their day.
     @Namespace private var weekZoom
     /// The day a task was just saved to, so the timeline can move there once the editor closes.
@@ -135,17 +134,12 @@ struct RootShellView: View {
             Color.clear
                 .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { rootBottomInset = $0 }
 
-            Group {
-                if horizontalSizeClass == .regular {
-                    regularSplitContent
-                } else {
-                    compactContent
-                }
-            }
+            // One set of system tabs everywhere: a tab bar on iPhone and in narrow windows, a tab
+            // bar that opens into a sidebar on iPad.
+            tabContent
             // Links and text buttons take the tint: the app colour at a shade that reads as text.
             .tint(accent.readable())
 
-            floatingChromeOverlay
 
             // Its own view: it follows the finger, and reading the drag location here would re-render
             // the whole shell (tabs, timeline, Inbox) on every touch move.
@@ -348,7 +342,7 @@ struct RootShellView: View {
         }
     }
 
-    private var compactContent: some View {
+    private var tabContent: some View {
         let tabs = TabView(selection: $selectedTab) {
             Tab(RootTab.timeline.title, systemImage: RootTab.timeline.iconName, value: RootTab.timeline) {
                 // While a timeline task has opened the Inbox from the Now bar, the Inbox is shown
@@ -395,6 +389,8 @@ struct RootShellView: View {
                 .nowBarBelow(on: !hasLiquidGlass && showsNowBar) { nowBar }
             }
         }
+        // On iPad the tabs sit at the top and open into a sidebar; on iPhone this is the tab bar.
+        .tabViewStyle(.sidebarAdaptable)
 
         return Group {
             if #available(iOS 26.1, *) {
@@ -640,7 +636,7 @@ struct RootShellView: View {
     }
 
     /// The tab drawn as selected in the bottom bar: the screen actually showing, which a drag can
-    /// switch without changing tabs (see `compactContent`).
+    /// switch without changing tabs (see `tabContent`).
     private var displayedTab: RootTab {
         if isInboxDragInFlight { return .timeline }
         if dragCoordinator.isInboxRevealedForTimelineDrag && selectedTab == .timeline { return .inbox }
@@ -712,26 +708,6 @@ struct RootShellView: View {
         }
     }
 
-    private var regularSplitContent: some View {
-        NavigationSplitView {
-            inboxScreen
-                .navigationTitle("Inbox")
-        } detail: {
-            NavigationStack {
-                timelineWorkspace
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button {
-                                showSettings = true
-                            } label: {
-                                Label("Settings", systemImage: "gearshape")
-                            }
-                        }
-                    }
-            }
-        }
-    }
-
     private var timelineWorkspace: some View {
         let calendar = Calendar.current
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
@@ -796,6 +772,10 @@ struct RootShellView: View {
                 }
             }
         }
+        // The neighbouring days and weeks wait just off each side. On iPad the sidebar is glass
+        // over the screen's edge, so they are cut at the sides, never at the top or bottom where
+        // the list runs on under the bars.
+        .clipShape(SidesOnlyClip())
         .background(PlannerTheme.paperCanvas.ignoresSafeArea())
         // A real navigation bar: the system supplies Liquid Glass, 44pt targets and the
         // scroll-edge effect instead of the old hand-built header row.
@@ -967,24 +947,6 @@ struct RootShellView: View {
         }
     }
 
-    private var floatingChromeOverlay: some View {
-        Group {
-            if horizontalSizeClass == .regular {
-                VStack {
-                    Spacer()
-                    undoToastView
-                    HStack {
-                        Spacer(minLength: 0)
-                        floatingActionFAB
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                }
-            }
-            // On iPhone the undo line and the + live in the Now bar.
-        }
-    }
-
     private var hasLiquidGlass: Bool {
         if #available(iOS 26.0, *) { return true }
         return false
@@ -1003,91 +965,6 @@ struct RootShellView: View {
         PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
             selectedDate = target
         }
-    }
-
-    private var floatingActionFAB: some View {
-        let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
-        let isTrash = dragCoordinator.isDraggingExistingTask
-        let hoveringTrash = dragCoordinator.isHoveringTrash
-
-        let fabColor = isTrash ? PlannerTheme.destructiveRed : accent
-        // Only iPad shows this +; on iPhone it is in the Now bar.
-        let fabSize: CGFloat = 56
-        // Hovering the trash grows it by scale only, never by frame, so the bar beside it stays put.
-        let fabMotion: Animation? = reduceMotion ? nil : PlannerMotion.bouncy
-        return Button(action: createTaskFromPlus) {
-            if #available(iOS 26.0, *) {
-                Image(systemName: isTrash ? "trash.fill" : "plus")
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: fabSize, height: fabSize)
-                    // Interactive glass gives the press response.
-                    .glassEffect(.regular.tint(fabColor).interactive(), in: .circle)
-                    .scaleEffect(hoveringTrash ? 1.14 : 1.0)
-                    // Inside the bar's glass container, coming and going melts into the tab capsule.
-                    .glassEffectID("fab", in: chromeNamespace)
-            } else {
-                ZStack {
-                    Circle()
-                        .fill(isTrash ? (hoveringTrash ? PlannerTheme.destructiveRed : PlannerTheme.destructiveRed.opacity(0.85)) : accent)
-                        .frame(width: fabSize, height: fabSize)
-                        .shadow(
-                            color: fabColor.opacity(0.32),
-                            radius: hoveringTrash ? 16 : 10,
-                            y: 4
-                        )
-
-                    Image(systemName: isTrash ? "trash.fill" : "plus")
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.white)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .scaleEffect(hoveringTrash ? 1.14 : 1.0)
-            }
-        }
-        .buttonStyle(.pressScale(0.92))
-        .animation(fabMotion, value: isTrash)
-        .animation(fabMotion, value: hoveringTrash)
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { newFrame in
-            dragCoordinator.fabTrashFrame = newFrame
-        }
-        .onDisappear {
-            // No + on screen, so no trash to drop on.
-            dragCoordinator.fabTrashFrame = .zero
-        }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 10, coordinateSpace: .global)
-                .onChanged { drag in
-                    fabDragStarted = true
-                    if !dragCoordinator.isDragging {
-                        plusFABTip.invalidate(reason: .actionPerformed)
-                        dragCoordinator.beginFABDrag(at: drag.location, inboxOnly: selectedTab == .inbox)
-                    } else {
-                        dragCoordinator.updateDrag(
-                            to: drag.location,
-                            onSwitchDay: switchDayDuringDrag,
-                            onOpenInbox: {}
-                        )
-                    }
-                }
-                .onEnded { _ in
-                    if dragCoordinator.isDragging, let result = dragCoordinator.endDrag() {
-                        handleDropResult(result)
-                    } else {
-                        dragCoordinator.cancelDrag()
-                    }
-                    // The button may report its tap just after this; let it see the flag first.
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(300))
-                        fabDragStarted = false
-                    }
-                }
-        )
-        .accessibilityLabel("Add task")
-        .accessibilityHint("Or hold and drag it onto the day.")
     }
 
 
@@ -1347,4 +1224,11 @@ private extension View {
 /// Holds the window without making the view redraw when it is set.
 final class WindowBox {
     weak var window: UIWindow?
+}
+
+/// A clip that cuts only at the left and right edges, leaving whatever runs above or below free.
+private struct SidesOnlyClip: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: 0, dy: -10_000))
+    }
 }

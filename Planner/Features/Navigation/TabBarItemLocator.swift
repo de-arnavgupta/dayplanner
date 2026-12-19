@@ -10,7 +10,10 @@ import UIKit
 enum TabBarItemLocator {
     /// The frame of each tab title found in the window's tab bar.
     static func frames(titles: [String], in window: UIWindow?) -> [String: CGRect] {
-        guard let window, let tabBar = find(UITabBar.self, in: window), !tabBar.isHidden else { return [:] }
+        guard let window else { return [:] }
+        guard let tabBar = find(UITabBar.self, in: window), !tabBar.isHidden else {
+            return systemTabFrames(titles: titles, in: window)
+        }
         var found: [String: CGRect] = [:]
         // Each tab is an accessibility element named by its title; the largest such view is the tab.
         visit(tabBar) { view in
@@ -28,6 +31,33 @@ enum TabBarItemLocator {
         return Dictionary(uniqueKeysWithValues: titles.enumerated().map { index, title in
             (title, CGRect(x: bar.minX + CGFloat(index) * width, y: bar.minY, width: width, height: bar.height))
         })
+    }
+
+    /// On iPad the tabs are not a `UITabBar`: they are the bar at the top of the window and the
+    /// sidebar it opens into. Their items are found the same way, by title, but only inside the
+    /// system's own tab views, so a screen title of the same name is never taken for a tab.
+    private static func systemTabFrames(titles: [String], in window: UIWindow) -> [String: CGRect] {
+        var found: [String: CGRect] = [:]
+        visit(window) { view in
+            guard let label = view.accessibilityLabel, titles.contains(label), isInSystemTabs(view) else { return }
+            let frame = view.convert(view.bounds, to: window)
+            if frame.width * frame.height > (found[label].map { $0.width * $0.height } ?? 0) {
+                found[label] = frame
+            }
+        }
+        return found
+    }
+
+    private static func isInSystemTabs(_ view: UIView) -> Bool {
+        var current: UIView? = view
+        var depth = 0
+        while let candidate = current, depth < 10 {
+            let name = String(describing: type(of: candidate))
+            if name.contains("TabBar") || name.contains("TabSidebar") || name.contains("TabOutline") { return true }
+            current = candidate.superview
+            depth += 1
+        }
+        return false
     }
 
     private static func find<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
