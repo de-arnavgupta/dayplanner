@@ -816,6 +816,45 @@ struct PlannerDomainTests {
         #expect(NotificationScheduler.unfinishedReminder(for: tasks, now: at(540), fallbackBedtime: 1380) == nil)
     }
 
+    @Test("A start alert says until when and what's next, tasks starting together come as one, and each morning says what the day holds")
+    @MainActor
+    func alertWordsGroupsAndMornings() {
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: Date())
+        let key = DayKeyFormatter.string(from: day)
+        func at(_ minute: Int) -> Date { calendar.date(byAdding: .minute, value: minute, to: day)! }
+        let report = PlannerTask(title: "Report", dayKey: key, startMinuteOfDay: 1020, durationMinutes: 90)
+        let call = PlannerTask(title: "Call", dayKey: key, startMinuteOfDay: 1080, durationMinutes: 15)
+        let stretch = PlannerTask(title: "Stretch", dayKey: key, startMinuteOfDay: 1080, durationMinutes: 10)
+        let gym = PlannerTask(title: "Gym", dayKey: key, startMinuteOfDay: 1140, durationMinutes: 60)
+        let tasks = [
+            PlannerTask(title: "Wake Up", dayKey: key, startMinuteOfDay: 420, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily),
+            report, call, stretch, gym
+        ]
+        let alerts = NotificationScheduler.taskAlerts(for: tasks, now: at(600))
+        let reportStart = alerts.first { $0.taskID == report.id && $0.isStart }
+        #expect(reportStart?.body == "\(DayKeyFormatter.formatTime(minuteOfDay: 1020)) to \(DayKeyFormatter.formatTime(minuteOfDay: 1110)). Next: Call at \(DayKeyFormatter.formatTime(minuteOfDay: 1080)).")
+        #expect(reportStart?.category == TaskAlertActions.startCategory)
+        #expect(reportStart?.dayKey == key)
+        // Call and Stretch start together: one alert, no task, opens Today.
+        let together = alerts.filter { $0.isStart && $0.when.hour == 18 && $0.when.minute == 0 }
+        #expect(together.count == 1)
+        #expect(together.first?.taskID == nil)
+        #expect(together.first?.category == TaskAlertActions.groupCategory)
+        #expect(together.first?.body == "Both start now.")
+        // The last task has no next.
+        #expect(alerts.first { $0.taskID == gym.id && $0.isStart }?.body.contains("Next") == false)
+
+        // Mornings: today's Wake Up has passed at 10:00, so six are left, the first tomorrow.
+        let mornings = NotificationScheduler.morningReminders(for: tasks, now: at(600), fallbackWake: 420)
+        #expect(mornings.count == 6)
+        #expect(mornings.first?.when.hour == 7)
+        #expect(mornings.first?.body == "Nothing planned yet.")
+        // Before Wake Up, today's counts its four tasks.
+        let early = NotificationScheduler.morningReminders(for: tasks, now: at(300), fallbackWake: 420)
+        #expect(early.first?.dayKey == key && early.first?.body == "You have 4 tasks today.")
+    }
+
     @Test("Focus is offered only for a task under way or starting within the half hour, and its label follows the timer")
     func focusOnlyWhenItCanStart() {
         // An 18:00-19:00 task.

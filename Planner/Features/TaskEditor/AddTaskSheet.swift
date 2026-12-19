@@ -702,6 +702,8 @@ struct AddTaskSheet: View {
         UndoCenter.shared.record(Self.addedMessage(landing), before: [], inserting: [task.id])
         AudioHapticEngine.shared.playCompletionFeedback()
         onSaved?(task.dayKey)
+        // The first task with an alert is when permission to send one is asked (MED-2.2).
+        Task { await NotificationScheduler.shared.requestAuthorizationIfNeeded(for: task) }
         return true
     }
 

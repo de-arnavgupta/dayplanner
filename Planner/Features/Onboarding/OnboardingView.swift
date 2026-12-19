@@ -16,7 +16,7 @@ struct OnboardingView: View {
             switch self {
             case .welcome: "Your day in one circle"
             case .day: "When does your day run?"
-            case .connect: "Calendars and alerts"
+            case .connect: "Your calendars"
             }
         }
 
@@ -24,7 +24,7 @@ struct OnboardingView: View {
             switch self {
             case .welcome: "The line is 24 hours, with midnight at the top. A task is a pill on it, gray until it happens and in color after. Hold one and glide it round the circle to move it."
             case .day: "The line is fainter between Bedtime and Wake Up."
-            case .connect: "Both are optional, and both can be changed later in Settings."
+            case .connect: "Optional, and can be changed later in Settings."
             }
         }
 
@@ -41,10 +41,8 @@ struct OnboardingView: View {
     @State private var wakeDate: Date = Self.dateForMinute(AppPreferences.shared.wakeMinuteOfDay)
     @State private var sleepDate: Date = Self.dateForMinute(AppPreferences.shared.sleepMinuteOfDay)
     @State private var importsCalendar = false
-    @State private var alertsEnabled = false
     /// The system said no: the switch goes back off and the footer says where to change that.
     @State private var calendarWasDenied = false
-    @State private var alertsWereDenied = false
     /// How far the sample day has run: 0 in the morning, 1 at rest. It runs once, on arrival.
     @State private var dayElapsed: Double = 0
     /// How far down the page the welcome sits.
@@ -92,8 +90,7 @@ struct OnboardingView: View {
                         elapsed: dayElapsed,
                         wakeMinute: wakeMinute,
                         sleepMinute: sleepMinute,
-                        showsCalendarEvent: importsCalendar,
-                        showsAlerts: alertsEnabled
+                        showsCalendarEvent: importsCalendar
                     )
                     .listRowInsets(EdgeInsets(top: step == .welcome ? welcomeInset : 4, leading: 0, bottom: 12, trailing: 0))
 
@@ -245,26 +242,6 @@ struct OnboardingView: View {
             Text(calendarWasDenied
                 ? "Access is off. You can turn it on for this app in the Settings app."
                 : "Your events and reminders appear beside your tasks. They are only read; your calendars are never changed.")
-        }
-
-        Section {
-            Toggle("Alerts When Tasks Start and End", isOn: $alertsEnabled)
-                .onChange(of: alertsEnabled) { _, isOn in
-                    guard isOn else { return }
-                    alertsWereDenied = false
-                    Task {
-                        if isRehearsal ? true : await NotificationScheduler.shared.requestAuthorization() {
-                            AudioHapticEngine.shared.playCompletionFeedback()
-                        } else {
-                            alertsWereDenied = true
-                            alertsEnabled = false
-                        }
-                    }
-                }
-        } footer: {
-            Text(alertsWereDenied
-                ? "Notifications are off. You can turn them on for this app in the Settings app."
-                : "A notification when a task begins and when it ends, and a reminder to catch up when four or more are overdue.")
         }
     }
 

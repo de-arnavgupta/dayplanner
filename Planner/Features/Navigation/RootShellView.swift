@@ -164,6 +164,8 @@ struct RootShellView: View {
                 FocusTimerView(task: task, session: session) { focus.isPresented = false }
             }
         }
+        // Once alerts are allowed, the week's are scheduled at once.
+        .onChange(of: NotificationScheduler.shared.authorizationStatus) { _, _ in scheduleSync() }
         // A session whose task is gone (deleted, or Undo took it away) ends with it, and so does
         // one found at launch for a task that is no longer there.
         .onChange(of: allTasks.map(\.id), initial: true) { _, ids in

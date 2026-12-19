@@ -866,6 +866,8 @@ struct TaskEditorSheet: View {
         AudioHapticEngine.shared.playCompletionFeedback()
         onSaved?(targetDayKey)
         dismiss()
+        // The first task with an alert is when permission to send one is asked (MED-2.2).
+        Task { await NotificationScheduler.shared.requestAuthorizationIfNeeded(for: task) }
     }
 
     private func loadNestCandidates(for task: PlannerTask) {

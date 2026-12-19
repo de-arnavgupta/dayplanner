@@ -18,13 +18,30 @@ final class NotificationScheduler {
 
     func requestAuthorization() async -> Bool {
         do {
-            let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+            // No badge: the app has no count worth a red dot (section 7.14).
+            let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
             await refreshAuthorizationStatus()
             return granted
         } catch {
             await refreshAuthorizationStatus()
             return false
         }
+    }
+
+    /// Permission is asked the first time a task with an alert is saved, when the reason is plain,
+    /// not during setup (MED-2.2). Never asked again once answered.
+    func requestAuthorizationIfNeeded(for task: PlannerTask) async {
+        let wantsAlert = task.isAllDay
+            ? task.allDayAlertOn
+            : task.startMinuteOfDay != nil && (!task.alertOffsets.isEmpty || task.alertAtEnd)
+        guard wantsAlert, !task.isBookendAnchor else { return }
+        await refreshAuthorizationStatus()
+        guard authorizationStatus == .notDetermined else { return }
+        #if DEBUG
+        // A sample day or a setup rehearsal never asks.
+        guard !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-demo") }) else { return }
+        #endif
+        _ = await requestAuthorization()
     }
 
     func syncNotifications(
@@ -38,7 +55,11 @@ final class NotificationScheduler {
         guard authorizationStatus == .authorized || authorizationStatus == .provisional else { return }
 
         let center = UNUserNotificationCenter.current()
-        center.removeAllPendingNotificationRequests()
+        // Everything is rebuilt from the tasks, except an alert snoozed with In 10 Minutes.
+        let pending = await center.pendingNotificationRequests()
+        center.removePendingNotificationRequests(
+            withIdentifiers: pending.map(\.identifier).filter { !$0.hasPrefix(TaskAlertActions.snoozePrefix) }
+        )
 
         let now = Date()
         for alert in Self.taskAlerts(for: tasks, now: now, fallbackWake: AppPreferences.shared.wakeMinuteOfDay) {
@@ -46,6 +67,10 @@ final class NotificationScheduler {
             content.title = alert.title
             content.body = alert.body
             content.sound = .default
+            content.categoryIdentifier = alert.category
+            // One stack per day on the Lock Screen.
+            content.threadIdentifier = alert.dayKey
+            content.userInfo = alert.userInfo
             // Time Sensitive only for a task starting now; the rest may wait for a Focus to end (B18).
             content.interruptionLevel = alert.isStart ? .timeSensitive : .active
             let trigger = UNCalendarNotificationTrigger(dateMatching: alert.when, repeats: false)
@@ -53,15 +78,15 @@ final class NotificationScheduler {
         }
 
         if morningPlanningEnabled {
-            var comps = DateComponents()
-            comps.hour = morningHour
-            comps.minute = morningMinute
-            let content = UNMutableNotificationContent()
-            content.title = "Plan today"
-            content.body = "Open Today to give your tasks a time."
-            content.sound = .default
-            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
-            try? await center.add(UNNotificationRequest(identifier: "planner-morning-planning", content: content, trigger: trigger))
+            for morning in Self.morningReminders(for: tasks, now: now, fallbackWake: AppPreferences.shared.wakeMinuteOfDay) {
+                let content = UNMutableNotificationContent()
+                content.title = morning.title
+                content.body = morning.body
+                content.sound = .default
+                content.threadIdentifier = morning.dayKey
+                let trigger = UNCalendarNotificationTrigger(dateMatching: morning.when, repeats: false)
+                try? await center.add(UNNotificationRequest(identifier: morning.id, content: content, trigger: trigger))
+            }
         }
 
         if overdueNudgeEnabled,
@@ -70,6 +95,7 @@ final class NotificationScheduler {
             content.title = reminder.title
             content.body = "Open Today to move them or tick them off."
             content.sound = .default
+            content.threadIdentifier = reminder.dayKey
             let trigger = UNCalendarNotificationTrigger(dateMatching: reminder.when, repeats: false)
             try? await center.add(UNNotificationRequest(identifier: "planner-unfinished-\(reminder.dayKey)", content: content, trigger: trigger))
         }
@@ -85,6 +111,16 @@ final class NotificationScheduler {
         let body: String
         /// The alert at the task's start, the only one marked Time Sensitive.
         let isStart: Bool
+        /// The task it is about; none for tasks starting together, shown as one.
+        var taskID: UUID? = nil
+        var dayKey: String = ""
+        /// Which buttons it offers (`TaskAlertActions`).
+        var category: String = TaskAlertActions.startCategory
+
+        var userInfo: [String: String] {
+            guard let taskID else { return ["dayKey": dayKey] }
+            return ["taskID": taskID.uuidString, "dayKey": dayKey]
+        }
     }
 
     /// The task alerts still ahead over the next `days` days, soonest days first, at most `limit`
@@ -127,9 +163,14 @@ final class NotificationScheduler {
                     when: comps,
                     title: task.title,
                     body: "Today, all day",
-                    isStart: false
+                    isStart: false,
+                    taskID: task.id,
+                    dayKey: dayKey,
+                    category: TaskAlertActions.allDayCategory
                 ))
             }
+
+            var dayAlerts: [TaskAlert] = []
 
             for block in dayBlocks where !block.isCompleted && !block.isBookendAnchor && !block.isExternal {
                 let matchingTask = tasks.first { $0.id == block.taskID }
@@ -138,7 +179,7 @@ final class NotificationScheduler {
                     offsets.append(block.durationMinutes)
                 }
 
-                for offset in Set(offsets).sorted() where alerts.count < limit {
+                for offset in Set(offsets).sorted() {
                     let triggerMinute = block.startMinute + offset
                     guard triggerMinute >= 0 && triggerMinute < 1440 else { continue }
                     if dayOffset == 0 && triggerMinute <= currentMinute { continue }
@@ -149,19 +190,113 @@ final class NotificationScheduler {
                     comps.second = 0
 
                     let isEnd = offset == block.durationMinutes && offset != 0
-                    alerts.append(TaskAlert(
+                    let body: String
+                    if isEnd {
+                        body = "Open Today to tick it off or move it."
+                    } else if offset == 0 {
+                        body = Self.startBody(for: block, among: dayBlocks)
+                    } else {
+                        body = "Starts in \(abs(offset)) min"
+                    }
+                    dayAlerts.append(TaskAlert(
                         id: "task-\(block.taskID.uuidString)-\(dayKey)-\(offset)",
                         when: comps,
                         title: isEnd ? "Time's up: \(block.title)" : block.title,
-                        body: isEnd
-                            ? "Open Today to tick it off or move it."
-                            : (offset == 0 ? "Starts now, for \(DayKeyFormatter.formatDuration(minutes: block.durationMinutes))" : "Starts in \(abs(offset)) min"),
-                        isStart: offset == 0
+                        body: body,
+                        isStart: offset == 0,
+                        taskID: block.taskID,
+                        dayKey: dayKey,
+                        category: isEnd ? TaskAlertActions.endCategory : TaskAlertActions.startCategory
                     ))
                 }
             }
+
+            for alert in Self.groupedStarts(dayAlerts, dayKey: dayKey) where alerts.count < limit {
+                alerts.append(alert)
+            }
         }
         return alerts
+    }
+
+    /// "17:00 to 18:30. Next: Gym at 19:00." The next is the next task that day still to start.
+    static func startBody(for block: TimelineRenderBlock, among dayBlocks: [TimelineRenderBlock]) -> String {
+        let span = "\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute)) to \(DayKeyFormatter.formatTime(minuteOfDay: (block.startMinute + block.durationMinutes) % 1440))"
+        let next = dayBlocks
+            .filter { $0.startMinute > block.startMinute && !$0.isBookendAnchor && !$0.isCompleted && $0.taskID != block.taskID }
+            .min { $0.startMinute < $1.startMinute }
+        guard let next else { return "\(span)." }
+        return "\(span). Next: \(next.title) at \(DayKeyFormatter.formatTime(minuteOfDay: next.startMinute))."
+    }
+
+    /// Tasks starting in the same minute arrive as one alert, which opens Today (section 7.14).
+    static func groupedStarts(_ alerts: [TaskAlert], dayKey: String) -> [TaskAlert] {
+        var result: [TaskAlert] = []
+        var starts: [String: [TaskAlert]] = [:]
+        func key(_ alert: TaskAlert) -> String { "\(alert.when.hour ?? 0):\(alert.when.minute ?? 0)" }
+        for alert in alerts where alert.isStart { starts[key(alert), default: []].append(alert) }
+        var done: Set<String> = []
+        for alert in alerts {
+            guard alert.isStart, let group = starts[key(alert)], group.count > 1 else {
+                result.append(alert)
+                continue
+            }
+            guard done.insert(key(alert)).inserted else { continue }
+            let titles = group.map(\.title)
+            result.append(TaskAlert(
+                id: "group-\(dayKey)-\(key(alert))",
+                when: alert.when,
+                title: ListFormatter.localizedString(byJoining: titles),
+                body: titles.count == 2 ? "Both start now." : "All \(titles.count) start now.",
+                isStart: true,
+                taskID: nil,
+                dayKey: dayKey,
+                category: TaskAlertActions.groupCategory
+            ))
+        }
+        return result
+    }
+
+    /// "Plan your day" at each day's Wake Up for the week ahead, with what that day holds.
+    static func morningReminders(
+        for tasks: [PlannerTask],
+        now: Date,
+        days: Int = 7,
+        fallbackWake: Int,
+        calendar: Calendar = .current
+    ) -> [TaskAlert] {
+        let currentMinute = DayKeyFormatter.minuteOfDay(from: now, calendar: calendar)
+        var reminders: [TaskAlert] = []
+        for dayOffset in 0..<days {
+            guard let date = calendar.date(byAdding: .day, value: dayOffset, to: now) else { continue }
+            let dayKey = DayKeyFormatter.string(from: date, calendar: calendar)
+            let blocks = TimelineLayoutEngine.dayBlocks(from: tasks, on: date, calendar: calendar)
+            let wake = SpatialDragCoordinator.dayWindow(
+                in: TimelineLayoutEngine.buildSlots(blocks: blocks, includeGaps: false),
+                draggedTaskID: nil,
+                fallbackWake: fallbackWake,
+                fallbackSleep: 1440
+            ).wake
+            if dayOffset == 0 && wake <= currentMinute { continue }
+            let timed = blocks.filter { !$0.isBookendAnchor && !$0.isCompleted }.count
+            let allDay = tasks.filter {
+                $0.isAllDay && !$0.isBookendAnchor && $0.occurs(on: date, calendar: calendar) && !$0.isCompleted(on: dayKey)
+            }.count
+            let count = timed + allDay
+            var comps = calendar.dateComponents([.year, .month, .day], from: date)
+            comps.hour = wake / 60
+            comps.minute = wake % 60
+            comps.second = 0
+            reminders.append(TaskAlert(
+                id: "planner-morning-\(dayKey)",
+                when: comps,
+                title: "Plan your day",
+                body: count == 0 ? "Nothing planned yet." : count == 1 ? "You have 1 task today." : "You have \(count) tasks today.",
+                isStart: false,
+                dayKey: dayKey,
+                category: ""
+            ))
+        }
+        return reminders
     }
 
     /// One reminder an hour before today's Bedtime about the tasks from today that will be over and

@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UserNotifications
 import TipKit
 
 @main
@@ -39,6 +40,12 @@ struct PlannerApp: App {
             }
             #endif
             self.sharedModelContainer = container
+            // Alerts' buttons (Done, In 10 Minutes, Start Focus) act on the saved tasks, even with
+            // the app in the background. Set before launch finishes, so a tap that opened the app
+            // is answered.
+            TaskAlertActions.register()
+            TaskAlertResponder.shared.container = container
+            UNUserNotificationCenter.current().delegate = TaskAlertResponder.shared
             // The Live Activity's Pause and Done act on the session and the saved tasks.
             FocusActivityBridge.handler = { command in
                 FocusSessionStore.shared.perform(command, in: container.mainContext)
