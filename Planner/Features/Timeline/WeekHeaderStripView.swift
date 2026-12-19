@@ -45,9 +45,18 @@ struct WeekHeaderStripView: View {
         .onChange(of: selectedDate) { _, newDate in syncWeekOffset(to: newDate) }
     }
 
+    /// The strip follows the day. Into the next or the previous week it slides, as the day page
+    /// does; further, it is there at once.
     private func syncWeekOffset(to date: Date) {
         let offset = weekOffset(for: date)
-        if offset != weekOffset { weekOffset = offset }
+        guard offset != weekOffset else { return }
+        if let current = weekOffset, abs(current - offset) == 1 {
+            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { weekOffset = offset }
+        } else {
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { weekOffset = offset }
+        }
     }
 
     /// How many weeks the week holding `date` is from this week.

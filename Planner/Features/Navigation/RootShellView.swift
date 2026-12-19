@@ -846,7 +846,11 @@ struct RootShellView: View {
             set: { offset in
                 let day = Self.day(atPage: offset)
                 dateTransitionForward = day >= selectedDate
-                selectedDate = day
+                // With the page, not after it: the title, the strip's circle and the counts move
+                // in the same motion as the day sliding in.
+                PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+                    selectedDate = day
+                }
             }
         )
     }
@@ -893,13 +897,19 @@ struct RootShellView: View {
                 // The day view says which day in words, with its date beneath. Week and month
                 // say the month, with the year beside it in the quieter ink.
                 if perspective == .daily {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(dayTitle)
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(PlannerTheme.inkPrimary)
-                        Text(daySubtitle)
-                            .font(.caption)
-                            .foregroundStyle(PlannerTheme.inkSecondary)
+                    // The title is swapped as the system swaps a changing title: the old one
+                    // blurs away as the new one sharpens in. With Reduce Motion, it fades.
+                    ZStack(alignment: .leading) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(dayTitle)
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(PlannerTheme.inkPrimary)
+                            Text(daySubtitle)
+                                .font(.caption)
+                                .foregroundStyle(PlannerTheme.inkSecondary)
+                        }
+                        .id(DayKeyFormatter.string(from: selectedDate))
+                        .transition(reduceMotion ? AnyTransition.opacity : AnyTransition(.blurReplace))
                     }
                     .lineLimit(1)
                     // A toolbar title gets only the leftover width and would truncate to "…".
