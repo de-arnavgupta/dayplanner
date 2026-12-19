@@ -23,15 +23,16 @@ final class AudioHapticEngine {
     private let selectionGenerator = UISelectionFeedbackGenerator()
     private let notificationGenerator = UINotificationFeedbackGenerator()
 
-    private var audioEngine: AVAudioEngine?
-    private var playerNode: AVAudioPlayerNode?
-    private var completionBuffer: AVAudioPCMBuffer?
-    private var focusBellBuffer: AVAudioPCMBuffer?
+    /// The chimes are made and played off the main thread: starting the audio engine the first
+    /// time takes a quarter of a second, which froze the screen on the first chime (19 Dec 2026).
+    private let chimes = ChimePlayer()
 
     private init() {
         self.soundEffectsEnabled = UserDefaults.standard.object(forKey: "soundEffectsEnabled") as? Bool ?? true
         self.hapticsEnabled = UserDefaults.standard.object(forKey: "hapticsEnabled") as? Bool ?? true
         prepareHaptics()
+        // Ready before the first chime, without the main thread waiting for it.
+        if soundEffectsEnabled { chimes.warmUp() }
     }
 
     func prepareHaptics() {
@@ -47,7 +48,7 @@ final class AudioHapticEngine {
             notificationGenerator.prepare()
         }
         if soundEffectsEnabled {
-            playBuffer(completionBuffer ?? makeChimeBuffer(frequencies: [783.99, 1046.50], duration: 0.22, isCompletion: true))
+            chimes.play(.completion)
         }
     }
 
@@ -57,7 +58,7 @@ final class AudioHapticEngine {
             lightImpact.prepare()
         }
         if soundEffectsEnabled {
-            playBuffer(makeChimeBuffer(frequencies: [987.77], duration: 0.11, isCompletion: true))
+            chimes.play(.step)
         }
     }
 
@@ -103,12 +104,44 @@ final class AudioHapticEngine {
             notificationGenerator.notificationOccurred(.success)
         }
         if soundEffectsEnabled {
-            playBuffer(focusBellBuffer ?? makeChimeBuffer(frequencies: [523.25, 659.25, 783.99], duration: 0.45, isCompletion: false))
+            chimes.play(.focusBell)
+        }
+    }
+}
+
+/// Makes and plays the app's chimes on its own queue, so nothing about sound ever waits on the
+/// main thread: the audio session, the engine and each chime's samples are all made there.
+private nonisolated final class ChimePlayer: @unchecked Sendable {
+    enum Chime {
+        case completion, step, focusBell
+    }
+
+    private let queue = DispatchQueue(label: "planner.chimes", qos: .userInitiated)
+    // Touched only on `queue`.
+    private var engine: AVAudioEngine?
+    private var node: AVAudioPlayerNode?
+    private var buffers: [Chime: AVAudioPCMBuffer] = [:]
+
+    func warmUp() {
+        queue.async { self.setUpIfNeeded() }
+    }
+
+    func play(_ chime: Chime) {
+        queue.async {
+            self.setUpIfNeeded()
+            guard let engine = self.engine, let node = self.node, let buffer = self.buffer(for: chime) else { return }
+            if !engine.isRunning {
+                try? engine.start()
+            }
+            node.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
+            if !node.isPlaying {
+                node.play()
+            }
         }
     }
 
-    private func setupAudioGraphIfNeeded() {
-        guard audioEngine == nil else { return }
+    private func setUpIfNeeded() {
+        guard engine == nil else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.ambient, options: [.mixWithOthers])
@@ -122,28 +155,25 @@ final class AudioHapticEngine {
             engine.connect(node, to: engine.mainMixerNode, format: format)
             try engine.start()
 
-            self.audioEngine = engine
-            self.playerNode = node
-            self.completionBuffer = makeChimeBuffer(frequencies: [783.99, 1046.50], duration: 0.22, isCompletion: true)
-            self.focusBellBuffer = makeChimeBuffer(frequencies: [523.25, 659.25, 783.99], duration: 0.45, isCompletion: false)
+            self.engine = engine
+            self.node = node
         } catch {
             // Audio fails gracefully in restricted simulator/background contexts.
         }
     }
 
-    private func playBuffer(_ buffer: AVAudioPCMBuffer?) {
-        setupAudioGraphIfNeeded()
-        guard let engine = audioEngine, let node = playerNode, let buffer else { return }
-        if !engine.isRunning {
-            try? engine.start()
+    private func buffer(for chime: Chime) -> AVAudioPCMBuffer? {
+        if let made = buffers[chime] { return made }
+        let made: AVAudioPCMBuffer? = switch chime {
+        case .completion: Self.makeChimeBuffer(frequencies: [783.99, 1046.50], duration: 0.22, isCompletion: true)
+        case .step: Self.makeChimeBuffer(frequencies: [987.77], duration: 0.11, isCompletion: true)
+        case .focusBell: Self.makeChimeBuffer(frequencies: [523.25, 659.25, 783.99], duration: 0.45, isCompletion: false)
         }
-        node.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
-        if !node.isPlaying {
-            node.play()
-        }
+        buffers[chime] = made
+        return made
     }
 
-    private func makeChimeBuffer(frequencies: [Double], duration: Double, isCompletion: Bool) -> AVAudioPCMBuffer? {
+    private static func makeChimeBuffer(frequencies: [Double], duration: Double, isCompletion: Bool) -> AVAudioPCMBuffer? {
         let sampleRate = 44100.0
         guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return nil }
         let frameCount = AVAudioFrameCount(sampleRate * duration)

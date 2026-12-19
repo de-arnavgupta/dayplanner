@@ -21,6 +21,19 @@ struct OnboardingDayPreview: View, Animatable {
     var showsCalendarEvent = false
     /// The sample tasks, until setup ends.
     var showsSamples = true
+    /// What is really on today: events copied from Calendar once it is on, and the task named in
+    /// the guide. Drawn as they are, beside the sample tasks and after them.
+    var real: [Item] = []
+
+    struct Item: Equatable {
+        let id: String
+        let title: String
+        let symbol: String
+        let colorToken: String
+        let start: Int
+        let length: Int
+        let isEvent: Bool
+    }
 
     var animatableData: Double {
         get { elapsed }
@@ -56,6 +69,10 @@ struct OnboardingDayPreview: View, Animatable {
             Sample(id: "gym", title: "Gym", symbol: "dumbbell.fill", category: .health, start: now + 300, length: 60)
         ]
         .filter { $0.start >= 0 && $0.start + $0.length <= 1440 }
+        // A sample steps aside where something real is on the day, so the two never stack.
+        .filter { sample in
+            !real.contains { $0.start < sample.start + sample.length && sample.start < $0.start + $0.length }
+        }
     }
 
     /// Where the day has got to: from just before the first sample task to now.
@@ -112,8 +129,25 @@ struct OnboardingDayPreview: View, Animatable {
 
     /// A calendar event, once the calendar is connected: a fixed pill like the real ones, in the
     /// afternoon or evening after the sample call.
+    private var realPills: [DayDialPill] {
+        real.map { item in
+            let style = TaskColorStyle(token: item.colorToken)
+            return DayDialPill(
+                id: "real-\(item.id)",
+                startMinute: item.start,
+                endMinute: min(1440, item.start + max(1, item.length)),
+                color: style.badgeColor,
+                onColor: style.onBadgeColor(colorScheme: colorScheme),
+                symbol: item.symbol,
+                state: state(start: item.start, length: max(1, item.length)),
+                isFixed: true
+            )
+        }
+    }
+
+    /// A sample event, while Calendar is on but has nothing for today.
     private var event: [DayDialPill] {
-        guard showsCalendarEvent, showsSamples else { return [] }
+        guard showsCalendarEvent, showsSamples, !real.contains(where: \.isEvent) else { return [] }
         let start = min(1440 - 90, nowMinute / 5 * 5 + 140)
         let style = TaskColorStyle(token: TaskCategory.productivity.colorToken)
         return [DayDialPill(
@@ -132,9 +166,13 @@ struct OnboardingDayPreview: View, Animatable {
             shownMinute > Double(start(of: sample)) && shownMinute < Double(start(of: sample) + sample.length)
         }
         let next = byStart.first { Double(start(of: $0)) >= shownMinute }
+        // Once the samples have gone, the middle speaks of what is really on today.
+        let realByStart = showsSamples ? [] : real.sorted { $0.start < $1.start }
+        let realRunning = realByStart.first { Double($0.start) < shownMinute && shownMinute < Double($0.start + $0.length) }
+        let realNext = realByStart.first { Double($0.start) >= shownMinute }
 
         DayDial(
-            pills: bookendPills + taskPills + event,
+            pills: bookendPills + taskPills + realPills + event,
             wakeMinute: wakeMinute,
             sleepMinute: sleepMinute,
             diameter: 320,
@@ -143,13 +181,16 @@ struct OnboardingDayPreview: View, Animatable {
             let moving = move.flatMap { move in shown.first { $0.id == move.id } }
 
             VStack(spacing: 2) {
-                Text(moving != nil ? "Move to" : running != nil ? "Now" : next != nil ? "Next" : "Nothing planned")
+                Text(moving != nil ? "Move to"
+                     : running != nil || realRunning != nil ? "Now"
+                     : next != nil || realNext != nil ? "Next"
+                     : "Nothing planned")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(PlannerTheme.inkSecondary)
                     .contentTransition(.opacity)
 
-                if let named = moving ?? running ?? next {
-                    Text(named.title)
+                if let title = (moving ?? running ?? next)?.title ?? (realRunning ?? realNext)?.title {
+                    Text(title)
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
@@ -164,6 +205,10 @@ struct OnboardingDayPreview: View, Animatable {
                         Text("until \(DayKeyFormatter.formatTime(minuteOfDay: (start(of: running) + running.length) % 1440))")
                     } else if let next {
                         Text("at \(DayKeyFormatter.formatTime(minuteOfDay: start(of: next) % 1440))")
+                    } else if let realRunning {
+                        Text("until \(DayKeyFormatter.formatTime(minuteOfDay: (realRunning.start + realRunning.length) % 1440))")
+                    } else if let realNext {
+                        Text("at \(DayKeyFormatter.formatTime(minuteOfDay: realNext.start))")
                     }
                 }
                 .font(.subheadline)
@@ -176,6 +221,7 @@ struct OnboardingDayPreview: View, Animatable {
         }
         .frame(maxWidth: .infinity)
         .animation(reduceMotion ? nil : .smooth, value: showsCalendarEvent)
+        .animation(reduceMotion ? nil : .smooth, value: real)
         .animation(reduceMotion ? nil : .smooth(duration: 0.6), value: showsSamples)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityWords(running: running, next: next))
@@ -183,7 +229,10 @@ struct OnboardingDayPreview: View, Animatable {
 
     private func accessibilityWords(running: Sample?, next: Sample?) -> String {
         let awake = "Awake from \(DayKeyFormatter.formatTime(minuteOfDay: wakeMinute)) to \(DayKeyFormatter.formatTime(minuteOfDay: sleepMinute % 1440))."
-        guard showsSamples else { return "Your day on a 24-hour circle. \(awake) Nothing planned yet." }
+        guard showsSamples else {
+            let titles = real.sorted { $0.start < $1.start }.map(\.title)
+            return "Your day on a 24-hour circle. \(awake) " + (titles.isEmpty ? "Nothing planned yet." : "On it: \(titles.joined(separator: ", ")).")
+        }
         var words = "A sample day on a 24-hour circle. \(awake)"
         if let running { words += " \(running.title) is under way now." }
         if let next { words += " \(next.title) is next." }

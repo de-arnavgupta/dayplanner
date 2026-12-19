@@ -34,6 +34,7 @@ struct PlannerApp: App {
         self.isDemoTimeline = demo
         // Made-up tasks never reach the real Calendar.
         EventKitImporter.writesToCalendar = !(demo || rehearsal)
+        EventKitImporter.readsCalendar = !rehearsal
 
         do {
             let container = try ModelContainerFactory.makeModelContainer(inMemory: demo || rehearsal)

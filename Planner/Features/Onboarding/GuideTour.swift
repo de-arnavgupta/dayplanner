@@ -5,12 +5,16 @@ import SwiftUI
 /// where the next page needs it.
 ///
 /// Each page shows its move once, then hands it over; the person makes the move on a made-up day,
-/// and the next page opens when they have. Nothing here touches their own tasks.
+/// and the next page opens when they have. Only the Add page's task can reach their own day, and
+/// only at first launch (`keepsAddedTask`).
 struct GuideTour: View {
     /// What the last page's button says: Start Planning in setup, Done when replayed from Settings.
     var finishTitle = "Start Planning"
     /// What the button that leaves early says.
     var leaveTitle = "Skip"
+    /// At first launch the task made on the Add page is real, on today; replayed from Settings it
+    /// is practice, made in a throwaway store and never saved (user's choice, 19 Dec 2026).
+    var keepsAddedTask = false
     /// Called at the end, or when the person leaves early.
     var onFinish: () -> Void
 
@@ -21,11 +25,13 @@ struct GuideTour: View {
     init(
         finishTitle: String = "Start Planning",
         leaveTitle: String = "Skip",
+        keepsAddedTask: Bool = false,
         startingAt first: GuidePage = .hello,
         onFinish: @escaping () -> Void
     ) {
         self.finishTitle = finishTitle
         self.leaveTitle = leaveTitle
+        self.keepsAddedTask = keepsAddedTask
         self.onFinish = onFinish
         _page = State(initialValue: first)
     }
@@ -93,7 +99,10 @@ struct GuideTour: View {
         .environment(director)
         // A page's hint holds on to the page; let both go with the tour.
         .onDisappear { director.stopHints() }
-        .onAppear { director.reduceMotion = reduceMotion }
+        .onAppear {
+            director.reduceMotion = reduceMotion
+            director.keepsAddedTask = keepsAddedTask
+        }
         .onChange(of: reduceMotion) { director.reduceMotion = reduceMotion }
     }
 
@@ -179,6 +188,8 @@ final class GuideDirector {
     var carried: GuideBuddy.Carried?
     var height: CGFloat = 46
     var isShown = false
+    /// Whether the Add page's task is saved to the person's day (first launch) or is practice.
+    var keepsAddedTask = false
     /// Where the stage is on screen, to turn a finger's place on screen into a place on it.
     var stageOrigin: CGPoint = .zero
     var reduceMotion = false

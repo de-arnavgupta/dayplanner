@@ -12,6 +12,9 @@ final class EventKitImporter {
     /// Off when the app runs on made-up tasks (the demo launches), so they never reach the real
     /// Calendar. Reading still works.
     static var writesToCalendar = true
+    /// Off in the setup rehearsal, which shows made-up events instead: its screens never carry
+    /// the real calendar's events.
+    static var readsCalendar = true
     var hasCalendarAccess = false
     var hasRemindersAccess = false
 
@@ -53,7 +56,7 @@ final class EventKitImporter {
     private var isImporting = false
 
     func importUpcomingItems(into context: ModelContext, importCalendars: Bool, importReminders: Bool) async {
-        guard !isImporting else { return }
+        guard Self.readsCalendar, !isImporting else { return }
         isImporting = true
         defer { isImporting = false }
         refreshPermissions()

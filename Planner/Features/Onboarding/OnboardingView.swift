@@ -11,6 +11,9 @@ import SwiftUI
 struct OnboardingView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Everything stored, for what is really on today: events copied in from Calendar once it is
+    /// switched on, and the task named in the guide.
+    @Query private var stored: [PlannerTask]
 
     private enum Step: Int, CaseIterable {
         case welcome, day, connect
@@ -79,7 +82,7 @@ struct OnboardingView: View {
     var body: some View {
         Group {
             if showsTour {
-                GuideTour(onFinish: completeOnboarding)
+                GuideTour(keepsAddedTask: true, onFinish: completeOnboarding)
                     .transition(.opacity)
             } else {
                 setup
@@ -102,7 +105,8 @@ struct OnboardingView: View {
                         sleepMinute: sleepMinute,
                         nowMinute: nowMinute,
                         showsCalendarEvent: importsCalendar,
-                        showsSamples: !isFinishing
+                        showsSamples: !isFinishing,
+                        real: todaysItems
                     )
                     .listRowInsets(EdgeInsets(top: step == .welcome || isFinishing ? welcomeInset : 4, leading: 0, bottom: 12, trailing: 0))
 
@@ -202,7 +206,7 @@ struct OnboardingView: View {
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text(isFinishing ? "Wake Up and Bedtime are in place. The rest is yours to add." : step.message)
+            Text(isFinishing ? readyWords : step.message)
                 .font(.body)
                 .foregroundStyle(PlannerTheme.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -212,6 +216,36 @@ struct OnboardingView: View {
         .transition(.opacity)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+
+    /// Timed tasks and events on today, as the circle draws them.
+    private var todaysItems: [OnboardingDayPreview.Item] {
+        let todayKey = DayKeyFormatter.string(from: Date())
+        return stored
+            .filter { $0.dayKey == todayKey && !$0.isBookendAnchor && !$0.isHiddenLocally && !$0.isAllDay && $0.startMinuteOfDay != nil }
+            .map {
+                OnboardingDayPreview.Item(
+                    id: $0.id.uuidString, title: $0.title, symbol: $0.iconName, colorToken: $0.colorToken,
+                    start: $0.startMinuteOfDay ?? 0, length: $0.durationMinutes,
+                    isEvent: $0.externalSource == .appleCalendar
+                )
+            }
+    }
+
+    /// What the last screen says is on the day it opens on.
+    private var readyWords: String {
+        let items = todaysItems
+        let events = items.filter(\.isEvent).count
+        let tasks = items.count - events
+        var parts = ["Wake Up", "Bedtime"]
+        if tasks > 0 { parts.append(tasks == 1 ? "your first task" : "\(tasks) tasks") }
+        if events > 0 { parts.append(events == 1 ? "1 event from Calendar" : "\(events) events from Calendar") }
+        if parts.count == 2 {
+            return importsCalendar
+                ? "Wake Up and Bedtime are in place. Calendar has nothing else for today; the rest is yours to add."
+                : "Wake Up and Bedtime are in place. The rest is yours to add."
+        }
+        return "\(parts.dropLast().joined(separator: ", ")) and \(parts.last ?? "") are on it."
     }
 
     // MARK: Steps
@@ -250,6 +284,7 @@ struct OnboardingView: View {
                         preferences.importCalendarsEnabled = allowed
                         if allowed {
                             AudioHapticEngine.shared.playCompletionFeedback()
+                            await copyInToday()
                         } else {
                             calendarWasDenied = true
                             importsCalendar = false
@@ -287,6 +322,29 @@ struct OnboardingView: View {
             Text(remindersWasDenied
                 ? "Reminders access is off for this app."
                 : "Your reminders are copied in as tasks; ones without a date wait in the Inbox.")
+        }
+    }
+
+    /// Copies Calendar in at once, so today's events are on the circle before setup ends. The
+    /// rehearsal shows made-up events instead, and never reads the real calendar.
+    private func copyInToday() async {
+        if isRehearsal {
+            let todayKey = DayKeyFormatter.string(from: Date())
+            guard !stored.contains(where: { $0.externalIdentifier?.hasPrefix("demo-setup-") == true }) else { return }
+            let now = min(1440 - 240, nowMinute / 5 * 5)
+            for (index, (title, icon, start, length)) in [("Team call", "phone.fill", now + 75, 30), ("Dinner with Sam", "fork.knife", now + 150, 90)].enumerated() {
+                modelContext.insert(PlannerTask(
+                    title: title, iconName: icon, dayKey: todayKey, startMinuteOfDay: start, durationMinutes: length,
+                    externalSource: .appleCalendar, externalIdentifier: "demo-setup-\(index)"
+                ))
+            }
+            try? modelContext.save()
+        } else {
+            await EventKitImporter.shared.importUpcomingItems(
+                into: modelContext,
+                importCalendars: true,
+                importReminders: preferences.importRemindersEnabled
+            )
         }
     }
 

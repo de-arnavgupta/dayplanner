@@ -1,8 +1,10 @@
+import SwiftData
 import SwiftUI
 
 // The tour's pages. Each shows its move once with the guide, then hands it over: the person
 // makes the move on a made-up day, and the guide cheers when they have. The day is three made-up
-// pills held in the page; nothing touches the person's own tasks.
+// pills held in the page. Only the task named on the Add page can reach the person's own day, and
+// only at first launch.
 
 /// The made-up day every page is drawn on.
 enum GuideSample {
@@ -572,11 +574,24 @@ struct GuideCarryPage: View {
 
 // MARK: - Add with the +
 
+/// The + is dragged onto the circle, and the real add sheet opens at that time to name the task.
+/// At first launch the task is saved to today; replayed from Settings it is made in a throwaway
+/// store and shown on the practice circle only.
 struct GuideAddPage: View {
     @Environment(GuideDirector.self) private var director
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.modelContext) private var modelContext
 
+    /// The add sheet, while it is open.
+    @State private var adding: TaskEditorPresentation?
+    /// When the sheet opened: the task made since then is the one named in it.
+    @State private var openedAt = Date()
+    /// Where a replay's practice task is made, thrown away with the page.
+    @State private var practice: ModelContainer?
+    /// The task named in the sheet, on the circle, and its name.
+    @State private var named: DayDialPill?
+    @State private var namedTitle: String?
     @State private var dial: GuideDialSpot?
     @State private var plusFrame: CGRect = .zero
     @State private var pageFrame: CGRect = .zero
@@ -598,7 +613,11 @@ struct GuideAddPage: View {
 
     private var pills: [DayDialPill] {
         var pills = [GuideSample.breakfast(colorScheme), GuideSample.walk(colorScheme), GuideSample.reading(colorScheme)]
-        if let added {
+        if let named {
+            // A made-up task steps aside where the named one sits, so the two never stack.
+            pills.removeAll { $0.startMinute < named.endMinute && named.startMinute < $0.endMinute }
+            pills.append(named)
+        } else if let added {
             pills.append(GuideSample.pill("new", start: added, length: 15, color: .sage, symbol: "plus", lit: true, colorScheme: colorScheme))
         }
         return pills
@@ -623,6 +642,8 @@ struct GuideAddPage: View {
             ) { _ in
                 if let arrival {
                     GuideSample.center("Add at", minute: arrival.startMinute)
+                } else if let named, let namedTitle {
+                    GuideSample.center(namedTitle, minute: named.startMinute)
                 } else {
                     GuideSample.center(added != nil ? "Added" : "Walk", minute: added ?? GuideSample.walkStart)
                 }
@@ -645,6 +666,85 @@ struct GuideAddPage: View {
         }
         .onStageFrame { pageFrame = $0 }
         .onDisappear { showing?.cancel() }
+        .sheet(item: $adding, onDismiss: sheetClosed) { presentation in
+            Group {
+                if !director.keepsAddedTask, let practice {
+                    TaskSheet(presentation: presentation)
+                        .modelContainer(practice)
+                } else {
+                    TaskSheet(presentation: presentation)
+                }
+            }
+            .plannerSheetTint()
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(28)
+        }
+    }
+
+    /// Opens the add sheet on today, at the time the + was let go at (or the sheet's own choice
+    /// after a tap).
+    private func openSheet(at start: Int?) {
+        if !director.keepsAddedTask, practice == nil {
+            practice = try? ModelContainerFactory.makeModelContainer(inMemory: true)
+        }
+        openedAt = Date()
+        director.caption = "Now name it. Add puts it on the circle."
+        adding = TaskEditorPresentation(
+            prefilledDayKey: DayKeyFormatter.string(from: Date()),
+            prefilledStartMinute: start
+        )
+    }
+
+    /// The sheet has closed: the task named in it joins the circle, or, if none was added, the
+    /// + goes back and the page waits for another try.
+    private func sheetClosed() {
+        let context = director.keepsAddedTask ? modelContext : practice?.mainContext
+        let since = openedAt
+        let made = context.flatMap {
+            try? $0.fetch(FetchDescriptor<PlannerTask>(predicate: #Predicate { $0.createdAt >= since }))
+        }?.max { $0.createdAt < $1.createdAt }
+        guard let made else {
+            withAnimation(PlannerMotion.quick) { added = nil }
+            director.mood = .idle
+            director.caption = "Not added. Drag the + onto the circle again, then name it."
+            director.stirred()
+            return
+        }
+        // No Undo for it: a practice task's would point at nothing, and a first task's would
+        // turn up on the day later, out of the blue.
+        UndoCenter.shared.clear()
+        let title = made.title
+        let start = made.startMinuteOfDay
+        let landing: String
+        if let start, !made.isAllDay, made.dayKey != nil {
+            let style = TaskColorStyle(token: made.colorToken)
+            withAnimation(PlannerMotion.settle) {
+                added = nil
+                namedTitle = title
+                named = DayDialPill(
+                    id: "new",
+                    startMinute: start,
+                    endMinute: min(1440, start + max(5, made.durationMinutes)),
+                    color: style.badgeColor,
+                    onColor: style.onBadgeColor(colorScheme: colorScheme),
+                    symbol: made.iconName,
+                    state: .running(fraction: 1)
+                )
+            }
+            landing = "at \(DayKeyFormatter.formatTime(minuteOfDay: start))"
+        } else {
+            withAnimation(PlannerMotion.quick) { added = nil }
+            landing = made.dayKey == nil ? "in the Inbox" : "for the whole day"
+        }
+        director.caption = director.keepsAddedTask
+            ? "“\(title)” is on your day, \(landing). That’s your first task."
+            : "Added “\(title)” \(landing). This one was practice, so it isn’t kept."
+        director.isDone = true
+        // It cheers where it is, by the +: standing beside the new task would hide it.
+        showing = Task { @MainActor in
+            if plusFrame.width > 0 { await director.leap(to: besidePlus) }
+            await director.cheer()
+        }
     }
 
     /// The + as the Today screen has it, at the top on the right.
@@ -671,9 +771,12 @@ struct GuideAddPage: View {
             .contentShape(.circle)
             .onStageFrame { plusFrame = $0 }
             .onTapGesture {
+                // A tap opens the sheet too, with no time chosen yet.
+                guard named == nil else { return }
                 AudioHapticEngine.shared.playSelectionTick()
-                director.caption = "A tap opens the add sheet, to type a task. Here, drag the + onto the circle."
+                showing?.cancel()
                 director.stirred()
+                openSheet(at: nil)
             }
             .highPriorityGesture(
                 DragGesture(minimumDistance: 10, coordinateSpace: .global)
@@ -712,6 +815,8 @@ struct GuideAddPage: View {
         showing?.cancel()
         director.replay = {
             added = nil
+            named = nil
+            namedTitle = nil
             show()
         }
         director.isDone = false
@@ -760,7 +865,7 @@ struct GuideAddPage: View {
             director.mood = .idle
             await director.leap(to: besidePlus)
             guard !Task.isCancelled else { return }
-            director.caption = "Your turn. Drag the + onto the circle, at the time you want."
+            director.caption = "Your turn. Drag the + onto the circle at the time you want, then name it."
             director.awaitTurn(hint: hint)
         }
     }
@@ -792,7 +897,11 @@ struct GuideAddPage: View {
         if draggedAt == nil {
             showing?.cancel()
             director.stirred(holding: true)
-            withAnimation(PlannerMotion.quick) { added = nil }
+            withAnimation(PlannerMotion.quick) {
+                added = nil
+                named = nil
+                namedTitle = nil
+            }
             director.carried = nil
             director.mood = .watching
             director.caption = "Let go on the circle, at the time you want."
@@ -813,7 +922,7 @@ struct GuideAddPage: View {
     private func dropped() {
         guard draggedAt != nil else { return }
         withAnimation(PlannerMotion.quick) { draggedAt = nil }
-        guard let landing = arrival, let dial else {
+        guard let landing = arrival, dial != nil else {
             director.mood = .idle
             director.caption = "Let go over the circle, to add it there."
             director.stirred()
@@ -823,13 +932,8 @@ struct GuideAddPage: View {
             arrival = nil
             added = landing.startMinute
         }
-        director.caption = "Added at \(DayKeyFormatter.formatTime(minuteOfDay: landing.startMinute)). In the app, the add sheet opens there, to name it."
-        director.isDone = true
-        showing = Task { @MainActor in
-            let degrees = DayDialPill.degrees(atMinute: Double(landing.startMinute + 7), among: pills)
-            await director.leap(to: dial.standing(at: degrees))
-            await director.cheer()
-        }
+        director.mood = .watching
+        openSheet(at: landing.startMinute)
     }
 }
 
