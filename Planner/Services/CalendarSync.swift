@@ -43,7 +43,8 @@ enum CalendarSync {
             let parts = print.components(separatedBy: "\u{1F}")
             return parts.count > 2 ? parts[2] : nil
         }
-        guard let key = task.externalIdentifier, key.count > 10 else { return nil }
+        // Only Calendar's own keys: the demo's made-up events are never taken for deleted ones.
+        guard let key = task.externalIdentifier, key.hasPrefix("cal-"), key.count > 10 else { return nil }
         let suffix = String(key.suffix(10))
         return DayKeyFormatter.date(from: suffix) == nil ? nil : suffix
     }
