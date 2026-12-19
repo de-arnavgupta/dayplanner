@@ -855,6 +855,60 @@ struct PlannerDomainTests {
         #expect(early.first?.dayKey == key && early.first?.body == "You have 4 tasks today.")
     }
 
+    @Test("Siri adds a task where the words say, marks the one under way as done, and says what's now and next")
+    @MainActor
+    func siriAddsMarksAndAnswers() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        let calendar = Calendar.current
+        let now = Date()
+        let today = calendar.startOfDay(for: now)
+        let tomorrowKey = DayKeyFormatter.string(from: calendar.date(byAdding: .day, value: 1, to: today)!)
+
+        // A time: on that day. Siri writes "p.m." and bare hours after "at".
+        let dentist = AddTaskIntent.add("dentist tomorrow at 3 for 30 minutes", in: context, now: now)
+        #expect(dentist.title == "Dentist")
+        #expect(dentist.sentence == "Added Dentist, tomorrow at \(DayKeyFormatter.formatTime(minuteOfDay: 900)), for 30 min.")
+        let spokenPM = AddTaskIntent.add("Call the bank at 4:30 p.m.", in: context, now: now)
+        #expect(spokenPM.title == "Call the bank")
+        // A day alone: all day. Nothing: the Inbox.
+        let plants = AddTaskIntent.add("water plants tomorrow", in: context, now: now)
+        #expect(plants.whereLine == "Tomorrow, all day")
+        let mum = AddTaskIntent.add("call mum", in: context, now: now)
+        #expect(mum.sentence == "Added Call mum to the Inbox.")
+
+        let saved = try context.fetch(FetchDescriptor<PlannerTask>())
+        let dentistTask = try #require(saved.first { $0.title == "Dentist" })
+        #expect(dentistTask.dayKey == tomorrowKey && dentistTask.startMinuteOfDay == 900 && dentistTask.durationMinutes == 30)
+        #expect(saved.first { $0.title == "Call the bank" }?.startMinuteOfDay == 990)
+        #expect(saved.first { $0.title == "Call mum" }?.isInbox == true)
+        #expect(TaskWhen.describe(dentistTask, now: now) == "Tomorrow, \(DayKeyFormatter.formatTime(minuteOfDay: 900))")
+
+        // Nothing under way: said plainly.
+        let nothing = MarkTaskDoneIntent.markDone(nil, in: context, now: now)
+        #expect(nothing == "Nothing is under way right now.")
+
+        // A task under way now: "Mark it done" ticks it.
+        let minute = DayKeyFormatter.minuteOfDay(from: now)
+        let start = min(max(0, minute - 5), 1440 - 30)
+        let key = DayKeyFormatter.string(from: now)
+        let laundry = PlannerTask(title: "Laundry", dayKey: key, startMinuteOfDay: start, durationMinutes: 30)
+        context.insert(laundry)
+        try context.save()
+        let snapshot = DaySnapshot.make(in: context, now: now)
+        #expect(NowAndNextIntent.sentence(for: snapshot, at: now).hasPrefix("Now: Laundry, until "))
+        let done = MarkTaskDoneIntent.markDone(nil, in: context, now: now)
+        // With what comes next: the bank call added above for 16:30 today.
+        #expect(done == "Done: Laundry. Next: Call the bank at \(DayKeyFormatter.formatTime(minuteOfDay: 990)).")
+        #expect(laundry.isCompleted(on: key))
+        // By name, again: already done.
+        let again = MarkTaskDoneIntent.markDone(laundry.id, in: context, now: now)
+        #expect(again == "Laundry was already done.")
+        // Today's list for Siri leaves out what is done, and ends with the Inbox.
+        let names = TaskEntityQuery.today(in: context, now: now).map(\.title)
+        #expect(!names.contains("Laundry") && names.last == "Call mum")
+    }
+
     @Test("Focus is offered only for a task under way or starting within the half hour, and its label follows the timer")
     func focusOnlyWhenItCanStart() {
         // An 18:00-19:00 task.

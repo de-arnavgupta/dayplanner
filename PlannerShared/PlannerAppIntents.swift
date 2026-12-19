@@ -26,9 +26,11 @@ final class PendingIntentActionStore {
 }
 
 struct OpenNewTimelineTaskIntent: AppIntent {
-    static var title: LocalizedStringResource = "Add Task"
+    static var title: LocalizedStringResource = "Open New Task"
     static var description = IntentDescription("Opens the app to add a task to today.")
     static var openAppWhenRun: Bool = true
+    /// Control Center's button. Shortcuts and Siri use Add Task, which takes words (MED-15.1).
+    static var isDiscoverable: Bool = false
 
     @MainActor
     func perform() async throws -> some IntentResult {
@@ -154,46 +156,5 @@ struct ToggleWidgetTaskCompletionIntent: AppIntent {
     private static func todayKey() -> String {
         let comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
         return String(format: "%04d-%02d-%02d", comps.year ?? 2026, comps.month ?? 1, comps.day ?? 1)
-    }
-}
-
-struct PlannerShortcuts: AppShortcutsProvider {
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: ShowTodayScheduleIntent(),
-            phrases: [
-                "Show today's schedule in \(.applicationName)",
-                "What's left today in \(.applicationName)"
-            ],
-            shortTitle: "What's Left Today",
-            systemImageName: "calendar.day.timeline.left"
-        )
-        AppShortcut(
-            intent: OpenNewTimelineTaskIntent(),
-            phrases: [
-                "Add a task in \(.applicationName)",
-                "Plan a task in \(.applicationName)"
-            ],
-            shortTitle: "Add Task",
-            systemImageName: "plus.circle.fill"
-        )
-        AppShortcut(
-            intent: OpenNewInboxTaskIntent(),
-            phrases: [
-                "Add an inbox task in \(.applicationName)",
-                "Capture a task in \(.applicationName)"
-            ],
-            shortTitle: "Add to Inbox",
-            systemImageName: "tray.and.arrow.down.fill"
-        )
-        AppShortcut(
-            intent: StartFocusQuickIntent(),
-            phrases: [
-                "Focus now with \(.applicationName)",
-                "Start focus timer in \(.applicationName)"
-            ],
-            shortTitle: "Focus Now",
-            systemImageName: "timer"
-        )
     }
 }

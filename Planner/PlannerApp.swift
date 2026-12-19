@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftData
 import SwiftUI
 import UserNotifications
@@ -43,6 +44,8 @@ struct PlannerApp: App {
             // Alerts' buttons (Done, In 10 Minutes, Start Focus) act on the saved tasks, even with
             // the app in the background. Set before launch finishes, so a tap that opened the app
             // is answered.
+            // Siri and Shortcuts work on the same saved tasks, with the app closed.
+            AppDependencyManager.shared.add(dependency: container)
             TaskAlertActions.register()
             TaskAlertResponder.shared.container = container
             UNUserNotificationCenter.current().delegate = TaskAlertResponder.shared

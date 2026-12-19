@@ -3,15 +3,15 @@ import UIKit
 
 enum WidgetTheme {
     static let paperCanvas = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(hex: "171513") : UIColor(hex: "FBF8F3")
+        traits.userInterfaceStyle == .dark ? UIColor(widgetHex: "171513") : UIColor(widgetHex: "FBF8F3")
     })
     static let inkPrimary = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(hex: "F4EFE8") : UIColor(hex: "2B2825")
+        traits.userInterfaceStyle == .dark ? UIColor(widgetHex: "F4EFE8") : UIColor(widgetHex: "2B2825")
     })
     static let inkSecondary = Color(uiColor: UIColor { traits in
         let high = traits.accessibilityContrast == .high
-        if traits.userInterfaceStyle == .dark { return UIColor(hex: high ? "C9C4BD" : "A1998E") }
-        return UIColor(hex: high ? "4E4A45" : "6E6963")
+        if traits.userInterfaceStyle == .dark { return UIColor(widgetHex: high ? "C9C4BD" : "A1998E") }
+        return UIColor(widgetHex: high ? "4E4A45" : "6E6963")
     })
 
     /// A task colour deepened until white on it reads: the circles with a white symbol.
@@ -36,17 +36,17 @@ enum WidgetTheme {
 
     static func badgeColor(for token: String) -> Color {
         switch token {
-        case "coral": Color(hex: "E67A6E")
-        case "peach": Color(hex: "EA9A6D")
-        case "butter": Color(hex: "DFB054")
-        case "sage": Color(hex: "6EA986")
-        case "sky": Color(hex: "639CD1")
-        case "lavender": Color(hex: "9386CF")
-        case "clay": Color(hex: "B68E71")
-        case "plum": Color(hex: "B974A4")
-        case "stone": Color(hex: "B89F86")
-        case "slate": Color(hex: "8E9AAF")
-        default: Color(hex: token)
+        case "coral": Color(widgetHex: "E67A6E")
+        case "peach": Color(widgetHex: "EA9A6D")
+        case "butter": Color(widgetHex: "DFB054")
+        case "sage": Color(widgetHex: "6EA986")
+        case "sky": Color(widgetHex: "639CD1")
+        case "lavender": Color(widgetHex: "9386CF")
+        case "clay": Color(widgetHex: "B68E71")
+        case "plum": Color(widgetHex: "B974A4")
+        case "stone": Color(widgetHex: "B89F86")
+        case "slate": Color(widgetHex: "8E9AAF")
+        default: Color(widgetHex: token)
         }
     }
 
@@ -67,7 +67,7 @@ enum WidgetTheme {
 }
 
 private extension Color {
-    init(hex: String) {
+    init(widgetHex hex: String) {
         let clean = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
         var int: UInt64 = 0
         Scanner(string: clean).scanHexInt64(&int)
@@ -84,7 +84,7 @@ private extension Color {
 }
 
 private extension UIColor {
-    convenience init(hex: String) {
+    convenience init(widgetHex hex: String) {
         let clean = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
         var int: UInt64 = 0
         Scanner(string: clean).scanHexInt64(&int)

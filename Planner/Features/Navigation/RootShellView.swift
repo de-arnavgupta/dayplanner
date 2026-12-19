@@ -1,3 +1,4 @@
+import AppIntents
 import CoreSpotlight
 import SwiftData
 import SwiftUI
@@ -1232,63 +1233,9 @@ struct RootShellView: View {
     }
 
     private func syncWidgetAndSpotlight() {
-        let today = Date()
-        let dayBlocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: today)
-        // The whole day in order of time, done or not, without Wake Up and Bedtime. The widgets
-        // and Shortcuts take what is still ahead at their own moment.
-        let upcoming = WidgetDaySnapshot.todayItems(from: dayBlocks)
-            .map { block in
-                WidgetTaskItem(
-                    id: block.taskID,
-                    title: block.title,
-                    iconName: block.iconName,
-                    colorToken: block.colorToken,
-                    startMinute: block.startMinute,
-                    durationMinutes: block.durationMinutes,
-                    isCompleted: block.isCompleted,
-                    isAllDay: false
-                )
-            }
-        let inbox = allTasks
-            .filter { $0.isInbox && !$0.isHiddenLocally && !$0.isCompleted }
-            .map { task in
-                WidgetTaskItem(
-                    id: task.id,
-                    title: task.title,
-                    iconName: task.iconName,
-                    colorToken: task.colorToken,
-                    startMinute: nil,
-                    durationMinutes: task.durationMinutes,
-                    isCompleted: task.isCompleted,
-                    isAllDay: false
-                )
-            }
-        let energy = TimelineLayoutEngine.computeEnergySummary(
-            forTimedBlocks: dayBlocks,
-            dailyLimit: preferences.dailyEnergyLimit
-        )
-        WidgetSnapshotStore.save(
-            WidgetDaySnapshot(
-                upcomingBlocks: upcoming,
-                inboxItems: inbox,
-                dailyEnergyUsed: energy.netUsedPoints,
-                dailyEnergyLimit: energy.dailyLimit,
-                updatedAt: Date(),
-                day: Calendar.current.startOfDay(for: today),
-                bookends: dayBlocks.filter(\.isBookendAnchor).map { block in
-                    WidgetTaskItem(
-                        id: block.taskID,
-                        title: block.title,
-                        iconName: block.iconName,
-                        colorToken: block.colorToken,
-                        startMinute: block.startMinute,
-                        durationMinutes: block.durationMinutes,
-                        isCompleted: false,
-                        isAllDay: false
-                    )
-                }
-            )
-        )
+        WidgetSnapshotStore.save(DaySnapshot.make(from: allTasks, dailyEnergyLimit: preferences.dailyEnergyLimit))
+        // Siri's "Mark Laundry as done" listens for today's task names.
+        PlannerShortcuts.updateAppShortcutParameters()
         Task {
             await SpotlightIndexer.reindex(tasks: allTasks)
         }

@@ -34,13 +34,22 @@ nonisolated enum TaskTitleParser {
     /// Reads a day, a time and a length from what was typed. A kind in `ignoring` is not read, so
     /// its words stay in the title. Times are read with am or pm ("6pm", "9.30 am") or as a 24-hour
     /// clock with a colon ("18:00"); a bare number is never taken for a time.
+    ///
+    /// `spoken` is for words Siri wrote down: "p.m." is read as pm, and a bare hour after "at" is a
+    /// time, as people say it: 1 to 6 in the afternoon, 7 to 11 in the morning, 12 at noon.
     static func parse(
         _ input: String,
         ignoring: Set<ParsedTaskDetails.Kind> = [],
+        spoken: Bool = false,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> ParsedTaskDetails? {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if spoken {
+            trimmed = trimmed
+                .replacingOccurrences(of: #"\b([ap])\.\s?m\.?"#, with: "$1m", options: [.regularExpression, .caseInsensitive])
+                .trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespacesAndNewlines))
+        }
         guard !trimmed.isEmpty else { return nil }
 
         var working = trimmed
@@ -117,6 +126,10 @@ nonisolated enum TaskTitleParser {
                 let hour = Int(substring(working, range: match.range(at: 1))) ?? 0
                 let minute = Int(substring(working, range: match.range(at: 2))) ?? 0
                 detectedStartMinute = hour * 60 + minute
+                take(match, as: .time)
+            } else if spoken, let match = firstMatch(pattern: #"\bat\s+(1[0-2]|0?[1-9])\b"#, in: working) {
+                let hour = Int(substring(working, range: match.range(at: 1))) ?? 0
+                detectedStartMinute = (hour == 12 ? 12 : hour <= 6 ? hour + 12 : hour) * 60
                 take(match, as: .time)
             }
         }

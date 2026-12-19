@@ -287,12 +287,8 @@ final class FocusSessionStore {
         case .togglePause:
             if !current.isTimeUp(at: now) { togglePause(now: now) }
         case .complete:
-            let id = current.taskID
-            let descriptor = FetchDescriptor<PlannerTask>(predicate: #Predicate { $0.id == id })
-            if let task = try? context.fetch(descriptor).first, !task.isCompleted(on: current.dayKey) {
-                task.toggleCompleted(on: current.dayKey)
-                try? context.save()
-                WidgetSnapshotStore.markCompleted(id)
+            if let task = TaskCompletion.task(current.taskID, in: context) {
+                TaskCompletion.markDone(task, on: current.dayKey, in: context)
             }
             end()
         }

@@ -96,29 +96,13 @@ final class TaskAlertResponder: NSObject, UNUserNotificationCenterDelegate {
     // MARK: Actions
 
     private func task(_ id: UUID) -> PlannerTask? {
-        guard let context = container?.mainContext else { return nil }
-        return try? context.fetch(FetchDescriptor<PlannerTask>(predicate: #Predicate { $0.id == id })).first
+        container.flatMap { TaskCompletion.task(id, in: $0.mainContext) }
     }
 
     /// Ticks the task off for the alert's day, and takes back its other alerts for that day.
     private func complete(_ id: UUID, on dayKey: String) {
-        guard let task = task(id), let context = container?.mainContext else { return }
-        if !task.isCompleted(on: dayKey) {
-            task.toggleCompleted(on: dayKey)
-            try? context.save()
-        }
-        if dayKey == DayKeyFormatter.string(from: Date()) {
-            WidgetSnapshotStore.markCompleted(id)
-        }
-        let prefix = "task-\(id.uuidString)-\(dayKey)"
-        let snoozed = "\(TaskAlertActions.snoozePrefix)\(id.uuidString)-\(dayKey)"
-        let center = UNUserNotificationCenter.current()
-        Task {
-            let pending = await center.pendingNotificationRequests()
-            center.removePendingNotificationRequests(
-                withIdentifiers: pending.map(\.identifier).filter { $0.hasPrefix(prefix) || $0 == snoozed }
-            )
-        }
+        guard let context = container?.mainContext, let task = TaskCompletion.task(id, in: context) else { return }
+        TaskCompletion.markDone(task, on: dayKey, in: context)
     }
 
     /// The same alert again in 10 minutes. The task stays where it is.
