@@ -2459,3 +2459,44 @@ func deleteEverythingKeepsACopy() throws {
     let back = try context.fetch(FetchDescriptor<PlannerTask>()).map(\.title).sorted()
     #expect(back.contains("Gym") && back.contains("Someday"))
 }
+
+@Test("Energy in words: tiring and restful hours, the longest tiring stretch, and the limit")
+func energyInWords() {
+    func block(_ title: String, _ start: Int, _ minutes: Int, _ impact: EnergyImpact, anchor: Bool = false) -> TimelineRenderBlock {
+        TimelineRenderBlock(
+            id: UUID(), taskID: UUID(), title: title, notes: "", iconName: "circle", colorToken: "sky",
+            startMinute: start, durationMinutes: minutes, isCompleted: false, isBookendAnchor: anchor,
+            isExternal: false, energyImpact: impact, subtaskCount: 0, completedSubtaskCount: 0, height: 0
+        )
+    }
+    // Light effort reads as neutral; the two heavier levels as tiring.
+    #expect(EnergyImpact.drainingLow.feel == .neutral)
+    #expect(EnergyImpact.drainingHigh.feel == .tiring)
+    #expect(EnergyImpact.rechargingHigh.feel == .restful)
+
+    let day = EnergyDay.make(blocks: [
+        block("Wake Up", 420, 30, .rechargingHigh, anchor: true),
+        block("Report", 840, 90, .drainingHigh),
+        block("Review", 940, 90, .drainingMedium),   // 10 minutes after: the same stretch
+        block("Walk", 1050, 30, .rechargingLow),
+        block("Chores", 1100, 60, .drainingLow),
+    ], limitHours: 2)
+    #expect(day.tiringMinutes == 180)
+    #expect(day.restfulMinutes == 30)
+    #expect(day.longestTiring == EnergyDay.Stretch(start: 840, minutes: 190))
+    #expect(day.plannedSentence == "3 hours tiring, ½ hour restful.")
+    #expect(day.isOver)
+    #expect(day.notice == "3 tiring hours, over your limit of 2")
+    #expect(day.stretchSentence == "3 tiring hours in a row from \(DayKeyFormatter.formatTime(minuteOfDay: 840)).")
+
+    let calm = EnergyDay.make(blocks: [block("Read", 1200, 45, .rechargingHigh)], limitHours: 4)
+    #expect(calm.notice == nil)
+    #expect(calm.plannedSentence == "Nothing tiring, 1 hour restful.")
+    #expect(EnergyDay.hours(150) == "2½ hours")
+
+    // A guess from the words, never from a type that covers both.
+    #expect(EnergyFeel.suggested(forTitle: "Gym") == .tiring)
+    #expect(EnergyFeel.suggested(forTitle: "Yoga class") == .restful)
+    #expect(EnergyFeel.suggested(forTitle: "Lunch walk") == .restful)
+    #expect(EnergyFeel.suggested(forTitle: "Buy milk") == nil)
+}

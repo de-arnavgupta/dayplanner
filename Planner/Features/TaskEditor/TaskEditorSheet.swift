@@ -192,9 +192,6 @@ struct TaskEditorSheet: View {
             if !userManuallyPickedCategory && editingTask == nil {
                 suggestCategory(for: newValue)
             }
-            if !userManuallyPickedEnergy && editingTask == nil {
-                energyImpact = preferences.energyImpact(forNewTaskTitled: newValue)
-            }
             detectedParse = editingTask == nil ? TaskTitleParser.parse(newValue) : nil
         }
         .onChange(of: selectedDate) { _, _ in refreshWakeMinute() }
@@ -469,34 +466,51 @@ struct TaskEditorSheet: View {
                 } label: {
                     LabeledContent("Alert", value: TaskReadSheet.alertWords(offsets: Array(alertOffsets), atEnd: alertAtEnd))
                 }
-                if preferences.energyMonitorEnabled {
-                    energyPicker
-                }
-            } footer: {
-                // A guess, said as one (MED-4.4).
-                if preferences.energyMonitorEnabled, editingTask == nil, !userManuallyPickedEnergy, energyImpact != .neutral {
-                    Text("Energy guessed from the title.")
-                }
             }
-            .plannerFeedback(trigger: energyImpact)
+
+            if preferences.energyMonitorEnabled {
+                energySection
+            }
         }
     }
 
     // MARK: - Energy
 
-    private var energyPicker: some View {
+    /// Restful, Neutral or Tiring, picked by the person (7.10). What the title suggests is
+    /// offered beneath, and set only with a tap (MED-10.2).
+    private var energySection: some View {
+        Section {
             Picker("Energy", selection: Binding(
-                get: { energyImpact },
+                get: { energyImpact.feel },
                 set: { newValue in
-                    energyImpact = newValue
-                    // A level picked by hand stays; the title no longer changes it.
+                    guard newValue != energyImpact.feel else { return }
+                    energyImpact = newValue.storedImpact
                     userManuallyPickedEnergy = true
                 }
             )) {
-                ForEach(EnergyImpact.allCases) { impact in
-                    Text(impact.menuLabel).tag(impact)
+                ForEach(EnergyFeel.allCases) { feel in
+                    Text(feel.name).tag(feel)
                 }
             }
+            .pickerStyle(.segmented)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        } header: {
+            Text("Energy")
+        } footer: {
+            if editingTask == nil, !userManuallyPickedEnergy, energyImpact.feel == .neutral,
+               let suggested = preferences.suggestedFeel(forTitle: title) {
+                HStack(spacing: 4) {
+                    Text("Sounds \(suggested.name.lowercased()).")
+                    Button("Mark \(suggested.name)") {
+                        energyImpact = suggested.storedImpact
+                        userManuallyPickedEnergy = true
+                    }
+                    .font(.footnote.weight(.semibold))
+                }
+            }
+        }
+        .plannerFeedback(trigger: energyImpact)
     }
 
     // MARK: - Steps

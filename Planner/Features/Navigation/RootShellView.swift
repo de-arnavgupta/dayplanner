@@ -773,7 +773,8 @@ struct RootShellView: View {
                             onDropComplete: handleDropResult,
                             isCurrent: isCurrent,
                             onOpenUnfinished: { showCatchUpSheet = true },
-                            onOpenInbox: { selectedTab = .inbox }
+                            onOpenInbox: { selectedTab = .inbox },
+                            onOpenEnergy: { showEnergySheet = true }
                         )
                     }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))

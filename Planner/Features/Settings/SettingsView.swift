@@ -280,12 +280,17 @@ struct SettingsView: View {
         Section {
             Toggle("Track Energy", isOn: $preferences.energyMonitorEnabled)
             if preferences.energyMonitorEnabled {
-                Stepper("Daily Energy Limit: \(preferences.dailyEnergyLimit)", value: $preferences.dailyEnergyLimit, in: 30...250, step: 10)
+                // The value beside its name, with its unit (OBS-12.3).
+                Stepper(value: $preferences.tiringHoursLimit, in: 1...12) {
+                    LabeledContent("Tell Me Above", value: preferences.tiringHoursLimit == 1 ? "1 tiring hour" : "\(preferences.tiringHoursLimit) tiring hours")
+                }
             }
         } header: {
             Text("Energy").settingsNote()
         } footer: {
-            Text("Energy adds up what a day's tasks take and give back, against your daily limit.")
+            Text(preferences.energyMonitorEnabled
+                ? "Mark a task Restful or Tiring in the task. The day says when it has more tiring hours than this, or two or more in a row."
+                : "Mark tasks as restful or tiring, and the day tells you when it has too many tiring hours.")
                 .settingsNote()
         }
     }

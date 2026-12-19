@@ -89,10 +89,47 @@ nonisolated enum EnergyImpact: String, CaseIterable, Codable, Identifiable, Send
         }
     }
 
+    /// How the task feels, in the one word the app uses (7.10): the six stored levels read as
+    /// three. Light effort is not tiring.
+    var feel: EnergyFeel {
+        switch self {
+        case .rechargingHigh, .rechargingLow: .restful
+        case .neutral, .drainingLow: .neutral
+        case .drainingMedium, .drainingHigh: .tiring
+        }
+    }
+
     func points(forDurationMinutes minutes: Int) -> Int {
         guard hourlyDelta != 0 else { return 0 }
         let raw = (Double(max(5, minutes)) / 60.0) * hourlyDelta
         return Int(raw.rounded())
+    }
+}
+
+/// Restful, Neutral or Tiring: how a task is marked when Energy is on.
+nonisolated enum EnergyFeel: String, CaseIterable, Identifiable, Sendable {
+    case restful
+    case neutral
+    case tiring
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .restful: "Restful"
+        case .neutral: "Neutral"
+        case .tiring: "Tiring"
+        }
+    }
+
+    /// The level stored for a task marked this way. A task already stored at a level that reads
+    /// as this feel keeps it.
+    var storedImpact: EnergyImpact {
+        switch self {
+        case .restful: .rechargingLow
+        case .neutral: .neutral
+        case .tiring: .drainingMedium
+        }
     }
 }
 

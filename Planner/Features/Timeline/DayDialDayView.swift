@@ -22,6 +22,8 @@ struct DayDialDayView: View {
     var onOpenUnfinished: (() -> Void)? = nil
     /// Opens the Inbox tab, from "3 waiting in Inbox" at the end of today.
     var onOpenInbox: (() -> Void)? = nil
+    /// Opens Energy, from the row that says the day has too many tiring hours.
+    var onOpenEnergy: (() -> Void)? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -123,6 +125,15 @@ struct DayDialDayView: View {
                             Section {
                                 linkRow("\(earlier.count) not done from earlier", systemImage: "arrow.uturn.forward", hint: "Opens Unfinished Tasks", open: onOpenUnfinished)
                             }
+                        }
+                    }
+
+                    // Too many tiring hours, or a long run of them: said in words, on today and
+                    // days ahead, while Energy is on (7.10).
+                    if relation != .past, preferences.energyMonitorEnabled, let onOpenEnergy,
+                       let notice = EnergyDay.make(blocks: blocks, limitHours: preferences.tiringHoursLimit).notice {
+                        Section {
+                            linkRow(notice, systemImage: "bolt.heart", hint: "Opens Energy", open: onOpenEnergy)
                         }
                     }
 

@@ -43,9 +43,21 @@ final class AppPreferences {
         return TaskCategory.guess(title: title).colorToken
     }
 
-    /// The energy level a new task with this title starts with: its type's, while energy is on.
+    /// The energy level a new task starts with: neutral. A guess from the title is only offered,
+    /// never set without a tap (MED-10.2); see `suggestedFeel(forTitle:)`.
     func energyImpact(forNewTaskTitled title: String) -> EnergyImpact {
-        energyMonitorEnabled ? IconSuggestionEngine.suggestEnergyImpact(for: title) : .neutral
+        .neutral
+    }
+
+    /// What a title suggests a task feels like, when it suggests anything, while Energy is on.
+    func suggestedFeel(forTitle title: String) -> EnergyFeel? {
+        guard energyMonitorEnabled else { return nil }
+        return EnergyFeel.suggested(forTitle: title)
+    }
+
+    /// The day says so when its tiring hours go past this.
+    var tiringHoursLimit: Int {
+        didSet { defaults.set(tiringHoursLimit, forKey: "tiringHoursLimit") }
     }
 
     var energyMonitorEnabled: Bool {
@@ -120,7 +132,10 @@ final class AppPreferences {
     private init() {
         self.hasCompletedOnboarding = defaults.bool(forKey: "hasCompletedOnboarding")
         self.defaultColorToken = defaults.string(forKey: "defaultColorToken") ?? TaskPaletteColor.appDefault.rawValue
-        self.energyMonitorEnabled = defaults.object(forKey: "energyMonitorEnabled") as? Bool ?? true
+        // Off until switched on (MED-10.1).
+        self.energyMonitorEnabled = defaults.object(forKey: "energyMonitorEnabled") as? Bool ?? false
+        let storedTiring = defaults.integer(forKey: "tiringHoursLimit")
+        self.tiringHoursLimit = storedTiring > 0 ? storedTiring : 4
 
         let storedLimit = defaults.integer(forKey: "dailyEnergyLimit")
         self.dailyEnergyLimit = storedLimit > 0 ? storedLimit : 100
