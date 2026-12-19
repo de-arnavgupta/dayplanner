@@ -31,8 +31,12 @@ struct TaskReadSheet: View {
 
     private var task: PlannerTask? { tasks.first }
 
-    /// The day the task was opened on: a repeating task's occurrence, or the task's own day.
-    private var dayKey: String? { presentation.prefilledDayKey ?? task?.dayKey }
+    /// The day the task was opened on for a repeating task (which of its times this is); any
+    /// other task's own day, so a move made in Edit shows here at once.
+    private var dayKey: String? {
+        guard let task, task.recurrence != .none else { return task?.dayKey ?? presentation.prefilledDayKey }
+        return presentation.prefilledDayKey ?? task.dayKey
+    }
 
     private var todayKey: String { DayKeyFormatter.string(from: Date()) }
 
