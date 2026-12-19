@@ -861,7 +861,8 @@ struct PlannerDomainTests {
         let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
         let context = container.mainContext
         let calendar = Calendar.current
-        let now = Date()
+        // Ten in the morning, so the 16:30 call below is still ahead whenever the tests run.
+        let now = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: Date())!
         let today = calendar.startOfDay(for: now)
         let tomorrowKey = DayKeyFormatter.string(from: calendar.date(byAdding: .day, value: 1, to: today)!)
 
