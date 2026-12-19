@@ -17,6 +17,7 @@ struct PlannerTaskSnapshot: Equatable {
     let notes: String
     let iconName: String
     let colorToken: String
+    let categoryRaw: String
     let dayKey: String?
     let startMinuteOfDay: Int?
     let durationMinutes: Int
@@ -33,6 +34,7 @@ struct PlannerTaskSnapshot: Equatable {
     let alertOffsets: [Int]
     let alertAtEnd: Bool
     let customSoundName: String
+    let location: String?
     let externalSourceRaw: String
     let externalIdentifier: String?
     let isHiddenLocally: Bool
@@ -45,6 +47,7 @@ struct PlannerTaskSnapshot: Equatable {
         notes = task.notes
         iconName = task.iconName
         colorToken = task.colorToken
+        categoryRaw = task.categoryRaw
         dayKey = task.dayKey
         startMinuteOfDay = task.startMinuteOfDay
         durationMinutes = task.durationMinutes
@@ -61,6 +64,7 @@ struct PlannerTaskSnapshot: Equatable {
         alertOffsets = task.alertOffsets
         alertAtEnd = task.alertAtEnd
         customSoundName = task.customSoundName
+        location = task.location
         externalSourceRaw = task.externalSourceRaw
         externalIdentifier = task.externalIdentifier
         isHiddenLocally = task.isHiddenLocally
@@ -84,6 +88,7 @@ struct PlannerTaskSnapshot: Equatable {
         task.notes = notes
         task.iconName = iconName
         task.colorToken = colorToken
+        task.categoryRaw = categoryRaw
         task.dayKey = dayKey
         task.startMinuteOfDay = startMinuteOfDay
         task.durationMinutes = durationMinutes
@@ -100,6 +105,7 @@ struct PlannerTaskSnapshot: Equatable {
         task.alertOffsets = alertOffsets
         task.alertAtEnd = alertAtEnd
         task.customSoundName = customSoundName
+        task.location = location
         task.externalSourceRaw = externalSourceRaw
         task.externalIdentifier = externalIdentifier
         task.isHiddenLocally = isHiddenLocally
@@ -141,13 +147,16 @@ final class UndoCenter {
         let id = UUID()
         let message: String
         let snapshots: [PlannerTaskSnapshot]
+        /// Tasks the change made (a duplicate, one day of a repeating task moved on its own),
+        /// which Undo deletes.
+        var insertedIDs: [UUID] = []
     }
 
     private(set) var entry: Entry?
 
     /// Call before changing `tasks`, with what the change will say once done ("Moved to 08:00").
-    func record(_ message: String, before tasks: [PlannerTask]) {
-        entry = Entry(message: message, snapshots: tasks.map(PlannerTaskSnapshot.init))
+    func record(_ message: String, before tasks: [PlannerTask], inserting insertedIDs: [UUID] = []) {
+        entry = Entry(message: message, snapshots: tasks.map(PlannerTaskSnapshot.init), insertedIDs: insertedIDs)
     }
 
     func undo(in context: ModelContext) {
@@ -155,8 +164,18 @@ final class UndoCenter {
         for snapshot in entry.snapshots {
             snapshot.restore(in: context)
         }
+        if !entry.insertedIDs.isEmpty {
+            let ids = entry.insertedIDs
+            let made = (try? context.fetch(FetchDescriptor<PlannerTask>(predicate: #Predicate { ids.contains($0.id) }))) ?? []
+            for task in made { context.delete(task) }
+        }
         try? context.save()
         self.entry = nil
+    }
+
+    /// No Undo for the last change: it reached somewhere Undo can't reach (Calendar).
+    func clear() {
+        entry = nil
     }
 
     /// Clears the bar, unless a newer change has replaced it in the meantime.
@@ -179,7 +198,7 @@ struct UndoToast: View {
                 .lineLimit(1)
             Button("Undo", action: onUndo)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(TaskColorStyle(token: AppPreferences.shared.defaultColorToken).badgeColor)
+                .foregroundStyle(PlannerTheme.accentText)
                 .frame(minHeight: 44)
                 .contentShape(.rect)
         }

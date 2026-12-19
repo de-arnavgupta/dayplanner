@@ -3,13 +3,29 @@ import SwiftData
 import SwiftUI
 
 private enum TaskScheduleMode: String, CaseIterable, Identifiable {
-    case timeline = "Timeline"
-    case allDay = "All-Day"
+    case timeline = "At a Time"
+    case allDay = "All Day"
     case inbox = "Inbox"
 
     var id: String { rawValue }
 }
 
+/// The screens after the first, pushed in the same sheet.
+private enum EditorStep: Hashable {
+    case when, details
+}
+
+/// When an all-day task alerts (MED-4.5).
+private enum AllDayAlert: Hashable {
+    case none, wakeUp, setTime
+}
+
+/// A task, in three short screens in one sheet. A new task starts with What: the task's own pill,
+/// large, in its colour, growing with its length, and its name; words typed in the name ("at 18:00
+/// for 1h at Pure Gym") are read at once and shown as tags. Next is When: the day as capsules, the
+/// system time wheel and the length. Details, if wanted, holds the rest as system rows: Place,
+/// Repeat, Alert, Energy, Steps and Notes. Add works from every screen. A task being changed opens
+/// on Details, whose When row opens the When screen.
 struct TaskEditorSheet: View {
     let presentation: TaskEditorPresentation
     /// Called after a save with the day the task landed on (nil for the Inbox), so the timeline can follow it.
@@ -17,8 +33,8 @@ struct TaskEditorSheet: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     /// Just the task being edited (or nothing, for a new one), not every task in the store.
     @Query private var editingTasks: [PlannerTask]
@@ -37,62 +53,82 @@ struct TaskEditorSheet: View {
     @State private var notes = ""
     @State private var iconName = "checklist"
     @State private var userManuallyPickedIcon = false
-    /// Once the user picks a colour, retyping the title no longer changes it.
-    @State private var userManuallyPickedColor = false
+    /// Once the user picks a category, retyping the title no longer changes it.
+    @State private var userManuallyPickedCategory = false
     @State private var userManuallyPickedEnergy = false
-    /// Tasks on the same day this one can go inside, for the More menu's Move Into.
+    /// Tasks on the same day this one can go inside, for Move Into.
     @State private var nestCandidates: [NestTarget] = []
-    @State private var colorToken = AppPreferences.shared.defaultColorToken
-    @State private var customColor: Color = TaskPaletteColor.appDefault.baseColor
+    /// Sets the task's colour: a colour always means one kind of task.
+    @State private var category: TaskCategory = .misc
 
     @State private var scheduleMode: TaskScheduleMode = .timeline
     @State private var selectedDate: Date = Date()
+    /// A repeating task opened from one of its days: that day, and the day the series starts.
+    /// The editor shows and acts on the day it was opened on (Delete This Occurrence);
+    /// saving keeps the series' start, moved by as many days as the date was changed.
+    @State private var openedOccurrence: (dayKey: String, seriesStartKey: String)?
     @State private var startTime: Date = Date()
     @State private var durationMinutes: Double = 15
 
     @State private var subtaskDrafts: [(id: UUID, title: String, isCompleted: Bool, startMinuteOfDay: Int?)] = []
     @State private var newSubtaskTitle = ""
 
-    @State private var alertAtStart = true
-    @State private var alertAtEnd = true
-    @State private var alert5MinBefore = false
-    @State private var alert15MinBefore = false
+    /// A new task alerts as Settings › New Tasks says: once, at its start, unless changed there
+    /// (MED-4.1). At End is a choice.
+    @State private var alertOffsets = Set(AppPreferences.shared.defaultAlertOffsets)
+    @State private var alertAtEnd = AppPreferences.shared.defaultAlertAtEnd
+    @State private var allDayAlert: AllDayAlert = .wakeUp
+    @State private var allDayAlertTime: Date = Date()
+    /// That day's Wake Up, which an all-day alert follows unless a time is set.
+    @State private var wakeMinute = 450
+    /// The other tasks on the chosen day, for the strip and the line that says if it is free.
+    @State private var dayBlocks: [TimelineRenderBlock] = []
 
     @State private var recurrence: RecurrenceFrequency = .none
+    @State private var repeatWeekdays: Set<Int> = []
+    @State private var endsRepeat = false
+    @State private var repeatEndDate: Date = Date()
     @State private var energyImpact: EnergyImpact = .neutral
 
+    @State private var path: [EditorStep] = []
+    /// The words read from the name were just taken out of it: that change is not read again.
+    @State private var takingWordsOut = false
+    @State private var location = ""
+
     @State private var showIconPicker = false
-    @State private var showColorTray = false
-    @State private var showTimeEditor = false
-    @State private var showAlertsTray = false
-    /// The slider's top end: 4 hours, or longer if the task already is, so loading doesn't clamp it.
     @State private var showRecurringDeleteDialog = false
     @State private var showDeleteConfirmation = false
-    @State private var showFocusCover = false
+    @State private var deletingCalendarCopy: PlannerTask?
+    @State private var choosingDate = false
+    @State private var choosingLength = false
     @State private var hasLoaded = false
-    /// Done-ness is part of the draft like every other field: Cancel undoes it, Done saves it.
-    @State private var isCompletedDraft = false
-    @State private var detectedParse: ParsedTaskDetails?
-    /// The parse the person waved away with ×. A different parse (after more typing) shows again.
+
+
+    /// What was read from a new task's title and is shown in the controls now.
+    @State private var appliedParse: ParsedTaskDetails?
+    /// The reading the person kept in the title instead. A different one (after more typing) applies again.
     @State private var dismissedParse: ParsedTaskDetails?
+    /// Where the controls stood before the title's words moved them, to go back to.
+    @State private var beforeParse: ScheduleSnapshot?
+    /// The time was set by hand, so a new day keeps it rather than finding the next free time.
+    @State private var userPickedTime = false
+    /// The guess from the title the person waved away with Undo (MED-4.4).
+    @State private var guessUndone = false
     /// One focus state for every field, so the keyboard's Done can release any of them.
     enum EditorField: Hashable {
-        case title, newSubtask, subtask(UUID), notes
+        case title, place, newSubtask, subtask(UUID), notes
     }
     @FocusState private var focusedField: EditorField?
     /// Snapshot of the draft right after loading, to tell whether Cancel would throw edits away.
     @State private var initialDraftSignature = ""
     @State private var showDiscardConfirmation = false
 
-    @State private var bannerHeight: CGFloat = 0
-    @State private var contentHeight: CGFloat = 0
-
-    /// Room for the sheet's own bar and grabber above the banner, and the home indicator below.
-    private static let sheetChromeHeight: CGFloat = 96
-
-    private var fittedDetents: Set<PresentationDetent> {
-        guard bannerHeight > 0, contentHeight > 0 else { return [.medium, .large] }
-        return [.height(bannerHeight + contentHeight + Self.sheetChromeHeight), .large]
+    private struct ScheduleSnapshot: Equatable {
+        var mode: TaskScheduleMode
+        var date: Date
+        var start: Date
+        var length: Double
+        var place: String
     }
 
     private var preferences: AppPreferences { .shared }
@@ -101,82 +137,37 @@ struct TaskEditorSheet: View {
         editingTasks.first
     }
 
+    private var isNew: Bool { presentation.taskID == nil }
+
+    /// The minutes before the start a timed task can alert at, and At Start (0).
+    static let alertChoices = [0, -5, -15, -30, -60]
+
     var body: some View {
-        let style = TaskColorStyle(token: colorToken)
+        let style = TaskColorStyle(token: category.colorToken)
+        let accent = style.badgeColor.readable()
 
-        NavigationStack {
-        VStack(spacing: 0) {
-            coloredHeaderBanner(accent: style.badgeColor)
-
-            ScrollView {
-                VStack(spacing: 14) {
-                    if let parsed = pendingParse {
-                        nlpBanner(parsed: parsed, accent: style.badgeColor)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
-                    }
-
-                    if showColorTray {
-                        colorTrayCard(accent: style.badgeColor)
-                    }
-
-                    // Only for a block on today: a future day's block can't be focused on now.
-                    if editingTask != nil && scheduleMode == .timeline && Calendar.current.isDateInToday(selectedDate) {
-                        Button {
-                            AudioHapticEngine.shared.playSelectionTick()
-                            showFocusCover = true
-                        } label: {
-                            Label("Focus Now", systemImage: "scope")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(style.badgeColor.readable(against: PlannerTheme.elevatedSurface))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    scheduleGroupCard(accent: style.badgeColor)
-
-                    quickOptionPills(accent: style.badgeColor)
-
-                    subtasksAndNotesCard(accent: style.badgeColor)
-
-                    if let existing = editingTask {
-                        Button(role: .destructive) {
-                            requestDelete(existing)
-                        } label: {
-                            Label(
-                                existing.isExternal ? "Hide from Timeline" : "Delete Task",
-                                systemImage: existing.isExternal ? "eye.slash" : "trash"
-                            )
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(PlannerTheme.destructiveRed)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                    }
+        NavigationStack(path: $path) {
+            Group {
+                if isNew {
+                    whatStep(style: style)
+                } else {
+                    detailsStep(style: style, accent: accent)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 24)
-                .animation(reduceMotion ? .easeInOut(duration: 0.16) : PlannerMotion.snappy, value: pendingParse)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
-            // Swipe the content down to put the keyboard away, as in Mail and Notes.
-            .scrollDismissesKeyboard(.interactively)
-            .background(PlannerTheme.paperCanvas)
+            .navigationDestination(for: EditorStep.self) { step in
+                switch step {
+                case .when: whenStep(style: style)
+                case .details: detailsStep(style: style, accent: accent)
+                }
+            }
         }
-        .background(PlannerTheme.paperCanvas.ignoresSafeArea())
-        // Standard sheet bar: Cancel / Add (or Done), drawn on the task's colour so the band runs to the top.
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar { editorToolbar }
-        // The sheet opens as tall as the task needs, not at a fixed half screen that cut the form
-        // off; pull up for the full screen. (With the keyboard up the system uses the full height.)
-        .presentationDetents(fittedDetents)
-        }
+        // The app colour for every control, as in the other sheets: a menu keeps the tint it was
+        // drawn with, so tinting by the task's kind left rows in the old colour after a change.
+        // The kind's colour is on the icon, the strip and the step ticks.
+        .plannerSheetTint()
+        // Full height: on iPhone the keyboard takes the lower half, so what most tasks need (the
+        // face, day, time and length) sits above it, and the rest of the task is just below.
+        .presentationDetents([.large])
         .interactiveDismissDisabled(hasUnsavedChanges)
         .confirmationDialog(
             "Discard your changes?",
@@ -199,495 +190,735 @@ struct TaskEditorSheet: View {
             )
             .tint(style.badgeColor)
         }
-        .fullScreenCover(isPresented: $showFocusCover) {
-            if let existing = editingTask {
-                FocusTimerView(task: existing, dayKey: DayKeyFormatter.string(from: selectedDate))
-            }
-        }
         .onAppear {
             loadInitialValuesIfNeeded()
             if let editingTask { loadNestCandidates(for: editingTask) }
-            // Snapshot straight after loading, so only real edits count. The colour onChange can't
-            // move it: loading sets customColor from the same token, so the hex already matches.
+            refreshDay()
+            // Snapshot straight after loading, so only real edits count.
             initialDraftSignature = draftSignature
             // New tasks start with the keyboard up on the title, like a quick-capture field.
-            // Focusing here (not after a delay) means the first keystrokes land.
-            if editingTask == nil { focusedField = .title }
+            if isNew { focusedField = .title }
         }
         .onChange(of: title) { _, newValue in
-            if !userManuallyPickedIcon && editingTask == nil {
-                iconName = IconSuggestionEngine.suggestSymbol(for: newValue)
+            if takingWordsOut {
+                takingWordsOut = false
+                return
             }
-            if !userManuallyPickedColor && editingTask == nil {
-                suggestColor(for: newValue)
+            let parsed = isNew ? TaskTitleParser.parse(newValue, readsPlace: true) : nil
+            // The icon and kind are guessed from the words that stay in the title.
+            let words = parsed?.cleanedTitle ?? newValue
+            if !userManuallyPickedIcon && isNew {
+                iconName = IconSuggestionEngine.suggestSymbol(for: words)
             }
-            if !userManuallyPickedEnergy && editingTask == nil {
-                energyImpact = preferences.energyImpact(forNewTaskTitled: newValue)
+            if !userManuallyPickedCategory && isNew {
+                suggestCategory(for: words)
             }
-            if editingTask == nil {
-                detectedParse = TaskTitleParser.parse(newValue)
-            } else {
-                detectedParse = nil
-            }
+            followTypedWords(parsed)
         }
-        .confirmationDialog(
-            "Delete this task?",
-            isPresented: $showDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            if let existing = editingTask {
-                Button("Delete Task", role: .destructive) {
-                    UndoCenter.shared.record("Deleted \(existing.title)", before: [existing])
-                    modelContext.delete(existing)
-                    try? modelContext.save()
-                    AudioHapticEngine.shared.playDeleteFeedback()
-                    dismiss()
-                }
-                Button("Cancel", role: .cancel) {}
+        .onChange(of: selectedDate) { _, _ in refreshDay() }
+        .onChange(of: recurrence) { _, newValue in
+            // Every Week starts on the day the task is on; more days can be added.
+            if newValue.takesWeekdays && repeatWeekdays.isEmpty {
+                repeatWeekdays = [Calendar.current.component(.weekday, from: selectedDate)]
             }
-        }
-        .recurringDeleteDialog(
-            isPresented: $showRecurringDeleteDialog,
-            task: editingTask,
-            on: selectedDate
-        ) {
-            dismiss()
         }
     }
 
-    // MARK: - Colored Top Header Banner
+    // MARK: - What
 
-    private func coloredHeaderBanner(accent: Color) -> some View {
-        let headerTextColor: Color = colorScheme == .dark ? Color(red: 0.08, green: 0.07, blue: 0.07) : Color(red: 0.12, green: 0.10, blue: 0.10)
-        let captionTextColor = headerTextColor.opacity(0.68)
+    /// The first screen of a new task: its pill, its name and what was read from the name.
+    private func whatStep(style: TaskColorStyle) -> some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                taskPill(style: style)
+                    .padding(.top, 36)
+                VStack(spacing: 6) {
+                    // Wraps, so the whole name shows while words in it are being read.
+                    TextField("New task", text: $title, axis: .vertical)
+                        .font(.title.weight(.bold))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(1...3)
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .title)
+                        .onSubmit(goToWhen)
+                        // Return goes on to When rather than starting a new line.
+                        .onChange(of: title) { _, newValue in
+                            // Only while What is the screen in front; it stays alive under the others.
+                            guard isNew, path.isEmpty, newValue.contains("\n") else { return }
+                            title = newValue.replacingOccurrences(of: "\n", with: "")
+                            goToWhen()
+                        }
+                        .accessibilityHint("A day, a time, a length and a place typed here are understood. Return goes on to when.")
+                    categoryMenu
+                }
+                readingTags(style: style)
+            }
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .scrollBounceBehavior(.basedOnSize)
+        .background(PlannerTheme.paperCanvas)
+        .stageBottomBar {
+            Button(action: goToWhen) {
+                Text("Next")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .disabled(titleIsEmpty)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+        }
+        .animation(reduceMotion ? nil : PlannerMotion.quick, value: appliedParse)
+        .navigationTitle("New Task")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { editorToolbar(isRoot: true) }
+    }
 
-        // One row: icon, title, colour, done. The second row of buttons it used to carry took a
-        // fifth of the sheet.
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
+    /// The task as it will sit on the day: a pill in its colour with its icon, as wide as it is
+    /// long, so "for 2h" visibly stretches it. Tapping it chooses the icon.
+    private func taskPill(style: TaskColorStyle) -> some View {
+        let minutes = Int(durationMinutes)
+        let width: CGFloat = scheduleMode == .allDay ? 250 : min(280, 96 + CGFloat(minutes) * 1.1)
+        let words = scheduleMode == .allDay ? "All day" : DayKeyFormatter.formatDuration(minutes: minutes)
+        let showsWords = width >= 150
+        return Button {
+            AudioHapticEngine.shared.playSelectionTick()
+            showIconPicker = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: iconName)
+                    .font(.system(size: 32, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                if showsWords {
+                    Text(words)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .contentTransition(.numericText())
+                        .transition(.opacity)
+                }
+            }
+            .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
+            .padding(.horizontal, 26)
+            .frame(width: width, height: 84, alignment: showsWords ? .leading : .center)
+            .background(style.badgeColor, in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : PlannerMotion.gentle, value: width)
+        .animation(reduceMotion ? nil : PlannerMotion.quick, value: iconName)
+        .animation(reduceMotion ? nil : PlannerMotion.gentle, value: category)
+        .accessibilityLabel("Icon, \(words)")
+        .accessibilityHint("Opens the icons to choose from.")
+    }
+
+    /// What was read from the name, as tags, with the way to keep those words in the name; and the
+    /// kind guessed from it, with Undo (MED-4.4).
+    @ViewBuilder
+    private func readingTags(style: TaskColorStyle) -> some View {
+        let tags = readTags
+        if !tags.isEmpty || titleGuess != nil {
+            VStack(spacing: 10) {
+                if !tags.isEmpty {
+                    ViewThatFits {
+                        HStack(spacing: 6) { tagViews(tags, style: style) }
+                        VStack(spacing: 6) { tagViews(tags, style: style) }
+                    }
+                    Button("Keep These Words in the Name") { keepWordsInTitle() }
+                        .font(.footnote.weight(.semibold))
+                        .buttonStyle(.borderless)
+                }
+                if let guess = titleGuess {
+                    HStack(spacing: 4) {
+                        Text("\(guess), guessed from the name.")
+                        Button("Undo") { undoGuess() }
+                            .fontWeight(.semibold)
+                            .buttonStyle(.borderless)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .transition(.opacity)
+        } else if title.isEmpty {
+            Text("A time, a length or a place can go in the name: Gym at 18:00 for 1h at Pure Gym.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    private func tagViews(_ tags: [(symbol: String, text: String)], style: TaskColorStyle) -> some View {
+        ForEach(tags, id: \.text) { tag in
+            Label(tag.text, systemImage: tag.symbol)
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .foregroundStyle(.primary)
+                .background(style.badgeColor.opacity(0.3), in: .capsule)
+        }
+    }
+
+    /// "Today 18:00", "1 hr", "Pure Gym": what the name says, kind by kind.
+    private var readTags: [(symbol: String, text: String)] {
+        guard let parsed = appliedParse else { return [] }
+        var tags: [(symbol: String, text: String)] = []
+        var when: [String] = []
+        if let offset = parsed.dayOffset,
+           let day = Calendar.current.date(byAdding: .day, value: offset, to: today) {
+            when.append(TaskQuickActions.dayName(DayKeyFormatter.string(from: day)))
+        }
+        if let minute = parsed.startMinute {
+            when.append(DayKeyFormatter.formatTime(minuteOfDay: minute))
+        }
+        if !when.isEmpty { tags.append(("calendar", when.joined(separator: " "))) }
+        if let length = parsed.durationMinutes { tags.append(("hourglass", DayKeyFormatter.formatDuration(minutes: length))) }
+        if let place = parsed.place { tags.append(("mappin.and.ellipse", place)) }
+        return tags
+    }
+
+    private var titleIsEmpty: Bool {
+        title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Return or Next on What. Without a name there is nothing to go on with.
+    private func goToWhen() {
+        guard !titleIsEmpty else {
+            focusedField = .title
+            return
+        }
+        focusedField = nil
+        // The words read become the day, time, length and place, and leave the name.
+        if let parsed = appliedParse, parsed.cleanedTitle != title {
+            takingWordsOut = true
+            title = parsed.cleanedTitle
+        }
+        appliedParse = nil
+        beforeParse = nil
+        dismissedParse = nil
+        path = [.when]
+    }
+
+    // MARK: - Details
+
+    /// Everything else, as system rows; the first screen of a task being changed.
+    private func detailsStep(style: TaskColorStyle, accent: Color) -> some View {
+        Form {
+            faceSection(style: style)
+            Section {
+                Button {
+                    focusedField = nil
+                    path = [.when]
+                } label: {
+                    HStack {
+                        Text("When")
+                        Spacer()
+                        Text(whenWords)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                        Image(systemName: "chevron.forward")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(.rect)
+                }
+                .foregroundStyle(.primary)
+                LabeledContent("Place") {
+                    TextField("None", text: $location)
+                        .multilineTextAlignment(.trailing)
+                        .textContentType(.location)
+                        .focused($focusedField, equals: .place)
+                }
+            }
+
+            if scheduleMode != .inbox {
+                repeatSection
+                alertSection
+            }
+            stepsSection(accent: accent)
+
+            Section("Notes") {
+                // A growing field with a real placeholder, read by VoiceOver.
+                TextField("Notes, links or phone numbers", text: $notes, axis: .vertical)
+                    .lineLimit(3...10)
+                    .focused($focusedField, equals: .notes)
+            }
+
+            if let existing = editingTask {
+                actionsSections(for: existing)
+            }
+        }
+        .listSectionSpacing(.compact)
+        .contentMargins(.top, 4, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+        .background(PlannerTheme.paperCanvas)
+        // Swipe the content down to put the keyboard away, as in Mail and Notes.
+        .scrollDismissesKeyboard(.interactively)
+        .animation(reduceMotion ? nil : PlannerMotion.quick, value: recurrence)
+        .navigationTitle(isNew ? "Details" : "Edit Task")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { editorToolbar(isRoot: !isNew) }
+    }
+
+    /// "Today, 18:00 to 19:00", "Tomorrow, all day", "Inbox".
+    private var whenWords: String {
+        let day = TaskQuickActions.dayName(DayKeyFormatter.string(from: selectedDate))
+        switch scheduleMode {
+        case .inbox: return "Inbox"
+        case .allDay: return "\(day), all day"
+        case .timeline: return "\(day), \(timeRangeWords)"
+        }
+    }
+
+    private var timeRangeWords: String {
+        "\(DayKeyFormatter.formatTime(minuteOfDay: startMinute)) to \(DayKeyFormatter.formatTime(minuteOfDay: (startMinute + Int(durationMinutes)) % 1440))"
+    }
+
+    // MARK: - Face
+
+    /// The task as it will look: its icon in its colour, its title, and the kind of task, which
+    /// sets the colour. The icon and kind follow the title until one is picked.
+    private func faceSection(style: TaskColorStyle) -> some View {
+        Section {
+            HStack(spacing: 14) {
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
                     showIconPicker = true
                 } label: {
+                    // The same tall capsule the task has in the day's list and when it is read.
                     Capsule()
-                        .fill(Color.black.opacity(0.18))
-                        .frame(width: 40, height: 50)
+                        .fill(style.badgeColor)
+                        .frame(width: 48, height: 62)
                         .overlay {
                             Image(systemName: iconName)
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .font(.system(size: 24, weight: .semibold))
+                                .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
                                 .contentTransition(.symbolEffect(.replace))
                                 // The replace effect only runs inside an animation; typing a title
                                 // that changes the icon isn't one on its own.
-                                .animation(reduceMotion ? nil : PlannerMotion.snappy, value: iconName)
+                                .animation(reduceMotion ? nil : PlannerMotion.quick, value: iconName)
                         }
+                        .animation(reduceMotion ? nil : PlannerMotion.gentle, value: category)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Choose task icon")
+                .accessibilityLabel("Icon")
+                .accessibilityHint("Opens the icons to choose from.")
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(headerScheduleSubtitle)
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(captionTextColor)
-
-                    TextField(
-                        "",
-                        text: $title,
-                        prompt: Text("New Task").foregroundStyle(captionTextColor)
-                    )
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(headerTextColor)
-                    .submitLabel(.done)
-                    .focused($focusedField, equals: .title)
-                    // Ink cursor on the task-colour band, not system blue.
-                    .tint(headerTextColor)
-                }
-
-                // The task's colour: opens the swatches under the banner.
-                Button {
-                    AudioHapticEngine.shared.playSelectionTick()
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                        showColorTray.toggle()
-                    }
-                } label: {
-                    Image(systemName: "paintpalette.fill")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(Color.black.opacity(showColorTray ? 0.45 : 0.22), in: .circle)
-                        .frame(minWidth: 40, minHeight: 44)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Choose task color")
-                .accessibilityAddTraits(showColorTray ? .isSelected : [])
-
-                if editingTask != nil {
-                    let completed = isCompletedDraft
-                    Button {
-                        isCompletedDraft.toggle()
-                        if isCompletedDraft {
-                            AudioHapticEngine.shared.playCompletionFeedback()
-                        } else {
-                            AudioHapticEngine.shared.playSelectionTick()
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField("Name", text: $title, axis: .vertical)
+                        .font(.title2.weight(.semibold))
+                        .lineLimit(1...4)
+                        .submitLabel(.done)
+                        .focused($focusedField, equals: .title)
+                        // Return ends the name rather than starting a new line in it.
+                        .onChange(of: title) { _, newValue in
+                            guard newValue.contains("\n") else { return }
+                            title = newValue.replacingOccurrences(of: "\n", with: "")
+                            focusedField = nil
                         }
-                    } label: {
-                        Circle()
-                            .strokeBorder(headerTextColor.opacity(0.65), lineWidth: 1.8)
-                            .background(Circle().fill(completed ? headerTextColor : Color.clear))
-                            .frame(width: 26, height: 26)
-                            .overlay {
-                                if completed {
-                                    Image(systemName: "checkmark")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(accent)
-                                }
-                            }
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(.circle)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(completed ? "Mark incomplete" : "Mark complete")
+                    categoryMenu
                 }
             }
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 2)
-        .padding(.bottom, 12)
-        .background(accent.opacity(colorScheme == .dark ? 0.90 : 0.95), ignoresSafeAreaEdges: .top)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bannerHeight = $0 }
-    }
-
-    private var headerScheduleSubtitle: String {
-        // While a parse is pending, preview what Add will save.
-        if let parsed = pendingParse {
-            var parts: [String] = []
-            if let offset = parsed.dayOffset {
-                parts.append(offset == 1 ? "Tomorrow" : "Today")
-            }
-            let startMin = parsed.startMinute ?? DayKeyFormatter.minuteOfDay(from: startTime)
-            let duration = parsed.durationMinutes ?? Int(durationMinutes)
-            let endMin = min(1440, startMin + duration)
-            parts.append("\(DayKeyFormatter.formatTime(minuteOfDay: startMin))–\(DayKeyFormatter.formatTime(minuteOfDay: endMin)) (\(DayKeyFormatter.formatDuration(minutes: duration)))")
-            return parts.joined(separator: " · ")
-        }
-        switch scheduleMode {
-        case .inbox:
-            return "Inbox · Unscheduled"
-        case .allDay:
-            return "\(selectedDate.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))) · All-Day"
-        case .timeline:
-            let startMin = DayKeyFormatter.minuteOfDay(from: startTime)
-            let endMin = min(1440, startMin + Int(durationMinutes))
-            return "\(DayKeyFormatter.formatTime(minuteOfDay: startMin))–\(DayKeyFormatter.formatTime(minuteOfDay: endMin)) (\(DayKeyFormatter.formatDuration(minutes: Int(durationMinutes))))"
+            .padding(.vertical, 4)
+        } footer: {
+            faceFooter
         }
     }
 
-    // MARK: - NLP Suggestion Chip
-
-    /// The times found in a new task's title that Add will use, unless dismissed.
-    private var pendingParse: ParsedTaskDetails? {
-        guard editingTask == nil, let parsed = detectedParse, parsed.hasAnyMatch, parsed != dismissedParse else { return nil }
-        return parsed
-    }
-
-    /// Shows what was read from the title. Add uses it as is; Apply just shows it in the form first,
-    /// and × keeps the title exactly as typed.
-    private func nlpBanner(parsed: ParsedTaskDetails, accent: Color) -> some View {
-        HStack(spacing: 8) {
-            Button {
-                applyParsedDetails(parsed)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "wand.and.stars")
-                        .foregroundStyle(accent)
-                    Text(nlpSummaryText(for: parsed))
-                        .foregroundStyle(PlannerTheme.inkPrimary)
-                    Spacer(minLength: 0)
-                    Text("Apply")
-                        .fontWeight(.bold)
-                        .foregroundStyle(accent)
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                AudioHapticEngine.shared.playSelectionTick()
-                dismissedParse = parsed
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(PlannerTheme.inkSecondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Ignore detected time")
-        }
-        .font(.caption.weight(.semibold))
-        .padding(.leading, 14)
-        .frame(minHeight: 44)
-        .background(accent.opacity(0.18), in: .rect(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(accent.opacity(0.35), lineWidth: 1)
-        )
-    }
-
-    // MARK: - Color Tray
-
-    private func colorTrayCard(accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Task Color")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(PlannerTheme.inkPrimary)
-                Spacer()
-                ColorPicker("", selection: $customColor, supportsOpacity: false)
-                    .labelsHidden()
-                    .onChange(of: customColor) { _, newColor in
-                        // Only a genuinely new custom color replaces the token; re-syncing the picker
-                        // to a palette swatch must keep the named token (e.g. "sage").
-                        let hex = newColor.toHexString()
-                        if hex.caseInsensitiveCompare(TaskColorStyle(token: colorToken).hex) != .orderedSame {
-                            colorToken = hex
-                            userManuallyPickedColor = true
-                        }
-                    }
-                Button("Save Preset") {
-                    let hex = customColor.toHexString()
-                    var current = preferences.savedCustomHexColors
-                    if !current.contains(hex) {
-                        current.insert(hex, at: 0)
-                        preferences.savedCustomHexColors = current
-                    }
+    /// The kind of task, picked from a menu.
+    private var categoryMenu: some View {
+        Menu {
+            Picker("Category", selection: Binding(
+                get: { category },
+                set: { newValue in
                     AudioHapticEngine.shared.playSelectionTick()
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
-                .tint(accent)
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(TaskPaletteColor.allCases) { palette in
-                        colorSwatchButton(token: palette.rawValue, color: palette.baseColor)
-                    }
-                    ForEach(preferences.savedCustomHexColors, id: \.self) { hex in
-                        colorSwatchButton(token: hex, color: Color(hex: hex))
+                    userManuallyPickedCategory = true
+                    PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+                        category = newValue
                     }
                 }
-                .padding(.vertical, 2)
+            )) {
+                ForEach(TaskCategory.allCases) { option in
+                    Label(option.name, systemImage: option.symbol).tag(option)
+                }
             }
-        }
-        .padding(14)
-        .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
-    }
-
-    private func colorSwatchButton(token: String, color: Color) -> some View {
-        let selected = colorToken.caseInsensitiveCompare(token) == .orderedSame
-        return Button {
-            AudioHapticEngine.shared.playSelectionTick()
-            userManuallyPickedColor = true
-            colorToken = token
-            customColor = Color(hex: TaskColorStyle(token: token).hex)
+            .pickerStyle(.inline)
         } label: {
-            Circle()
-                .fill(color)
-                .frame(width: 32, height: 32)
-                .overlay {
-                    if selected {
-                        Image(systemName: "checkmark")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                    }
-                }
+            HStack(spacing: 4) {
+                Image(systemName: category.symbol)
+                Text(category.name)
+                Image(systemName: "chevron.up.chevron.down")
+                    .imageScale(.small)
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain)
+        .accessibilityLabel("Category, \(category.name)")
     }
 
-    // MARK: - Schedule Card
-
-    private func scheduleGroupCard(accent: Color) -> some View {
-        VStack(spacing: 0) {
-            Picker("Schedule", selection: $scheduleMode) {
-                ForEach(TaskScheduleMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
+    /// What was just added, what was read from the title, and what was guessed from it.
+    @ViewBuilder
+    private var faceFooter: some View {
+        if appliedParse != nil || titleGuess != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                if let parsed = appliedParse {
+                    HStack(spacing: 4) {
+                        Text("\(readingWords(parsed)), from your words.")
+                        Button("Keep in Name") { keepWordsInTitle() }
+                            .font(.footnote.weight(.semibold))
+                            .buttonStyle(.borderless)
+                    }
+                }
+                if let guess = titleGuess {
+                    HStack(spacing: 4) {
+                        Text("\(guess), guessed from the name.")
+                        Button("Undo") { undoGuess() }
+                            .font(.footnote.weight(.semibold))
+                            .buttonStyle(.borderless)
+                    }
                 }
             }
-            .pickerStyle(.segmented)
-            .padding(12)
+        }
+    }
+
+    /// The kind of task guessed from a new task's title, while it stands (MED-4.4): shown as a
+    /// guess with Undo, not as fact. Gone once the person picks the icon or category themself.
+    private var titleGuess: String? {
+        let words = appliedParse?.cleanedTitle ?? title
+        guard isNew, !guessUndone, !userManuallyPickedCategory, !userManuallyPickedIcon,
+              IconSuggestionEngine.suggestion(for: words) != nil else { return nil }
+        return category.name
+    }
+
+    private func undoGuess() {
+        AudioHapticEngine.shared.playSelectionTick()
+        guessUndone = true
+        userManuallyPickedIcon = true
+        userManuallyPickedCategory = true
+        PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+            iconName = "checklist"
+            category = .misc
+        }
+    }
+
+    // MARK: - Words typed in the title
+
+    /// Moves the controls to what the title says, field by field: a reading that changes moves its
+    /// control, one that is gone puts its control back. A control set by hand stays until its
+    /// reading changes.
+    private func followTypedWords(_ parsed: ParsedTaskDetails?) {
+        guard isNew else { return }
+        let live: ParsedTaskDetails? = if let parsed, parsed.hasAnyMatch, parsed != dismissedParse { parsed } else { nil }
+        guard live != appliedParse else { return }
+        let before = beforeParse ?? currentSchedule
+        let previous = appliedParse
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+            // Day
+            if let offset = live?.dayOffset {
+                if offset != previous?.dayOffset, let day = Calendar.current.date(
+                    byAdding: .day, value: offset, to: Calendar.current.startOfDay(for: .now)
+                ) {
+                    selectedDate = day
+                    if scheduleMode == .inbox { scheduleMode = .timeline }
+                }
+            } else if previous?.dayOffset != nil {
+                selectedDate = before.date
+            }
+            // Time: a day with no time is all day (Q-4.1).
+            if let minute = live?.startMinute {
+                if minute != previous?.startMinute {
+                    startTime = Self.dateForMinute(minute)
+                    scheduleMode = .timeline
+                }
+            } else if live?.dayOffset != nil, !userPickedTime {
+                scheduleMode = .allDay
+            } else if previous?.startMinute != nil || previous?.dayOffset != nil {
+                scheduleMode = before.mode
+                startTime = before.start
+            }
+            // Length
+            if let length = live?.durationMinutes {
+                if length != previous?.durationMinutes { durationMinutes = Double(length) }
+            } else if previous?.durationMinutes != nil {
+                durationMinutes = before.length
+            }
+            // Place
+            if let place = live?.place {
+                if place != previous?.place { location = place }
+            } else if previous?.place != nil {
+                location = before.place
+            }
+        }
+        if live != nil, previous?.startMinute != live?.startMinute || previous?.dayOffset != live?.dayOffset {
+            AudioHapticEngine.shared.playSelectionTick()
+        }
+        appliedParse = live
+        beforeParse = live == nil ? nil : before
+    }
+
+    /// The words stay in the title and the controls go back to where they were.
+    private func keepWordsInTitle() {
+        AudioHapticEngine.shared.playSelectionTick()
+        dismissedParse = TaskTitleParser.parse(title, readsPlace: true)
+        followTypedWords(nil)
+    }
+
+    private var currentSchedule: ScheduleSnapshot {
+        ScheduleSnapshot(mode: scheduleMode, date: selectedDate, start: startTime, length: durationMinutes, place: location)
+    }
+
+    /// "Tomorrow, 18:00, 1 hr".
+    private func readingWords(_ parsed: ParsedTaskDetails) -> String {
+        var parts: [String] = []
+        if let offset = parsed.dayOffset,
+           let day = Calendar.current.date(byAdding: .day, value: offset, to: Calendar.current.startOfDay(for: .now)) {
+            parts.append(TaskQuickActions.dayName(DayKeyFormatter.string(from: day)))
+        }
+        if let minute = parsed.startMinute {
+            parts.append(DayKeyFormatter.formatTime(minuteOfDay: minute))
+        }
+        if let length = parsed.durationMinutes {
+            parts.append(DayKeyFormatter.formatDuration(minutes: length))
+        }
+        if let place = parsed.place {
+            parts.append(place)
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    // MARK: - When
+
+    /// The second screen: the day, the time on the system wheel, and the length.
+    private func whenStep(style: TaskColorStyle) -> some View {
+        Form {
+            Section {
+                dayChoices
+            } footer: {
+                if scheduleMode == .inbox {
+                    Text("In the Inbox until you give it a day.")
+                }
+            }
 
             if scheduleMode != .inbox {
-                Divider().overlay(PlannerTheme.spineLine.opacity(0.6))
-
-                HStack(spacing: 10) {
-                    Image(systemName: "calendar")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(accent)
-                        .frame(width: 24)
-                    DatePicker("Date", selection: $selectedDate, displayedComponents: .date)
-                        .font(.subheadline.weight(.medium))
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-            }
-
-            if scheduleMode == .timeline {
-                Divider().overlay(PlannerTheme.spineLine.opacity(0.6))
-
-                Button {
-                    AudioHapticEngine.shared.playSelectionTick()
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                        showTimeEditor.toggle()
+                Section {
+                    if scheduleMode == .timeline {
+                        DatePicker(
+                            "Starts",
+                            selection: Binding(
+                                get: { startTime },
+                                set: { startTime = $0; userPickedTime = true }
+                            ),
+                            displayedComponents: .hourAndMinute
+                        )
+                        .datePickerStyle(.wheel)
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity)
                     }
-                } label: {
-                    let startMin = DayKeyFormatter.minuteOfDay(from: startTime)
-                    let endMin = min(1440, startMin + Int(durationMinutes))
-                    HStack(spacing: 10) {
-                        Image(systemName: "clock.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(accent)
-                            .frame(width: 24)
-
-                        Text("\(DayKeyFormatter.formatTime(minuteOfDay: startMin))–\(DayKeyFormatter.formatTime(minuteOfDay: endMin))")
-                            .font(.subheadline.weight(.medium).monospacedDigit())
-                            .foregroundStyle(PlannerTheme.inkPrimary)
-
-                        Spacer()
-
-                        HStack(spacing: 4) {
-                            Text(DayKeyFormatter.formatDuration(minutes: Int(durationMinutes)))
-                                .font(.subheadline.weight(.medium).monospacedDigit())
-                            Image(systemName: showTimeEditor ? "chevron.down" : "chevron.right")
-                                .font(.caption2.weight(.bold))
-                        }
-                        .foregroundStyle(PlannerTheme.inkSecondary)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                if showTimeEditor {
-                    VStack(spacing: 12) {
-                        DatePicker("Start Time", selection: $startTime, displayedComponents: .hourAndMinute)
-                            .datePickerStyle(.compact)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(PlannerTheme.inkSecondary)
-
-                        HStack {
-                            Text("Duration")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(PlannerTheme.inkSecondary)
-                            Spacer()
-                            Menu {
-                                Picker("Duration Chips", selection: durationPresetBinding) {
-                                    Text("Standard · 15 to 120 min").tag([15, 30, 45, 60, 90, 120])
-                                    Text("Pomodoro · 10 to 100 min").tag([10, 25, 50, 75, 100])
-                                }
-                                .pickerStyle(.inline)
-                            } label: {
-                                Image(systemName: "ellipsis.circle")
-                                    .foregroundStyle(PlannerTheme.inkSecondary)
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .contentShape(.rect)
-                            }
-                            .accessibilityLabel("Duration chips")
-                        }
-
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(preferences.durationPresets, id: \.self) { preset in
-                                    let selected = Int(durationMinutes) == preset
-                                    if selected {
-                                        Button(DayKeyFormatter.formatDuration(minutes: preset)) {
-                                            AudioHapticEngine.shared.playSelectionTick()
-                                            durationMinutes = Double(preset)
-                                        }
-                                        .buttonStyle(.borderedProminent)
-                                        .buttonBorderShape(.capsule)
-                                        .tint(accent)
-                                        .controlSize(.small)
-                                        .accessibilityAddTraits(.isSelected)
-                                    } else {
-                                        Button(DayKeyFormatter.formatDuration(minutes: preset)) {
-                                            AudioHapticEngine.shared.playSelectionTick()
-                                            durationMinutes = Double(preset)
-                                        }
-                                        .buttonStyle(.bordered)
-                                        .buttonBorderShape(.capsule)
-                                        .controlSize(.small)
-                                    }
-                                }
+                    Toggle("All Day", isOn: Binding(
+                        get: { scheduleMode == .allDay },
+                        set: { isOn in
+                            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+                                scheduleMode = isOn ? .allDay : .timeline
                             }
                         }
-
-                        // The chips cover the common lengths; this sets any other, 5 minutes at a time.
-                        Stepper(value: $durationMinutes, in: 5...720, step: 5) {
-                            Text("Custom: \(DayKeyFormatter.formatDuration(minutes: Int(durationMinutes)))")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(PlannerTheme.inkPrimary)
-                                .monospacedDigit()
-                        }
-                        .plannerFeedback(trigger: durationMinutes)
+                    ))
+                } footer: {
+                    if scheduleMode == .timeline {
+                        let note = landingNote
+                        Text("\(timeRangeWords). \(note.text).")
+                            .foregroundStyle(note.isWarning ? Color.orange : Color.secondary)
+                            .contentTransition(.numericText())
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 12)
                 }
 
-                Divider().overlay(PlannerTheme.spineLine.opacity(0.6))
-
-                Button {
-                    AudioHapticEngine.shared.playSelectionTick()
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
-                        showAlertsTray.toggle()
+                if scheduleMode == .timeline {
+                    Section("Length") {
+                        lengthChoices
                     }
-                } label: {
-                    let count = (alertAtStart ? 1 : 0) + (alertAtEnd ? 1 : 0) + (alert5MinBefore ? 1 : 0) + (alert15MinBefore ? 1 : 0)
-                    HStack(spacing: 10) {
-                        Image(systemName: "bell.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(accent)
-                            .frame(width: 24)
-                        Text("^[\(count) Alert](inflect: true)")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(PlannerTheme.inkPrimary)
-                        Spacer()
-                        HStack(spacing: 4) {
-                            Text(count > 0 ? "Nudge" : "Off")
-                                .font(.subheadline)
-                            Image(systemName: showAlertsTray ? "chevron.down" : "chevron.right")
-                                .font(.caption2.weight(.bold))
-                        }
-                        .foregroundStyle(PlannerTheme.inkSecondary)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                if showAlertsTray {
-                    VStack(spacing: 6) {
-                        Toggle("At Start", isOn: $alertAtStart).tint(accent)
-                        Toggle("At End (Time's Up)", isOn: $alertAtEnd).tint(accent)
-                        Toggle("5 minutes before", isOn: $alert5MinBefore).tint(accent)
-                        Toggle("15 minutes before", isOn: $alert15MinBefore).tint(accent)
-                    }
-                    .font(.subheadline)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 12)
                 }
             }
         }
-        .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
+        .listSectionSpacing(.compact)
+        .contentMargins(.top, 4, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+        .background(PlannerTheme.paperCanvas)
+        .animation(reduceMotion ? nil : PlannerMotion.quick, value: scheduleMode)
+        .animation(reduceMotion ? nil : PlannerMotion.quick, value: startMinute)
+        .stageBottomBar {
+            if isNew {
+                Button {
+                    path = [.when, .details]
+                } label: {
+                    Text("More Details")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.primary)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 8)
+            }
+        }
+        .navigationTitle("When")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { editorToolbar(isRoot: false) }
+        .onAppear(perform: refreshDay)
     }
 
-    // MARK: - Repeat & Energy Quick Option Pills
+    private var today: Date { Calendar.current.startOfDay(for: .now) }
+
+    /// Today, Tomorrow and the rest of the week, a calendar for any other day, and the Inbox.
+    private var dayChoices: some View {
+        let calendar = Calendar.current
+        let week = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+        let chosen = calendar.startOfDay(for: selectedDate)
+        let isOther = scheduleMode != .inbox && !week.contains(chosen)
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    if isOther {
+                        ChoiceCapsule(title: DayKeyFormatter.shortDate(chosen), isOn: true) {}
+                            .id("other")
+                    }
+                    ForEach(week, id: \.self) { day in
+                        ChoiceCapsule(
+                            title: TaskQuickActions.dayName(DayKeyFormatter.string(from: day)),
+                            isOn: scheduleMode != .inbox && day == chosen
+                        ) {
+                            choose(day: day)
+                        }
+                        .id(day)
+                    }
+                    ChoiceCapsule(title: "Choose a Day", systemImage: "calendar", iconOnly: true, isOn: false) {
+                        choosingDate = true
+                    }
+                    .popover(isPresented: $choosingDate) {
+                        DatePicker(
+                            "Day",
+                            selection: Binding(
+                                get: { selectedDate },
+                                set: { choose(day: calendar.startOfDay(for: $0)) }
+                            ),
+                            displayedComponents: .date
+                        )
+                        .datePickerStyle(.graphical)
+                        .labelsHidden()
+                        .padding()
+                        .frame(width: 340)
+                        .presentationCompactAdaptation(.popover)
+                    }
+                    ChoiceCapsule(title: "Inbox", systemImage: "tray", isOn: scheduleMode == .inbox) {
+                        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+                            scheduleMode = .inbox
+                        }
+                    }
+                    .id("inbox")
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+            .scrollClipDisabled()
+            .onAppear {
+                proxy.scrollTo(scheduleMode == .inbox ? AnyHashable("inbox") : isOther ? AnyHashable("other") : AnyHashable(chosen), anchor: .center)
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0))
+        .plannerFeedback(trigger: selectedDate)
+    }
+
+    private func choose(day: Date) {
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+            selectedDate = day
+            if scheduleMode == .inbox { scheduleMode = .timeline }
+        }
+        // A new task whose time was not set by hand takes the first free stretch on the new day.
+        if isNew, !userPickedTime, appliedParse?.startMinute == nil, scheduleMode == .timeline {
+            let all = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
+            startTime = Self.dateForMinute(FreeTime.start(length: Int(durationMinutes), on: day, among: all))
+        }
+    }
+
+    private var startMinute: Int { DayKeyFormatter.minuteOfDay(from: startTime) }
+
+    /// Free, or what it overlaps, or that the time has passed.
+    private var landingNote: (text: String, isWarning: Bool) {
+        let start = startMinute
+        let end = start + Int(durationMinutes)
+        let clashes = dayBlocks
+            .filter { $0.startMinute < end && start < $0.startMinute + max(1, $0.durationMinutes) }
+            .sorted { $0.startMinute < $1.startMinute }
+            .map(\.title)
+        if !clashes.isEmpty {
+            let names = clashes.count == 1 ? clashes[0] : "\(clashes[0]) and \(clashes.count - 1) more"
+            return ("Overlaps \(names)", true)
+        }
+        if Calendar.current.isDateInToday(selectedDate), end <= DayKeyFormatter.minuteOfDay(from: .now) {
+            return ("Has passed", true)
+        }
+        return ("Free", false)
+    }
+
+    /// The listed lengths as capsules, the task's own length among them, and Other for any length.
+    private var lengthChoices: some View {
+        let current = Int(durationMinutes)
+        let presets = preferences.durationPresets
+        return ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(presets.contains(current) ? presets : (presets + [current]).sorted(), id: \.self) { minutes in
+                    ChoiceCapsule(title: Self.shortLength(minutes), isOn: minutes == current) {
+                        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+                            durationMinutes = Double(minutes)
+                        }
+                    }
+                    .accessibilityLabel(DayKeyFormatter.formatDuration(minutes: minutes))
+                }
+                ChoiceCapsule(title: "Other", isOn: false) { choosingLength = true }
+                    .accessibilityLabel("Other length")
+                    .popover(isPresented: $choosingLength) {
+                        VStack(spacing: 8) {
+                            Picker("Length", selection: Binding(
+                                get: { Int(durationMinutes) },
+                                set: { durationMinutes = Double($0) }
+                            )) {
+                                ForEach(Array(stride(from: 5, through: 720, by: 5)), id: \.self) { minutes in
+                                    Text(DayKeyFormatter.formatDuration(minutes: minutes)).tag(minutes)
+                                }
+                            }
+                            .pickerStyle(.wheel)
+                            .frame(width: 220)
+                            Menu("Lengths Listed") {
+                                Picker("Lengths Listed", selection: durationPresetBinding) {
+                                    Text("Standard, 15 min to 2 hr").tag([15, 30, 45, 60, 90, 120])
+                                    Text("Pomodoro, 10 to 100 min").tag([10, 25, 50, 75, 100])
+                                }
+                                .pickerStyle(.inline)
+                            }
+                            .font(.subheadline)
+                        }
+                        .padding()
+                        .presentationCompactAdaptation(.popover)
+                    }
+            }
+            .padding(.horizontal, 16)
+        }
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()
+        .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0))
+        .plannerFeedback(trigger: durationMinutes)
+    }
+
+    /// "15m", "1h", "1½h", "2h 15m".
+    static func shortLength(_ minutes: Int) -> String {
+        let hours = minutes / 60
+        let rest = minutes % 60
+        if hours == 0 { return "\(minutes)m" }
+        if rest == 0 { return "\(hours)h" }
+        if rest == 30 { return "\(hours)½h" }
+        return "\(hours)h \(rest)m"
+    }
 
     private var durationPresetBinding: Binding<[Int]> {
         Binding(
@@ -699,206 +930,236 @@ struct TaskEditorSheet: View {
         )
     }
 
-    private func quickOptionPills(accent: Color) -> some View {
-        HStack(spacing: 10) {
-            if scheduleMode != .inbox {
-                Menu {
-                    Picker("Repeat", selection: $recurrence) {
-                        ForEach(RecurrenceFrequency.allCases) { freq in
-                            Text(Self.shortRepeatLabel(for: freq)).tag(freq)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "repeat")
-                        // Always say the current choice, so you can tell without opening the menu.
-                        Text(recurrence == .none ? "Repeat: Never" : Self.shortRepeatLabel(for: recurrence))
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(recurrence == .none ? PlannerTheme.inkSecondary : accent)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 14, style: .continuous))
+    // MARK: - Repeat
+
+    private var repeatSection: some View {
+        Section {
+            Picker("Repeat", selection: $recurrence) {
+                ForEach(RecurrenceFrequency.allCases) { frequency in
+                    Text(frequency == .none ? "Never" : frequency.shortName).tag(frequency)
                 }
             }
 
-            if preferences.energyMonitorEnabled && scheduleMode == .timeline {
-                Menu {
-                    Picker("Energy", selection: Binding(
-                        get: { energyImpact },
-                        set: { newValue in
-                            energyImpact = newValue
-                            // A level picked by hand stays; the title no longer changes it.
-                            userManuallyPickedEnergy = true
-                        }
-                    )) {
-                        ForEach(EnergyImpact.allCases) { impact in
-                            Text(impact.menuLabel).tag(impact)
-                        }
-                    }
-                    .pickerStyle(.inline)
+            if recurrence.takesWeekdays {
+                NavigationLink {
+                    WeekdayChoiceList(weekdays: $repeatWeekdays)
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "bolt.fill")
-                        Text(energyImpact == .neutral ? "Energy: Neutral" : "Energy \(energyImpact.shortLabel)")
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(energyImpact == .neutral ? PlannerTheme.inkSecondary : accent)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 14, style: .continuous))
+                    LabeledContent("On", value: PlannerTask.weekdayWords(repeatWeekdays))
+                }
+            }
+
+            if recurrence != .none {
+                Picker("End Repeat", selection: $endsRepeat) {
+                    Text("Never").tag(false)
+                    Text("On Date").tag(true)
+                }
+                if endsRepeat {
+                    DatePicker("End Date", selection: $repeatEndDate, in: selectedDate..., displayedComponents: .date)
                 }
             }
         }
         .plannerFeedback(trigger: recurrence)
+    }
+
+    // MARK: - Alert
+
+    @ViewBuilder
+    private var alertSection: some View {
+        if scheduleMode == .allDay {
+            Section {
+                Picker("Alert", selection: $allDayAlert) {
+                    Text("None").tag(AllDayAlert.none)
+                    Text("At Wake Up (\(DayKeyFormatter.formatTime(minuteOfDay: wakeMinute)))").tag(AllDayAlert.wakeUp)
+                    Text("At a Set Time").tag(AllDayAlert.setTime)
+                }
+                if allDayAlert == .setTime {
+                    DatePicker("Time", selection: $allDayAlertTime, displayedComponents: .hourAndMinute)
+                }
+            } footer: {
+                if allDayAlert == .wakeUp {
+                    Text("Moves with Wake Up on that day.")
+                }
+            }
+        } else {
+            Section {
+                NavigationLink {
+                    AlertChoiceList(choices: Self.alertChoices, offsets: $alertOffsets, atEnd: $alertAtEnd)
+                } label: {
+                    LabeledContent("Alert", value: TaskReadSheet.alertWords(offsets: Array(alertOffsets), atEnd: alertAtEnd))
+                }
+            }
+
+            if preferences.energyMonitorEnabled {
+                energySection
+            }
+        }
+    }
+
+    // MARK: - Energy
+
+    /// Restful, Neutral or Tiring, picked by the person (7.10). What the title suggests is
+    /// offered beneath, and set only with a tap (MED-10.2).
+    private var energySection: some View {
+        Section {
+            Picker("Energy", selection: Binding(
+                get: { energyImpact.feel },
+                set: { newValue in
+                    guard newValue != energyImpact.feel else { return }
+                    energyImpact = newValue.storedImpact
+                    userManuallyPickedEnergy = true
+                }
+            )) {
+                ForEach(EnergyFeel.allCases) { feel in
+                    Text(feel.name).tag(feel)
+                }
+            }
+            .pickerStyle(.segmented)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        } header: {
+            Text("Energy")
+        } footer: {
+            if editingTask == nil, !userManuallyPickedEnergy, energyImpact.feel == .neutral,
+               let suggested = preferences.suggestedFeel(forTitle: title) {
+                HStack(spacing: 4) {
+                    Text("Sounds \(suggested.name.lowercased()).")
+                    Button("Mark \(suggested.name)") {
+                        energyImpact = suggested.storedImpact
+                        userManuallyPickedEnergy = true
+                    }
+                    .font(.footnote.weight(.semibold))
+                }
+            }
+        }
         .plannerFeedback(trigger: energyImpact)
     }
 
-    // MARK: - Subtasks & Notes Card
+    // MARK: - Steps
 
-    private func subtasksAndNotesCard(accent: Color) -> some View {
-        let detectedLinks = extractURLs(from: notes)
-        return VStack(alignment: .leading, spacing: 10) {
+    private func stepsSection(accent: Color) -> some View {
+        Section("Steps") {
             ForEach(Array(subtaskDrafts.enumerated()), id: \.element.id) { index, item in
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Button {
                         subtaskDrafts[index].isCompleted.toggle()
                         AudioHapticEngine.shared.playSubtaskToggleFeedback()
                     } label: {
                         Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(item.isCompleted ? accent : PlannerTheme.inkTertiary)
+                            .font(.title3)
+                            .foregroundStyle(item.isCompleted ? accent : Color.secondary)
+                            .contentTransition(.symbolEffect(.replace))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(item.isCompleted ? "Done" : "Not done")
 
-                    TextField("Subtask", text: Binding(
-                        get: { subtaskDrafts[index].title },
-                        set: { subtaskDrafts[index].title = $0 }
+                    TextField("Step", text: Binding(
+                        get: { subtaskDrafts.indices.contains(index) ? subtaskDrafts[index].title : "" },
+                        set: { if subtaskDrafts.indices.contains(index) { subtaskDrafts[index].title = $0 } }
                     ))
-                    .font(.subheadline)
-                    .foregroundStyle(PlannerTheme.inkPrimary)
                     .focused($focusedField, equals: .subtask(item.id))
-
-                    Button {
-                        subtaskDrafts.remove(at: index)
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(PlannerTheme.inkTertiary)
-                    }
-                    .buttonStyle(.plain)
                 }
             }
+            .onDelete { subtaskDrafts.remove(atOffsets: $0) }
 
-            HStack(spacing: 10) {
-                Image(systemName: "circle")
-                    .font(.subheadline)
-                    .foregroundStyle(PlannerTheme.inkTertiary)
-
-                TextField("Add Subtask", text: $newSubtaskTitle)
-                    .font(.subheadline)
+            HStack(spacing: 12) {
+                Image(systemName: "plus.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                TextField("Add Step", text: $newSubtaskTitle)
                     .focused($focusedField, equals: .newSubtask)
                     .submitLabel(.next)
                     .onSubmit {
-                        // Stay in the field so a list of subtasks can be typed in one go.
+                        // Stay in the field so a list of steps can be typed in one go.
                         appendNewSubtask()
                         focusedField = .newSubtask
                     }
-
-                if !newSubtaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button {
-                        appendNewSubtask()
-                    } label: {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(accent)
-                    }
-                    .buttonStyle(.plain)
-                }
             }
+        }
+    }
 
-            Divider().overlay(PlannerTheme.spineLine.opacity(0.6))
+    // MARK: - Duplicate, Move Into, Delete
 
-            // A growing text field: it has a real placeholder (read by VoiceOver) and sizes to its text.
-            TextField("Notes, links or phone numbers", text: $notes, axis: .vertical)
-                .font(.subheadline)
-                .lineLimit(3...8)
-                .focused($focusedField, equals: .notes)
-                .padding(.vertical, 6)
-
-            if !detectedLinks.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(detectedLinks, id: \.self) { url in
-                            Link(destination: url) {
-                                Label(url.host ?? url.absoluteString, systemImage: "link")
-                                    .font(.caption.weight(.medium))
-                            }
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
-                            .tint(accent)
-                        }
+    @ViewBuilder
+    private func actionsSections(for existing: PlannerTask) -> some View {
+        Section {
+            Button("Duplicate", systemImage: "plus.square.on.square") {
+                duplicateTask(existing)
+            }
+            if !nestCandidates.isEmpty {
+                // The same as holding it over another task on the timeline, without dragging.
+                Menu {
+                    ForEach(nestCandidates) { target in
+                        Button(target.title) { moveInto(target.id, existing) }
                     }
+                } label: {
+                    Label("Move Into", systemImage: "arrow.turn.down.right")
                 }
             }
         }
-        .padding(14)
-        .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
+
+        Section {
+            Button("Delete Task", role: .destructive) {
+                requestDelete(existing)
+            }
+            .frame(maxWidth: .infinity)
+            // The questions open from the button that asked them, not the top of the sheet (B29).
+            .confirmationDialog(
+                "Delete this task?",
+                isPresented: $showDeleteConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Delete Task", role: .destructive) {
+                    UndoCenter.shared.record("Deleted \(existing.title)", before: [existing])
+                    modelContext.delete(existing)
+                    try? modelContext.save()
+                    AudioHapticEngine.shared.playDeleteFeedback()
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .recurringDeleteDialog(
+                isPresented: $showRecurringDeleteDialog,
+                task: existing,
+                on: selectedDate
+            ) {
+                dismiss()
+            }
+            .calendarDeleteDialog(task: $deletingCalendarCopy) {
+                dismiss()
+            }
+        }
     }
 
     // MARK: - Toolbar
 
+    /// Close on the first screen only; the others have Back. Add or Done on every screen.
     @ToolbarContentBuilder
-    private var editorToolbar: some ToolbarContent {
-        let isEmptyTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        // Ink on the coloured bar reads in both modes; the band is always a mid-tone task colour.
-        let barInk = Color(red: 0.12, green: 0.10, blue: 0.10)
-
-        ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel") {
-                if hasUnsavedChanges {
-                    showDiscardConfirmation = true
+    private func editorToolbar(isRoot: Bool) -> some ToolbarContent {
+        if isRoot {
+            ToolbarItem(placement: .cancellationAction) {
+                if #available(iOS 26.0, *) {
+                    Button("Close", systemImage: "xmark", role: .close, action: close)
                 } else {
-                    dismiss()
+                    Button("Cancel", action: close)
                 }
-            }
-            .tint(barInk)
-        }
-
-        if let existing = editingTask {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button {
-                        duplicateTask(existing)
-                    } label: {
-                        Label("Duplicate", systemImage: "doc.on.doc")
-                    }
-                    if !nestCandidates.isEmpty {
-                        // The same as holding it over another task on the timeline, without dragging.
-                        Menu {
-                            ForEach(nestCandidates) { target in
-                                Button(target.title) { moveInto(target.id, existing) }
-                            }
-                        } label: {
-                            Label("Move Into", systemImage: "arrow.turn.down.right")
-                        }
-                    }
-                } label: {
-                    Label("More", systemImage: "ellipsis")
-                }
-                .tint(barInk)
             }
         }
 
         ToolbarItem(placement: .confirmationAction) {
-            // Dark ink in both modes here: the bar behind it is the task's colour, not the page.
             SheetConfirmButton(
                 title: editingTask == nil ? "Add" : "Done",
-                ink: barInk,
-                onInk: .white,
-                isDisabled: isEmptyTitle,
+                isDisabled: titleIsEmpty,
                 action: saveAndDismiss
             )
+        }
+    }
+
+    private func close() {
+        if hasUnsavedChanges {
+            showDiscardConfirmation = true
+        } else {
+            dismiss()
         }
     }
 
@@ -906,101 +1167,98 @@ struct TaskEditorSheet: View {
     private var draftSignature: String {
         let subtasks = subtaskDrafts.map { "\($0.title)|\($0.isCompleted)" }.joined(separator: ",")
         return [
-            title, notes, iconName, colorToken, "\(scheduleMode)",
+            title, notes, iconName, category.rawValue, "\(scheduleMode)",
             DayKeyFormatter.string(from: selectedDate),
-            "\(Calendar.current.component(.hour, from: startTime)):\(Calendar.current.component(.minute, from: startTime))",
+            "\(DayKeyFormatter.minuteOfDay(from: startTime))",
             "\(Int(durationMinutes))", subtasks, newSubtaskTitle,
-            "\(alertAtStart)\(alertAtEnd)\(alert5MinBefore)\(alert15MinBefore)",
-            "\(recurrence)", "\(energyImpact)", "\(isCompletedDraft)"
+            "\(alertOffsets.sorted())\(alertAtEnd)",
+            "\(allDayAlert)\(DayKeyFormatter.minuteOfDay(from: allDayAlertTime))",
+            "\(recurrence)\(repeatWeekdays.sorted())\(endsRepeat)\(DayKeyFormatter.string(from: repeatEndDate))",
+            "\(energyImpact)", location
         ].joined(separator: "\u{1F}")
     }
 
     private var hasUnsavedChanges: Bool {
-        hasLoaded && draftSignature != initialDraftSignature
+        hasLoaded && (draftSignature != initialDraftSignature || (isNew && presentation.prefilledTitle != nil))
     }
 
     // MARK: - Helpers
 
-    private func nlpSummaryText(for parsed: ParsedTaskDetails) -> String {
-        var parts: [String] = []
-        if let offset = parsed.dayOffset {
-            parts.append(offset == 0 ? "Today" : "Tomorrow")
-        }
-        if let minute = parsed.startMinute {
-            parts.append(DayKeyFormatter.formatTime(minuteOfDay: minute))
-        }
-        if let duration = parsed.durationMinutes {
-            parts.append(DayKeyFormatter.formatDuration(minutes: duration))
-        }
-        return parts.joined(separator: " · ")
+    /// The chosen day's other tasks, to say what a time overlaps, and its Wake Up: the Wake Up on the timeline,
+    /// or the one set in Settings.
+    private func refreshDay() {
+        let all = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
+        let blocks = TimelineLayoutEngine.dayBlocks(from: all, on: selectedDate)
+        let editingID = presentation.taskID
+        dayBlocks = blocks.filter { !$0.isBookendAnchor && $0.taskID != editingID }
+        wakeMinute = SpatialDragCoordinator.dayWindow(
+            in: TimelineLayoutEngine.buildSlots(blocks: blocks, includeGaps: false),
+            draggedTaskID: nil,
+            fallbackWake: preferences.wakeMinuteOfDay,
+            fallbackSleep: preferences.sleepMinuteOfDay
+        ).wake
     }
 
-    /// Recolours a new task from its title (its type's colour), crossfading the banner.
-    private func suggestColor(for title: String) {
-        let token = preferences.colorToken(forNewTaskTitled: title)
-        guard token != colorToken else { return }
+    /// Sorts a new task into the category its title suggests, crossfading the icon to its colour.
+    private func suggestCategory(for title: String) {
+        let guess = TaskCategory.guess(title: title)
+        guard guess != category else { return }
         PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
-            colorToken = token
-            customColor = Color(hex: TaskColorStyle(token: token).hex)
+            category = guess
         }
-    }
-
-    private func applyParsedDetails(_ parsed: ParsedTaskDetails, playsTick: Bool = true) {
-        if playsTick { AudioHapticEngine.shared.playSelectionTick() }
-        title = parsed.cleanedTitle
-        // Suggest the icon from the cleaned title too ("tomorrow" shouldn't make it a sunrise).
-        // Set it here as well as in onChange(title), which runs too late for a save in the same tap.
-        if !userManuallyPickedIcon {
-            iconName = IconSuggestionEngine.suggestSymbol(for: parsed.cleanedTitle)
-        }
-        if !userManuallyPickedColor && editingTask == nil {
-            suggestColor(for: parsed.cleanedTitle)
-        }
-        if let offset = parsed.dayOffset,
-           let newDate = Calendar.current.date(byAdding: .day, value: offset, to: Calendar.current.startOfDay(for: Date())) {
-            selectedDate = newDate
-        }
-        if let minute = parsed.startMinute {
-            startTime = Self.dateForMinute(minute)
-            scheduleMode = .timeline
-        }
-        if let duration = parsed.durationMinutes {
-            durationMinutes = Double(duration)
-        }
-        detectedParse = nil
     }
 
     private func loadInitialValuesIfNeeded() {
         guard !hasLoaded else { return }
         hasLoaded = true
+        allDayAlertTime = Self.dateForMinute(9 * 60)
 
         if let existing = editingTask {
             title = existing.title
             notes = existing.notes
             iconName = existing.iconName
             userManuallyPickedIcon = true
-            colorToken = existing.colorToken
-            customColor = Color(hex: TaskColorStyle(token: existing.colorToken).hex)
+            category = existing.category
 
             if existing.isInbox {
                 scheduleMode = .inbox
             } else if existing.isAllDay {
                 scheduleMode = .allDay
-                selectedDate = DayKeyFormatter.date(from: existing.dayKey ?? "") ?? Date()
+                selectedDate = Self.shownDate(of: existing, openedOn: presentation.prefilledDayKey)
             } else {
                 scheduleMode = .timeline
-                selectedDate = DayKeyFormatter.date(from: existing.dayKey ?? "") ?? Date()
+                selectedDate = Self.shownDate(of: existing, openedOn: presentation.prefilledDayKey)
                 startTime = Self.dateForMinute(existing.startMinuteOfDay ?? 540)
+            }
+            if existing.recurrence != .none, let start = existing.dayKey,
+               let opened = presentation.prefilledDayKey, opened != start,
+               let openedDate = DayKeyFormatter.date(from: opened), existing.occurs(on: openedDate) {
+                openedOccurrence = (opened, start)
             }
 
             durationMinutes = Double(existing.durationMinutes)
             subtaskDrafts = existing.sortedSubtasks.map { ($0.id, $0.displayTitle, $0.isCompleted, $0.startMinuteOfDay) }
-            alertAtStart = existing.alertOffsets.contains(0)
+            alertOffsets = Set(existing.alertOffsets)
             alertAtEnd = existing.alertAtEnd
-            alert5MinBefore = existing.alertOffsets.contains(-5)
-            alert15MinBefore = existing.alertOffsets.contains(-15)
+            // A task that was not all-day gets the usual all-day alert if it becomes one.
+            if existing.isAllDay {
+                if !existing.allDayAlertOn {
+                    allDayAlert = .none
+                } else if let minute = existing.allDayAlertMinute {
+                    allDayAlert = .setTime
+                    allDayAlertTime = Self.dateForMinute(minute)
+                } else {
+                    allDayAlert = .wakeUp
+                }
+            }
             recurrence = existing.recurrence
+            repeatWeekdays = existing.recurrence.takesWeekdays ? existing.repeatWeekdays() : []
+            if let endKey = existing.recurrenceEndDayKey, let end = DayKeyFormatter.date(from: endKey) {
+                endsRepeat = true
+                repeatEndDate = end
+            }
             energyImpact = existing.energyImpact
+            location = existing.location ?? ""
         } else {
             if presentation.prefilledInbox {
                 scheduleMode = .inbox
@@ -1010,14 +1268,34 @@ struct TaskEditorSheet: View {
             } else {
                 scheduleMode = .timeline
                 selectedDate = DayKeyFormatter.date(from: presentation.prefilledDayKey ?? "") ?? Date()
-                let startMin = presentation.prefilledStartMinute ?? TimelineLayoutEngine.nextStartMinute(after: Date())
+                // Without a time from where it was opened, the first free stretch that day: after now
+                // on today, from Wake Up on any other day, never the clock time on another day.
+                let startMin = presentation.prefilledStartMinute ?? FreeTime.start(
+                    length: max(5, presentation.prefilledDuration),
+                    on: selectedDate,
+                    among: (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
+                )
                 startTime = Self.dateForMinute(startMin)
                 durationMinutes = Double(max(5, presentation.prefilledDuration))
             }
+            if let prefilledTitle = presentation.prefilledTitle {
+                title = prefilledTitle
+            }
+            if let prefilledRecurrence = presentation.prefilledRecurrence {
+                recurrence = prefilledRecurrence
+                if prefilledRecurrence.takesWeekdays {
+                    repeatWeekdays = [Calendar.current.component(.weekday, from: selectedDate)]
+                }
+            }
+            if let offsets = presentation.prefilledAlertOffsets {
+                alertOffsets = Set(offsets)
+            }
+            if let atEnd = presentation.prefilledAlertAtEnd {
+                alertAtEnd = atEnd
+            }
         }
-
-        if let existing = editingTask {
-            isCompletedDraft = existing.isCompleted(on: DayKeyFormatter.string(from: selectedDate))
+        if !endsRepeat {
+            repeatEndDate = Calendar.current.date(byAdding: .month, value: 1, to: selectedDate) ?? selectedDate
         }
     }
 
@@ -1030,45 +1308,50 @@ struct TaskEditorSheet: View {
     }
 
     private func saveAndDismiss() {
-        // Add takes the times read from the title, so "gym 6pm tomorrow" doesn't need Apply first.
-        if TaskTitleParser.shouldAutoApply(
-            parse: detectedParse,
-            isDismissed: detectedParse == dismissedParse,
-            isEditing: editingTask != nil
-        ), let parsed = detectedParse {
-            applyParsedDetails(parsed, playsTick: false)
+        if save() != nil { dismiss() }
+    }
+
+    /// Saves the task and says where a new one went. Nil when there is no title.
+    @discardableResult
+    private func save() -> PlannerTask? {
+        // The words read from the title leave it; the controls already show them.
+        if let parsed = appliedParse {
+            title = parsed.cleanedTitle
         }
+        // A step typed but not yet added with Return is kept, not lost.
+        appendNewSubtask()
 
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty else { return }
-
-        var offsets: [Int] = []
-        if alertAtStart { offsets.append(0) }
-        if alert5MinBefore { offsets.append(-5) }
-        if alert15MinBefore { offsets.append(-15) }
+        guard !trimmedTitle.isEmpty else { return nil }
 
         let targetDayKey: String? = scheduleMode == .inbox ? nil : DayKeyFormatter.string(from: selectedDate)
         let targetStartMinute: Int? = scheduleMode == .timeline ? DayKeyFormatter.minuteOfDay(from: startTime) : nil
         let targetAllDay = scheduleMode == .allDay
+        let repeats = scheduleMode == .inbox ? RecurrenceFrequency.none : recurrence
 
         let task = editingTask ?? PlannerTask(title: trimmedTitle)
         task.title = trimmedTitle
         task.notes = notes
         task.iconName = iconName
-        task.colorToken = colorToken
-        task.dayKey = targetDayKey
+        task.category = category
+        task.dayKey = Self.seriesDayKey(for: targetDayKey, openedOccurrence: openedOccurrence, keepsRepeating: repeats != .none)
         task.startMinuteOfDay = targetStartMinute
         task.isAllDay = targetAllDay
         task.durationMinutes = Int(durationMinutes)
-        task.recurrence = scheduleMode == .inbox ? .none : recurrence
+        task.recurrence = repeats
+        task.recurrenceWeekdays = repeats.takesWeekdays ? repeatWeekdays.sorted() : []
+        task.recurrenceEndDayKey = repeats != .none && endsRepeat ? DayKeyFormatter.string(from: repeatEndDate) : nil
         task.energyImpact = scheduleMode == .timeline ? energyImpact : .neutral
-        task.alertOffsets = offsets
-        task.alertAtEnd = scheduleMode == .timeline ? alertAtEnd : false
-        if editingTask != nil {
-            let completionKey = DayKeyFormatter.string(from: selectedDate)
-            if task.isCompleted(on: completionKey) != isCompletedDraft {
-                task.toggleCompleted(on: completionKey)
-            }
+        let place = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        task.location = place.isEmpty ? nil : place
+        // Earliest first, as the read sheet says them.
+        task.alertOffsets = alertOffsets.sorted()
+        // Kept whatever the kind: alerts fire only for timed tasks anyway, and an Inbox or All-Day
+        // task that is later given a time should still say Time's up (B7).
+        task.alertAtEnd = alertAtEnd
+        if targetAllDay {
+            task.allDayAlertOn = allDayAlert != .none
+            task.allDayAlertMinute = allDayAlert == .setTime ? DayKeyFormatter.minuteOfDay(from: allDayAlertTime) : nil
         }
 
         for existingSub in task.subtasks {
@@ -1088,11 +1371,23 @@ struct TaskEditorSheet: View {
 
         if editingTask == nil {
             modelContext.insert(task)
+            // Says where it went, which matters most when that is not the day on screen (B14).
+            let words: String = switch scheduleMode {
+            case .timeline:
+                "Added to \(TaskQuickActions.dayName(DayKeyFormatter.string(from: selectedDate))) at \(DayKeyFormatter.formatTime(minuteOfDay: targetStartMinute ?? 0))"
+            case .allDay:
+                "Added to \(TaskQuickActions.dayName(DayKeyFormatter.string(from: selectedDate))), all day"
+            case .inbox:
+                "Added to Inbox"
+            }
+            UndoCenter.shared.record(words, before: [], inserting: [task.id])
         }
         try? modelContext.save()
         AudioHapticEngine.shared.playCompletionFeedback()
         onSaved?(targetDayKey)
-        dismiss()
+        // The first task with an alert is when permission to send one is asked (MED-2.2).
+        Task { await NotificationScheduler.shared.requestAuthorizationIfNeeded(for: task) }
+        return task
     }
 
     private func loadNestCandidates(for task: PlannerTask) {
@@ -1113,45 +1408,36 @@ struct TaskEditorSheet: View {
         dismiss()
     }
 
+    /// The same Duplicate as the row's menu: a one-off copy just after it, with Undo.
     private func duplicateTask(_ source: PlannerTask) {
-        let copy = PlannerTask(
-            title: "\(source.title) Copy",
-            notes: source.notes,
-            iconName: source.iconName,
-            colorToken: source.colorToken,
-            dayKey: source.dayKey,
-            startMinuteOfDay: source.startMinuteOfDay.map { min(1425, $0 + source.durationMinutes) },
-            durationMinutes: source.durationMinutes,
-            isAllDay: source.isAllDay,
-            recurrence: .none,
-            energyImpact: source.energyImpact,
-            alertOffsets: source.alertOffsets,
-            alertAtEnd: source.alertAtEnd
-        )
-        for sub in source.sortedSubtasks {
-            copy.subtasks.append(
-                TaskSubtask(
-                    title: sub.title,
-                    isCompleted: false,
-                    sortOrder: sub.sortOrder,
-                    startMinuteOfDay: sub.startMinuteOfDay
-                )
+        if let dayKey = presentation.prefilledDayKey ?? source.dayKey {
+            TaskQuickActions.duplicate(source, on: dayKey, in: modelContext)
+        } else {
+            // An Inbox task has no day: the copy goes to the Inbox too.
+            let copy = PlannerTask(
+                title: "\(source.title) Copy",
+                notes: source.notes,
+                iconName: source.iconName,
+                category: source.category,
+                durationMinutes: source.durationMinutes
             )
+            for sub in source.sortedSubtasks {
+                copy.subtasks.append(TaskSubtask(title: sub.title, sortOrder: sub.sortOrder))
+            }
+            UndoCenter.shared.record("Duplicated \(source.title)", before: [], inserting: [copy.id])
+            modelContext.insert(copy)
+            try? modelContext.save()
         }
-        modelContext.insert(copy)
-        try? modelContext.save()
         AudioHapticEngine.shared.playCompletionFeedback()
         dismiss()
     }
 
-    private func extractURLs(from text: String) -> [URL] {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return detector.matches(in: text, options: [], range: range).compactMap(\.url)
-    }
-
     private func requestDelete(_ existing: PlannerTask) {
-        if existing.isExternal {
+        if existing.isCalendarCopy {
+            deletingCalendarCopy = existing
+        } else if existing.isExternal {
+            // Kept out of sight rather than removed, so the next import does not bring it back.
+            UndoCenter.shared.record("Deleted \(existing.title)", before: [existing])
             existing.isHiddenLocally = true
             try? modelContext.save()
             AudioHapticEngine.shared.playDeleteFeedback()
@@ -1163,15 +1449,31 @@ struct TaskEditorSheet: View {
         }
     }
 
-    private static func shortRepeatLabel(for freq: RecurrenceFrequency) -> String {
-        switch freq {
-        case .none: "Once"
-        case .daily: "Every Day"
-        case .weekdays: "Weekdays"
-        case .weekends: "Weekends"
-        case .weekly: "Weekly"
-        case .monthly: "Monthly"
+    /// The date the editor shows for a task: for a repeating task opened from one of its days,
+    /// that day; otherwise the task's own day.
+    static func shownDate(of task: PlannerTask, openedOn dayKey: String?) -> Date {
+        if task.recurrence != .none, let dayKey, let date = DayKeyFormatter.date(from: dayKey), task.occurs(on: date) {
+            return date
         }
+        return DayKeyFormatter.date(from: task.dayKey ?? "") ?? Date()
+    }
+
+    /// The day a saved task belongs to. A repeating task opened on one of its days keeps the day its
+    /// series starts, moved by as many days as the shown date was changed.
+    static func seriesDayKey(
+        for targetDayKey: String?,
+        openedOccurrence: (dayKey: String, seriesStartKey: String)?,
+        keepsRepeating: Bool,
+        calendar: Calendar = .current
+    ) -> String? {
+        guard keepsRepeating, let targetDayKey, let opened = openedOccurrence,
+              let target = DayKeyFormatter.date(from: targetDayKey, calendar: calendar),
+              let shown = DayKeyFormatter.date(from: opened.dayKey, calendar: calendar),
+              let start = DayKeyFormatter.date(from: opened.seriesStartKey, calendar: calendar),
+              let shift = calendar.dateComponents([.day], from: shown, to: target).day,
+              let moved = calendar.date(byAdding: .day, value: shift, to: start)
+        else { return targetDayKey }
+        return DayKeyFormatter.string(from: moved, calendar: calendar)
     }
 
     private static func dateForMinute(_ minute: Int) -> Date {
@@ -1179,5 +1481,140 @@ struct TaskEditorSheet: View {
         comps.hour = minute / 60
         comps.minute = minute % 60
         return Calendar.current.date(from: comps) ?? Date()
+    }
+}
+
+/// The days a weekly repeat falls on, ticked in a list as the Clock app's alarm Repeat does.
+/// At least one stays ticked.
+private struct WeekdayChoiceList: View {
+    @Binding var weekdays: Set<Int>
+
+    var body: some View {
+        let symbols = Calendar.current.weekdaySymbols
+        List {
+            ForEach(PlannerTask.orderedWeekdays(), id: \.self) { day in
+                let isOn = weekdays.contains(day)
+                Button {
+                    if isOn {
+                        guard weekdays.count > 1 else { return }
+                        weekdays.remove(day)
+                    } else {
+                        weekdays.insert(day)
+                    }
+                    AudioHapticEngine.shared.playSelectionTick()
+                } label: {
+                    HStack {
+                        Text("Every \(symbols[day - 1])")
+                        Spacer()
+                        if isOn {
+                            Image(systemName: "checkmark")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(.tint)
+                        }
+                    }
+                    .contentShape(.rect)
+                }
+                .foregroundStyle(.primary)
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(PlannerTheme.paperCanvas)
+        .navigationTitle("Repeat On")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The alerts of a timed task, ticked in a list as Calendar's alerts are; any number, or none.
+struct AlertChoiceList: View {
+    let choices: [Int]
+    @Binding var offsets: Set<Int>
+    @Binding var atEnd: Bool
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(choices, id: \.self) { offset in
+                    row(offset == 0 ? "At Start" : "\(DayKeyFormatter.formatDuration(minutes: -offset)) Before",
+                        isOn: offsets.contains(offset)) {
+                        if offsets.contains(offset) { offsets.remove(offset) } else { offsets.insert(offset) }
+                    }
+                }
+                row("At End", isOn: atEnd) { atEnd.toggle() }
+            } footer: {
+                Text("One at the start is the usual. Untick them all for none.")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(PlannerTheme.paperCanvas)
+        .navigationTitle("Alert")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ title: String, isOn: Bool, toggle: @escaping () -> Void) -> some View {
+        Button {
+            toggle()
+            AudioHapticEngine.shared.playSelectionTick()
+        } label: {
+            HStack {
+                Text(title)
+                Spacer()
+                if isOn {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.tint)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .foregroundStyle(.primary)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// One choice in a row of capsules: filled when chosen, gray otherwise, as system bordered buttons.
+private struct ChoiceCapsule: View {
+    let title: String
+    var systemImage: String? = nil
+    var iconOnly = false
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let button = Button(action: action) {
+            if let systemImage {
+                if iconOnly {
+                    Label(title, systemImage: systemImage).labelStyle(.iconOnly)
+                } else {
+                    Label(title, systemImage: systemImage)
+                }
+            } else {
+                Text(title)
+            }
+        }
+        .buttonBorderShape(.capsule)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+
+        if isOn {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button.buttonStyle(.bordered).tint(.primary)
+        }
+    }
+}
+
+private extension View {
+    /// The button at the foot of a stage (Next, More Details). On iOS 26 it sits in the system's
+    /// own bar, which fades what scrolls beneath it; before that, on the sheet's paper, so words
+    /// passing under it at large text sizes never show through the button.
+    @ViewBuilder
+    func stageBottomBar<Bar: View>(@ViewBuilder _ bar: @escaping () -> Bar) -> some View {
+        if #available(iOS 26.0, *) {
+            safeAreaBar(edge: .bottom, content: bar)
+        } else {
+            safeAreaInset(edge: .bottom) {
+                bar().background(PlannerTheme.paperCanvas)
+            }
+        }
     }
 }

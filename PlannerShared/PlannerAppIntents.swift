@@ -26,9 +26,11 @@ final class PendingIntentActionStore {
 }
 
 struct OpenNewTimelineTaskIntent: AppIntent {
-    static var title: LocalizedStringResource = "Add Timeline Task"
-    static var description = IntentDescription("Opens the app to add a new scheduled task on today's timeline.")
+    static var title: LocalizedStringResource = "Open New Task"
+    static var description = IntentDescription("Opens the app to add a task to today.")
     static var openAppWhenRun: Bool = true
+    /// Control Center's button. Shortcuts and Siri use Add Task, which takes words (MED-15.1).
+    static var isDiscoverable: Bool = false
 
     @MainActor
     func perform() async throws -> some IntentResult {
@@ -38,8 +40,8 @@ struct OpenNewTimelineTaskIntent: AppIntent {
 }
 
 struct OpenNewInboxTaskIntent: AppIntent {
-    static var title: LocalizedStringResource = "Add Inbox Task"
-    static var description = IntentDescription("Opens the app to quickly capture an untimed task in your Inbox.")
+    static var title: LocalizedStringResource = "Add to Inbox"
+    static var description = IntentDescription("Opens the app to add a task to Inbox, without a day or time.")
     static var openAppWhenRun: Bool = true
 
     @MainActor
@@ -62,15 +64,16 @@ struct StartFocusQuickIntent: LiveActivityIntent {
 }
 
 struct ShowTodayScheduleIntent: AppIntent {
-    static var title: LocalizedStringResource = "Today's Schedule"
-    static var description = IntentDescription("Summarizes your upcoming tasks scheduled for today.")
+    static var title: LocalizedStringResource = "What's Left Today"
+    static var description = IntentDescription("Reads out the tasks still ahead today.")
     static var openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let snapshot = WidgetSnapshotStore.load()
-        let upcoming = snapshot.upcomingBlocks.filter { !$0.isCompleted }
+        // Never the sample tasks: with nothing saved yet, the day is simply clear.
+        let snapshot = WidgetSnapshotStore.loadLive() ?? .empty
+        let upcoming = snapshot.upcoming(at: Date())
         if upcoming.isEmpty {
-            return .result(dialog: "Your timeline is clear for the rest of today.")
+            return .result(dialog: "Nothing is left today.")
         }
         let summary = upcoming.prefix(4).map { item in
             if let minute = item.startMinute {
@@ -78,7 +81,7 @@ struct ShowTodayScheduleIntent: AppIntent {
             }
             return item.title
         }.joined(separator: ", ")
-        return .result(dialog: "Upcoming today: \(summary).")
+        return .result(dialog: "Still ahead today: \(summary).")
     }
 
     private static func formatClock(minute: Int) -> String {
@@ -107,7 +110,7 @@ struct ToggleWidgetTaskCompletionIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         guard let uuid = UUID(uuidString: taskID) else { return .result() }
-        var snapshot = WidgetSnapshotStore.load()
+        var snapshot = WidgetSnapshotStore.loadLive() ?? .empty
         var toggledState: Bool?
         snapshot.upcomingBlocks = snapshot.upcomingBlocks.map { item in
             guard item.id == uuid else { return item }
@@ -153,46 +156,5 @@ struct ToggleWidgetTaskCompletionIntent: AppIntent {
     private static func todayKey() -> String {
         let comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
         return String(format: "%04d-%02d-%02d", comps.year ?? 2026, comps.month ?? 1, comps.day ?? 1)
-    }
-}
-
-struct PlannerShortcuts: AppShortcutsProvider {
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: ShowTodayScheduleIntent(),
-            phrases: [
-                "Show today's schedule in \(.applicationName)",
-                "What's on my timeline in \(.applicationName)"
-            ],
-            shortTitle: "Today's Schedule",
-            systemImageName: "calendar.day.timeline.left"
-        )
-        AppShortcut(
-            intent: OpenNewTimelineTaskIntent(),
-            phrases: [
-                "Add a task in \(.applicationName)",
-                "Schedule a block in \(.applicationName)"
-            ],
-            shortTitle: "New Timeline Task",
-            systemImageName: "plus.circle.fill"
-        )
-        AppShortcut(
-            intent: OpenNewInboxTaskIntent(),
-            phrases: [
-                "Add an inbox task in \(.applicationName)",
-                "Capture a task in \(.applicationName)"
-            ],
-            shortTitle: "New Inbox Task",
-            systemImageName: "tray.and.arrow.down.fill"
-        )
-        AppShortcut(
-            intent: StartFocusQuickIntent(),
-            phrases: [
-                "Focus now with \(.applicationName)",
-                "Start focus timer in \(.applicationName)"
-            ],
-            shortTitle: "Focus Now",
-            systemImageName: "timer"
-        )
     }
 }

@@ -4,7 +4,7 @@ import Foundation
 /// drifts a little every tick and stops altogether while the app is in the background, so the
 /// time left was wrong after switching away. Everything is read from `endDate` at a given moment,
 /// the same moment the Live Activity's own timer uses.
-nonisolated struct FocusCountdown: Equatable, Sendable {
+nonisolated struct FocusCountdown: Codable, Equatable, Sendable {
     /// When the phase ends, while running.
     private(set) var endDate: Date?
     /// What was left when paused.

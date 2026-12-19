@@ -33,8 +33,12 @@ struct DragGhostOverlay: View {
             return DropLabel(text: "Release to Cancel", color: PlannerTheme.energyNeutral)
         }
         // Holding over a tab opens that screen; that outranks the remaining targets.
+        // The + over the bar opens nothing: it adds to the Inbox when let go.
+        if dragCoordinator.isHoveringInboxTab, dragCoordinator.payload == .creatingFromFAB {
+            return DropLabel(text: "Add to Inbox", color: accent)
+        }
         if dragCoordinator.isHoveringTimelineTab || dragCoordinator.isHoveringInboxTab {
-            return DropLabel(text: dragCoordinator.isHoveringInboxTab ? "Opening Inbox…" : "Opening Timeline…", color: accent)
+            return DropLabel(text: dragCoordinator.isHoveringInboxTab ? "Opening Inbox…" : "Opening Today…", color: accent)
         }
         switch dragCoordinator.currentTarget {
         case .inbox:
@@ -65,7 +69,7 @@ struct DragGhostOverlay: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(label.color, in: .capsule)
+                        .background(label.color.fillUnderWhite, in: .capsule)
                         // The words change as the finger moves; crossfade rather than flash.
                         .contentTransition(.opacity)
                         .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: label.text)
@@ -91,7 +95,7 @@ struct DragGhostOverlay: View {
                     }
                     .scaleEffect(dragCoordinator.isHoveringPlusHome ? 0.8 : 1)
                     .opacity(dragCoordinator.isHoveringPlusHome ? 0.7 : 1)
-                    .animation(reduceMotion ? nil : PlannerMotion.snappy, value: dragCoordinator.isHoveringPlusHome)
+                    .animation(reduceMotion ? nil : PlannerMotion.quick, value: dragCoordinator.isHoveringPlusHome)
                 } else {
                     ZStack {
                         Circle()
@@ -119,7 +123,7 @@ struct DragGhostOverlay: View {
             // Over the timeline the inline drop marker already shows the icon at the landing time;
             // hiding the floating copy avoids two competing targets.
             .opacity(isOverTimeline ? 0 : 1)
-            .animation(reduceMotion ? nil : PlannerMotion.snappy, value: dragCoordinator.isHoveringTrash)
+            .animation(reduceMotion ? nil : PlannerMotion.quick, value: dragCoordinator.isHoveringTrash)
         }
     }
 }

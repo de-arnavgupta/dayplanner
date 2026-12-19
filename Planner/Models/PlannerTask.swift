@@ -7,7 +7,11 @@ nonisolated enum RecurrenceFrequency: String, CaseIterable, Codable, Identifiabl
     case weekdays
     case weekends
     case weekly
+    /// On the chosen days of every other week, counted from the week the task starts (MED-4.3).
+    case everyTwoWeeks = "biweekly"
     case monthly
+    /// On the same date each year: birthdays, renewals (MED-4.3).
+    case yearly
 
     var id: String { rawValue }
 
@@ -18,9 +22,19 @@ nonisolated enum RecurrenceFrequency: String, CaseIterable, Codable, Identifiabl
         case .weekdays: "Weekdays (Mon–Fri)"
         case .weekends: "Weekends (Sat–Sun)"
         case .weekly: "Every Week"
+        case .everyTwoWeeks: "Every 2 Weeks"
         case .monthly: "Every Month"
+        case .yearly: "Every Year"
         }
     }
+
+    /// The name alone, for a menu or a chip: "Weekdays" for "Weekdays (Mon–Fri)".
+    var shortName: String {
+        displayName.components(separatedBy: " (").first ?? displayName
+    }
+
+    /// Repeats that fall on chosen days of the week.
+    var takesWeekdays: Bool { self == .weekly || self == .everyTwoWeeks }
 }
 
 nonisolated enum EnergyImpact: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -48,7 +62,7 @@ nonisolated enum EnergyImpact: String, CaseIterable, Codable, Identifiable, Send
     var menuLabel: String {
         switch self {
         case .neutral: displayName
-        default: "\(displayName) · \(hourlyDelta < 0 ? "+" : "−")\(Int(abs(hourlyDelta))) per hour"
+        default: "\(displayName), \(hourlyDelta < 0 ? "+" : "−")\(Int(abs(hourlyDelta))) per hour"
         }
     }
 
@@ -75,6 +89,16 @@ nonisolated enum EnergyImpact: String, CaseIterable, Codable, Identifiable, Send
         }
     }
 
+    /// How the task feels, in the one word the app uses (7.10): the six stored levels read as
+    /// three. Light effort is not tiring.
+    var feel: EnergyFeel {
+        switch self {
+        case .rechargingHigh, .rechargingLow: .restful
+        case .neutral, .drainingLow: .neutral
+        case .drainingMedium, .drainingHigh: .tiring
+        }
+    }
+
     func points(forDurationMinutes minutes: Int) -> Int {
         guard hourlyDelta != 0 else { return 0 }
         let raw = (Double(max(5, minutes)) / 60.0) * hourlyDelta
@@ -82,26 +106,29 @@ nonisolated enum EnergyImpact: String, CaseIterable, Codable, Identifiable, Send
     }
 }
 
-nonisolated enum TimelineDensityMode: String, CaseIterable, Codable, Identifiable, Sendable {
-    case full
-    case simplified
-    case minimal
+/// Restful, Neutral or Tiring: how a task is marked when Energy is on.
+nonisolated enum EnergyFeel: String, CaseIterable, Identifiable, Sendable {
+    case restful
+    case neutral
+    case tiring
 
     var id: String { rawValue }
 
-    var displayName: String {
+    var name: String {
         switch self {
-        case .full: "Full"
-        case .simplified: "Simplified"
-        case .minimal: "Minimal"
+        case .restful: "Restful"
+        case .neutral: "Neutral"
+        case .tiring: "Tiring"
         }
     }
 
-    var description: String {
+    /// The level stored for a task marked this way. A task already stored at a level that reads
+    /// as this feel keeps it.
+    var storedImpact: EnergyImpact {
         switch self {
-        case .full: "Timestamps, free-time prompts & task previews"
-        case .simplified: "Timestamps & clean blocks without gap prompts"
-        case .minimal: "Ultra-calm blocks only — timestamps hidden"
+        case .restful: .rechargingLow
+        case .neutral: .neutral
+        case .tiring: .drainingMedium
         }
     }
 }
@@ -170,7 +197,11 @@ final class PlannerTask {
     var title: String = ""
     var notes: String = ""
     var iconName: String = "checklist"
+    /// Always the category's colour: set through `category`, kept here for the widgets, the Lock
+    /// Screen and backups, which read a colour, not a category.
     var colorToken: String = TaskPaletteColor.appDefault.rawValue
+    /// A `TaskCategory`; empty in tasks made before categories, which are given one at launch.
+    var categoryRaw: String = ""
     /// Canonical yyyy-MM-dd string in user's local calendar. `nil` indicates an Inbox item.
     var dayKey: String?
     /// Minutes from midnight (`0...1439`). `nil` when All-Day or Inbox.
@@ -184,6 +215,9 @@ final class PlannerTask {
 
     var recurrenceRaw: String = RecurrenceFrequency.none.rawValue
     var recurrenceEndDayKey: String?
+    /// For Every Week and Every 2 Weeks: the days it falls on, as `Calendar` weekdays (1 is Sunday).
+    /// Empty means the weekday of its first day, as before days could be chosen.
+    var recurrenceWeekdays: [Int] = []
     var excludedDayKeys: [String] = []
     var completedDayKeys: [String] = []
 
@@ -191,10 +225,19 @@ final class PlannerTask {
     /// Offsets relative to start time in minutes (`0` = at start, `durationMinutes` = at end, `-5` = 5 min before).
     var alertOffsets: [Int] = [0]
     var alertAtEnd: Bool = true
+    /// An all-day task's one alert (MED-4.5). Off for tasks made before it existed.
+    var allDayAlertOn: Bool = false
+    /// When it goes off, in minutes from midnight; nil means at that day's Wake Up.
+    var allDayAlertMinute: Int?
     var customSoundName: String = "Chime"
+    /// Where it happens, as typed ("Pure Gym"); nil for none. Optional, as tasks made before it have none.
+    var location: String?
 
     var externalSourceRaw: String = ExternalTaskSource.native.rawValue
     var externalIdentifier: String?
+    /// A copied calendar event as Calendar last had it (`CalendarSync`): a change made in Calendar
+    /// reaches the copy only if the copy still matches this, so a move made here is never undone.
+    var externalFingerprint: String?
     var isHiddenLocally: Bool = false
     var createdAt: Date = Date()
 
@@ -206,7 +249,7 @@ final class PlannerTask {
         title: String,
         notes: String = "",
         iconName: String = "checklist",
-        colorToken: String = TaskPaletteColor.appDefault.rawValue,
+        category: TaskCategory? = nil,
         dayKey: String? = nil,
         startMinuteOfDay: Int? = nil,
         durationMinutes: Int = 15,
@@ -227,7 +270,6 @@ final class PlannerTask {
         self.title = title
         self.notes = notes
         self.iconName = iconName
-        self.colorToken = colorToken
         self.dayKey = dayKey
         self.startMinuteOfDay = startMinuteOfDay
         self.durationMinutes = durationMinutes
@@ -243,6 +285,17 @@ final class PlannerTask {
         self.alertAtEnd = alertAtEnd
         self.externalSourceRaw = externalSource.rawValue
         self.externalIdentifier = externalIdentifier
+        // Given, or guessed from the title; the colour follows.
+        self.category = category ?? TaskCategory.guess(title: title, isBookendAnchor: isBookendAnchor)
+    }
+
+    /// What kind of task this is. Setting it sets the colour too.
+    var category: TaskCategory {
+        get { TaskCategory(rawValue: categoryRaw) ?? TaskCategory.guess(title: title, isBookendAnchor: isBookendAnchor) }
+        set {
+            categoryRaw = newValue.rawValue
+            colorToken = newValue.colorToken
+        }
     }
 
     var recurrence: RecurrenceFrequency {
@@ -301,18 +354,6 @@ final class PlannerTask {
         }
     }
 
-    /// The day this task belongs to after it is dropped on `targetKey`. A repeating task that
-    /// already happens on that day keeps its first day: the drop changes its time, not when the
-    /// series began, so its earlier days are not lost.
-    func dayKey(afterDropOn targetKey: String, calendar: Calendar = .current) -> String {
-        guard recurrence != .none, let current = dayKey,
-              let target = DayKeyFormatter.date(from: targetKey, calendar: calendar),
-              occurs(on: target, calendar: calendar) else {
-            return targetKey
-        }
-        return current
-    }
-
     func occurs(on date: Date, calendar: Calendar = .current) -> Bool {
         guard !isHiddenLocally, let originKey = dayKey, let originDate = DayKeyFormatter.date(from: originKey, calendar: calendar) else {
             return false
@@ -321,7 +362,8 @@ final class PlannerTask {
         if excludedDayKeys.contains(targetKey) {
             return false
         }
-        if recurrence == .none {
+        // Its own first day always counts, even when it is not one of the chosen weekdays.
+        if recurrence == .none || originKey == targetKey {
             return originKey == targetKey
         }
         let startDay = calendar.startOfDay(for: originDate)
@@ -345,10 +387,56 @@ final class PlannerTask {
         case .weekends:
             return weekday == 1 || weekday == 7
         case .weekly:
-            return weekday == calendar.component(.weekday, from: startDay)
+            return repeatWeekdays(calendar: calendar).contains(weekday)
+        case .everyTwoWeeks:
+            guard repeatWeekdays(calendar: calendar).contains(weekday),
+                  let firstWeek = calendar.dateInterval(of: .weekOfYear, for: startDay)?.start,
+                  let thisWeek = calendar.dateInterval(of: .weekOfYear, for: targetDay)?.start,
+                  let days = calendar.dateComponents([.day], from: firstWeek, to: thisWeek).day
+            else { return false }
+            // Rounded: a week that crosses a clock change is a little more or less than 7 days.
+            return Int((Double(days) / 7).rounded()) % 2 == 0
         case .monthly:
             return calendar.component(.day, from: targetDay) == calendar.component(.day, from: startDay)
+        case .yearly:
+            return calendar.component(.day, from: targetDay) == calendar.component(.day, from: startDay)
+                && calendar.component(.month, from: targetDay) == calendar.component(.month, from: startDay)
         }
+    }
+
+    /// The weekdays a weekly repeat falls on: the chosen ones, or the weekday it starts on.
+    func repeatWeekdays(calendar: Calendar = .current) -> Set<Int> {
+        if !recurrenceWeekdays.isEmpty { return Set(recurrenceWeekdays) }
+        guard let key = dayKey, let start = DayKeyFormatter.date(from: key, calendar: calendar) else { return [] }
+        return [calendar.component(.weekday, from: start)]
+    }
+
+    /// The repeat in words: "Every Week on Mon, Wed", "Every Year, until 5 Jan 2028".
+    func repeatWords(calendar: Calendar = .current) -> String {
+        Self.repeatWords(recurrence, weekdays: repeatWeekdays(calendar: calendar), endDayKey: recurrenceEndDayKey, calendar: calendar)
+    }
+
+    static func repeatWords(_ frequency: RecurrenceFrequency, weekdays: Set<Int>, endDayKey: String?, calendar: Calendar = .current) -> String {
+        guard frequency != .none else { return "Never" }
+        var words = frequency.shortName
+        if frequency.takesWeekdays, !weekdays.isEmpty {
+            words += " on " + weekdayWords(weekdays, calendar: calendar)
+        }
+        if let endDayKey, let end = DayKeyFormatter.date(from: endDayKey, calendar: calendar) {
+            words += ", until " + end.formatted(.dateTime.day().month(.abbreviated).year())
+        }
+        return words
+    }
+
+    /// "Mon, Wed, Fri" in the order the week starts where the person lives.
+    static func weekdayWords(_ weekdays: Set<Int>, calendar: Calendar = .current) -> String {
+        let symbols = calendar.shortWeekdaySymbols
+        return orderedWeekdays(calendar: calendar).filter(weekdays.contains).map { symbols[$0 - 1] }.joined(separator: ", ")
+    }
+
+    /// The seven weekdays (1 is Sunday) starting from the first day of the week here.
+    static func orderedWeekdays(calendar: Calendar = .current) -> [Int] {
+        (0..<7).map { (calendar.firstWeekday - 1 + $0) % 7 + 1 }
     }
 }
 
@@ -397,16 +485,16 @@ nonisolated enum DayKeyFormatter {
         return "\(start)–\(end) (\(formatDuration(minutes: durationMinutes)))"
     }
 
+    /// A length the way the system writes one in the phone's language: "15 min", "1 hr, 30 min".
     static func formatDuration(minutes: Int) -> String {
-        let total = max(1, minutes)
-        let hours = total / 60
-        let mins = total % 60
-        if hours > 0 && mins > 0 {
-            return "\(hours)h \(mins)m"
-        } else if hours > 0 {
-            return "\(hours)h"
-        } else {
-            return "\(mins)m"
-        }
+        Duration.seconds(max(1, minutes) * 60)
+            .formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+    }
+
+    /// A day with its month, and the year only when it is not this year: "18 Dec", "3 Jan 2025".
+    static func shortDate(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        let style = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        return date.formatted(sameYear ? style : style.year())
     }
 }

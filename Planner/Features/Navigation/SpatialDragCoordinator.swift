@@ -66,6 +66,9 @@ final class SpatialDragCoordinator {
     var isHoveringPlusHome = false
     @ObservationIgnored private var hasLeftPlusHome = false
     @ObservationIgnored private var isFABDragInboxOnly = false
+    /// A task carried off the day dial is let go on the Inbox tab to go to the Inbox, as the + is:
+    /// opening the Inbox would take away the page the finger is still on.
+    @ObservationIgnored var dropsOnInboxTab = false
     /// True when the last drag was let go over nothing (or cancelled on the +). The timeline then
     /// goes back to where it was scrolled before the drag instead of staying where the drag left it.
     @ObservationIgnored private(set) var lastDragEndedWithoutDrop = false
@@ -85,19 +88,34 @@ final class SpatialDragCoordinator {
     var fabTrashFrame: CGRect = .zero
     /// The Inbox's Completed box, while it's on screen.
     var inboxCompleteFrame: CGRect = .zero
-    /// Where the Timeline tab sits in the tab bar: holding an Inbox drag over it opens the timeline.
+    /// The Today tab in the tab bar: holding an Inbox drag over it opens Today.
     var timelineTabFrame: CGRect = .zero
     /// True once an Inbox drag has opened the timeline; from then on it drops like any timeline drag.
     var isTimelineRevealedForInboxDrag = false
-    /// The Inbox tab in the tab bar. Resting a timeline task (or the +) on it opens the Inbox, the
-    /// reverse of resting an Inbox task on the Timeline tab.
+    /// The Inbox tab in the tab bar. Resting a task from Today on it opens the Inbox, the
+    /// reverse of resting an Inbox task on the Today tab.
     var inboxTabFrame: CGRect = .zero
     /// Set once the Inbox has opened under a timeline drag: any drop over it moves the task to the Inbox.
     var isInboxRevealedForTimelineDrag = false
     var isHoveringInboxTab = false
-    /// An Inbox drag is resting on the Timeline tab, about to open it.
+    /// An Inbox drag is resting on the Today tab, about to open Today.
     var isHoveringTimelineTab = false
+    /// Where each day of the week strip was last seen. Kept when a week pages away: its frames are
+    /// then off screen, so no drop can land on them. Clearing them as a week left the screen also
+    /// cleared them for good when it came back at the same place, since nothing had moved (B10).
     var dayChipFrames: [String: CGRect] = [:]
+    /// The strip is on screen (Today is open), so its days are drop targets.
+    var isDayStripShowing = false
+    /// Where the day dial is on screen, and how its circle is stretched as it rests, so a task
+    /// carried onto it (the +, or an Inbox task) lands at the time under the finger. Read only
+    /// while a drag is aimed, so they change nothing on screen when set.
+    @ObservationIgnored var dialFrame: CGRect = .zero
+    @ObservationIgnored var dialScale: DayDialScale?
+    /// The day whose dial last said where it is, so a day sliding away does not clear the place
+    /// of the day sliding in.
+    @ObservationIgnored var dialOwner: String?
+    /// The start a carried task would take if it were let go over the dial now.
+    var dialDropMinute: Int?
     // Scroll geometry & current day slots updated by TimelineDayView
     var timelineScrollOffsetY: CGFloat = 0
     var timelineContentTopPadding: CGFloat = 12
@@ -294,8 +312,10 @@ final class SpatialDragCoordinator {
         onOpenInbox: @escaping () -> Void,
         onOpenTimeline: @escaping () -> Void = {}
     ) {
+        var dialMinute: Int?
         // The bedtime tag and the nudged task only make sense while aiming at the timeline.
         defer {
+            setIfChanged(\.dialDropMinute, dialMinute)
             if case .timeline = currentTarget {} else {
                 setIfChanged(\.dayWindowEdge, nil)
                 setIfChanged(\.hoveredOccupiedTaskID, nil)
@@ -348,7 +368,7 @@ final class SpatialDragCoordinator {
         }
 
         // Dragging inside the Inbox: the task doesn't drop onto the timeline from here. It can go to
-        // the Completed box, to the trash (above), or rest on the Timeline tab to open the timeline;
+        // the Completed box, to the trash (above), or rest on the Today tab to open Today;
         // once that's open it drops like any timeline drag.
         if isDraggingFromInbox && !isTimelineRevealedForInboxDrag {
             continuousTimelineY = nil
@@ -392,6 +412,18 @@ final class SpatialDragCoordinator {
             clearDayHover()
             return
         }
+        if inboxTabFrame.insetBy(dx: -6, dy: -6).contains(dragLocation), payload == .creatingFromFAB || dropsOnInboxTab {
+            // The + opens nothing here: letting go on the bar adds the new task to the Inbox.
+            if !isHoveringInboxTab {
+                setIfChanged(\.isHoveringInboxTab, true)
+                AudioHapticEngine.shared.playSelectionTick()
+            }
+            currentTarget = .inbox
+            continuousTimelineY = nil
+            autoScrollVelocity = 0
+            clearDayHover()
+            return
+        }
         if inboxTabFrame.insetBy(dx: -6, dy: -6).contains(dragLocation) {
             if !isHoveringInboxTab {
                 setIfChanged(\.isHoveringInboxTab, true)
@@ -422,7 +454,7 @@ final class SpatialDragCoordinator {
         }
         clearInboxHover()
 
-        if let (dayKey, _) = dayChipFrames.first(where: { $0.value.insetBy(dx: -4, dy: -6).contains(dragLocation) }) {
+        if isDayStripShowing, let (dayKey, _) = dayChipFrames.first(where: { $0.value.insetBy(dx: -4, dy: -6).contains(dragLocation) }) {
             currentTarget = .dayChip(dayKey: dayKey)
             continuousTimelineY = nil
             autoScrollVelocity = 0
@@ -448,6 +480,28 @@ final class SpatialDragCoordinator {
                 AudioHapticEngine.shared.playSelectionTick()
             }
             currentTarget = .allDay
+            continuousTimelineY = nil
+            autoScrollVelocity = 0
+            return
+        }
+
+        // Over the day dial: the finger's angle is the middle of where the task would land.
+        if dialFrame.width > 0, let dialScale,
+           dialFrame.insetBy(dx: -12, dy: -12).contains(dragLocation) {
+            let dx = dragLocation.x - dialFrame.midX
+            let dy = dragLocation.y - dialFrame.midY
+            var degrees = atan2(dx, -dy) * 180 / .pi
+            if degrees < 0 { degrees += 360 }
+            let length = Double(max(1, draggedTaskDurationMinutes ?? 15))
+            let middle = dialScale.minute(at: degrees)
+            let start = Self.dropMinute(rawMinute: Int((middle - length / 2).rounded()), originalStartMinute: nil)
+            let snapped = max(0, min(1440 - Int(length), start))
+            if lastSnappedMinute != snapped {
+                lastSnappedMinute = snapped
+                AudioHapticEngine.shared.playSelectionTick()
+            }
+            dialMinute = snapped
+            currentTarget = .timeline(minuteOfDay: snapped)
             continuousTimelineY = nil
             autoScrollVelocity = 0
             return
@@ -636,6 +690,7 @@ final class SpatialDragCoordinator {
         setIfChanged(\.isHoveringPlusHome, false)
         hasLeftPlusHome = false
         isFABDragInboxOnly = false
+        dropsOnInboxTab = false
         autoScrollSpeed = 0
         lastOnSwitchDay = { _ in }
         lastOnOpenInbox = {}
@@ -647,5 +702,6 @@ final class SpatialDragCoordinator {
         autoScrollVelocity = 0
         setIfChanged(\.dayWindowEdge, nil)
         setIfChanged(\.hoveredOccupiedTaskID, nil)
+        setIfChanged(\.dialDropMinute, nil)
     }
 }

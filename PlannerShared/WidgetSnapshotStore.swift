@@ -13,11 +13,19 @@ nonisolated struct WidgetTaskItem: Codable, Identifiable, Equatable, Sendable {
 }
 
 nonisolated struct WidgetDaySnapshot: Codable, Equatable, Sendable {
+    /// The day's timed tasks, done or not, in order of time, without Wake Up and Bedtime. Readers
+    /// take what is still ahead at their own moment with `upcoming(at:)`.
     var upcomingBlocks: [WidgetTaskItem]
     var inboxItems: [WidgetTaskItem]
     var dailyEnergyUsed: Int
     var dailyEnergyLimit: Int
     var updatedAt: Date
+    /// The day the list is for (its start). A list from another day shows nothing, rather than
+    /// yesterday's tasks under today's date. Missing in snapshots saved before it was added.
+    var day: Date? = nil
+    /// Wake Up and Bedtime, drawn on the widget's dial as on the app's, but never listed or ticked.
+    /// Missing in snapshots saved before it was added.
+    var bookends: [WidgetTaskItem]? = nil
 
     static let empty = WidgetDaySnapshot(
         upcomingBlocks: [],
@@ -89,8 +97,69 @@ nonisolated struct WidgetDaySnapshot: Codable, Equatable, Sendable {
 }
 
 extension WidgetDaySnapshot {
+    /// The tasks not done and not over at `date`, in order of time. Nothing if the list is for
+    /// another day.
+    nonisolated func upcoming(at date: Date, calendar: Calendar = .current) -> [WidgetTaskItem] {
+        if let day, !calendar.isDate(day, inSameDayAs: date) { return [] }
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        let minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+        return upcomingBlocks
+            .filter { !$0.isCompleted && ($0.startMinute ?? 0) + max($0.durationMinutes, 1) > minute }
+            .sorted { ($0.startMinute ?? 0, $0.durationMinutes) < ($1.startMinute ?? 0, $1.durationMinutes) }
+    }
+
+    /// When what `upcoming(at:)` says next changes after `date`: each task's start and end on the
+    /// list's day, and the midnight that ends it. For a widget's timeline.
+    nonisolated func changeTimes(after date: Date, calendar: Calendar = .current) -> [Date] {
+        let start = calendar.startOfDay(for: day ?? date)
+        guard let midnight = calendar.date(byAdding: .day, value: 1, to: start) else { return [] }
+        let minutes = upcomingBlocks.flatMap { item -> [Int] in
+            guard let begin = item.startMinute else { return [] }
+            return [begin, begin + max(item.durationMinutes, 1)]
+        }
+        let times = Set(minutes).compactMap { calendar.date(byAdding: .minute, value: $0, to: start) }
+        return (times + [midnight]).filter { $0 > date && $0 <= midnight }.sorted()
+    }
+
+    /// Whether the list is for the day `date` falls on.
+    nonisolated func isFor(_ date: Date, calendar: Calendar = .current) -> Bool {
+        guard let day else { return true }
+        return calendar.isDate(day, inSameDayAs: date)
+    }
+
+    /// The task under way at `date`, the one ending soonest, if it isn't done.
+    nonisolated func running(at date: Date, calendar: Calendar = .current) -> WidgetTaskItem? {
+        let minute = Self.minute(of: date, calendar: calendar)
+        return upcoming(at: date, calendar: calendar)
+            .filter { ($0.startMinute ?? 0) <= minute }
+            .min { ($0.startMinute ?? 0) + $0.durationMinutes < ($1.startMinute ?? 0) + $1.durationMinutes }
+    }
+
+    /// The next task to start after `date`, not done.
+    nonisolated func next(at date: Date, calendar: Calendar = .current) -> WidgetTaskItem? {
+        let minute = Self.minute(of: date, calendar: calendar)
+        return upcoming(at: date, calendar: calendar).first { ($0.startMinute ?? 0) > minute }
+    }
+
+    /// The tasks not over at `date`, done or not, in order: a ticked one stays, ticked, until it
+    /// ends, so a tick on a widget can be seen and taken back (MIN-13.5).
+    nonisolated func notOver(at date: Date, calendar: Calendar = .current) -> [WidgetTaskItem] {
+        guard isFor(date, calendar: calendar) else { return [] }
+        let minute = Self.minute(of: date, calendar: calendar)
+        return upcomingBlocks
+            .filter { ($0.startMinute ?? 0) + max($0.durationMinutes, 1) > minute }
+            .sorted { ($0.startMinute ?? 0, $0.durationMinutes) < ($1.startMinute ?? 0, $1.durationMinutes) }
+    }
+
+    nonisolated static func minute(of date: Date, calendar: Calendar = .current) -> Int {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+    }
+
     nonisolated func hasSameContent(as other: WidgetDaySnapshot) -> Bool {
-        upcomingBlocks == other.upcomingBlocks
+        day == other.day
+            && bookends == other.bookends
+            && upcomingBlocks == other.upcomingBlocks
             && inboxItems == other.inboxItems
             && dailyEnergyUsed == other.dailyEnergyUsed
             && dailyEnergyLimit == other.dailyEnergyLimit
@@ -126,6 +195,21 @@ nonisolated enum WidgetSnapshotStore {
             WidgetCenter.shared.reloadTimelines(ofKind: kind)
         }
         return true
+    }
+
+    /// Shows a task done on the widgets at once, when it was ticked off away from them (the Live
+    /// Activity's Done), before the app next writes the day.
+    nonisolated static func markCompleted(_ id: UUID) {
+        guard var snapshot = loadLive() else { return }
+        snapshot.upcomingBlocks = snapshot.upcomingBlocks.map { item in
+            guard item.id == id else { return item }
+            return WidgetTaskItem(
+                id: item.id, title: item.title, iconName: item.iconName, colorToken: item.colorToken,
+                startMinute: item.startMinute, durationMinutes: item.durationMinutes,
+                isCompleted: true, isAllDay: item.isAllDay
+            )
+        }
+        save(snapshot)
     }
 
     nonisolated static func load() -> WidgetDaySnapshot {

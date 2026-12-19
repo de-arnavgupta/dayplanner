@@ -1,5 +1,7 @@
+import AppIntents
 import SwiftData
 import SwiftUI
+import UserNotifications
 import TipKit
 
 @main
@@ -13,16 +15,26 @@ struct PlannerApp: App {
         #if DEBUG
         // -demoBusyDay: the same in-memory demo with a full day of tasks, for testing drags and scrolling.
         // -demoOverlaps: the busy day plus tasks that share time, for checking how overlaps are drawn.
+        // -demoQuietDay: the in-memory demo with only two tasks in the day.
+        // -demoStacked: a long task with four short ones inside it, two at the same minute.
+        // -demoDialGallery: every made-up day the dial is tested on, each on a small dial.
+        // -demoNow: any sample day, plus two tasks under way at this moment, sharing their time.
+        // -demoCalendar: any sample day, plus made-up calendar events, one under way now.
+        // -demoGuide: the guided tour of the moves on its own, as a first launch shows it after setup.
         // -demoOnboarding: a first launch, every time. Nothing is kept: the tasks are in memory and
         // the settings go to a scratch store (see AppPreferences), so the real ones are untouched.
         let arguments = ProcessInfo.processInfo.arguments
-        let demo = arguments.contains("-demoTimeline") || arguments.contains("-demoBusyDay") || arguments.contains("-demoOverlaps")
+        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay", "-demoStacked", "-demoDialGallery", "-demoNow", "-demoCalendar", "-demoGuide"]
+            .contains { arguments.contains($0) }
         let rehearsal = arguments.contains(AppPreferences.onboardingRehearsalFlag)
         #else
         let demo = false
         let rehearsal = false
         #endif
         self.isDemoTimeline = demo
+        // Made-up tasks never reach the real Calendar.
+        EventKitImporter.writesToCalendar = !(demo || rehearsal)
+        EventKitImporter.readsCalendar = !rehearsal
 
         do {
             let container = try ModelContainerFactory.makeModelContainer(inMemory: demo || rehearsal)
@@ -32,6 +44,18 @@ struct PlannerApp: App {
             }
             #endif
             self.sharedModelContainer = container
+            // Alerts' buttons (Done, In 10 Minutes, Start Focus) act on the saved tasks, even with
+            // the app in the background. Set before launch finishes, so a tap that opened the app
+            // is answered.
+            // Siri and Shortcuts work on the same saved tasks, with the app closed.
+            AppDependencyManager.shared.add(dependency: container)
+            TaskAlertActions.register()
+            TaskAlertResponder.shared.container = container
+            UNUserNotificationCenter.current().delegate = TaskAlertResponder.shared
+            // The Live Activity's Pause and Done act on the session and the saved tasks.
+            FocusActivityBridge.handler = { command in
+                FocusSessionStore.shared.perform(command, in: container.mainContext)
+            }
         } catch {
             fatalError("Failed to initialize ModelContainer: \(error)")
         }
@@ -45,17 +69,33 @@ struct PlannerApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if isDemoTimeline || preferences.hasCompletedOnboarding {
-                    RootShellView()
-                        .transition(.opacity)
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-demoDialGallery") {
+                    DayDialGallery()
+                } else if ProcessInfo.processInfo.arguments.contains("-demoGuide") {
+                    // -guidePage N opens the tour on its Nth page (0 is the first), to check one page.
+                    GuideTour(startingAt: GuidePage(rawValue: UserDefaults.standard.integer(forKey: "guidePage")) ?? .hello) {}
                 } else {
-                    OnboardingView()
-                        .transition(.opacity)
+                    shell
                 }
+                #else
+                shell
+                #endif
             }
             .animation(PlannerMotion.gentle, value: preferences.hasCompletedOnboarding)
         }
         .modelContainer(sharedModelContainer)
+    }
+
+    @ViewBuilder
+    private var shell: some View {
+        if isDemoTimeline || preferences.hasCompletedOnboarding {
+            RootShellView()
+                .transition(.opacity)
+        } else {
+            OnboardingView()
+                .transition(.opacity)
+        }
     }
 
     #if DEBUG
@@ -64,7 +104,6 @@ struct PlannerApp: App {
         let rise = PlannerTask(
             title: "Wake Up",
             iconName: "sun.max.fill",
-            colorToken: TaskPaletteColor.butter.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 450,
             durationMinutes: 30,
@@ -77,9 +116,8 @@ struct PlannerApp: App {
 
         let deepWork = PlannerTask(
             title: "Design the Timeline",
-            notes: "Polish spring curves & rounded cards",
+            notes: "Polish spring curves & rounded cards. Motion guide: https://developer.apple.com/design/human-interface-guidelines/motion",
             iconName: "laptopcomputer",
-            colorToken: TaskPaletteColor.coral.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 540,
             durationMinutes: 90,
@@ -91,7 +129,6 @@ struct PlannerApp: App {
         let walk = PlannerTask(
             title: "Afternoon Walk & Coffee",
             iconName: "figure.walk",
-            colorToken: TaskPaletteColor.sage.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 720,
             durationMinutes: 45,
@@ -101,7 +138,6 @@ struct PlannerApp: App {
         let allDay = PlannerTask(
             title: "Water Plants",
             iconName: "leaf.fill",
-            colorToken: TaskPaletteColor.sage.rawValue,
             dayKey: todayKey,
             isAllDay: true
         )
@@ -109,7 +145,6 @@ struct PlannerApp: App {
         let windDown = PlannerTask(
             title: "Bedtime",
             iconName: "moon.stars.fill",
-            colorToken: TaskPaletteColor.lavender.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 1350,
             durationMinutes: 30,
@@ -121,7 +156,6 @@ struct PlannerApp: App {
         let inboxIdea = PlannerTask(
             title: "Call the dentist",
             iconName: "phone.fill",
-            colorToken: TaskPaletteColor.sky.rawValue,
             dayKey: nil,
             startMinuteOfDay: nil,
             durationMinutes: 30
@@ -131,7 +165,6 @@ struct PlannerApp: App {
         let review = PlannerTask(
             title: "Review & Notes",
             iconName: "note.text",
-            colorToken: TaskPaletteColor.butter.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 630,
             durationMinutes: 30
@@ -139,7 +172,6 @@ struct PlannerApp: App {
         let dinner = PlannerTask(
             title: "Dinner",
             iconName: "fork.knife",
-            colorToken: TaskPaletteColor.peach.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 1170,
             durationMinutes: 30
@@ -147,7 +179,6 @@ struct PlannerApp: App {
         let reading = PlannerTask(
             title: "Reading",
             iconName: "book.fill",
-            colorToken: TaskPaletteColor.sky.rawValue,
             dayKey: todayKey,
             startMinuteOfDay: 1200,
             durationMinutes: 60
@@ -155,16 +186,43 @@ struct PlannerApp: App {
         let inboxGroceries = PlannerTask(
             title: "Buy groceries",
             iconName: "cart.fill",
-            colorToken: TaskPaletteColor.sage.rawValue,
             dayKey: nil,
             startMinuteOfDay: nil,
             durationMinutes: 45
         )
 
-        for t in [allDay, rise, deepWork, review, walk, dinner, reading, windDown, inboxIdea, inboxGroceries] {
+        let demoArguments = ProcessInfo.processInfo.arguments
+        let quiet = demoArguments.contains("-demoQuietDay")
+        let stacked = demoArguments.contains("-demoStacked")
+        let seeded = quiet
+            ? [rise, walk, reading, windDown, inboxIdea]
+            : stacked
+            ? [allDay, rise, windDown, inboxIdea]
+            : [allDay, rise, deepWork, review, walk, dinner, reading, windDown, inboxIdea, inboxGroceries]
+        for t in seeded {
             context.insert(t)
         }
-        let demoArguments = ProcessInfo.processInfo.arguments
+        if stacked {
+            // A long task with four short ones inside it, two of them at the same minute, and a
+            // 5-minute task alone in the evening.
+            let tasks: [(String, String, TaskPaletteColor, Int, Int)] = [
+                ("Lunch", "fork.knife", .peach, 750, 45),
+                ("Write report", "pencil.and.outline", .lavender, 960, 90),
+                ("Pay rent", "dollarsign.circle.fill", .sage, 975, 15),
+                ("Open windows", "sun.max.fill", .butter, 975, 15),
+                ("Pay phone bill", "dollarsign.circle.fill", .sky, 990, 15),
+                ("Pay card", "dollarsign.circle.fill", .coral, 1005, 15),
+                ("Gym", "dumbbell.fill", .sage, 1080, 60),
+                ("Call home", "phone.fill", .sky, 1200, 5),
+                ("Read", "book.fill", .lavender, 1290, 30)
+            ]
+            for (title, icon, _, start, duration) in tasks {
+                context.insert(PlannerTask(
+                    title: title, iconName: icon,
+                    dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration
+                ))
+            }
+        }
         if demoArguments.contains("-demoBusyDay") || demoArguments.contains("-demoOverlaps") {
             var extras: [(String, String, TaskPaletteColor, Int, Int)] = [
                 ("Emails", "envelope.fill", .sky, 495, 20),
@@ -185,13 +243,71 @@ struct PlannerApp: App {
                     ("One to one", "person.fill", .butter, 870, 45),
                     ("Design review", "paintbrush.fill", .coral, 990, 60),
                     ("Coffee", "cup.and.saucer.fill", .peach, 515, 5),
-                    ("Stretch", "figure.walk", .sage, 520, 5)
+                    ("Stretch", "figure.walk", .sage, 520, 5),
+                    // Four at once, with Standup and Quick sync.
+                    ("Team chat", "bubble.left.and.bubble.right.fill", .sage, 665, 15),
+                    ("Sign off", "checkmark.seal.fill", .lavender, 665, 15)
                 ]
             }
-            for (title, icon, color, start, duration) in extras {
+            for (title, icon, _, start, duration) in extras {
                 context.insert(PlannerTask(
-                    title: title, iconName: icon, colorToken: color.rawValue,
+                    title: title, iconName: icon,
                     dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration
+                ))
+            }
+        }
+        if demoArguments.contains("-demoCalendar") {
+            // Made-up calendar events, as the importer makes them: one long event under way now,
+            // two that share time with each other only, and one in the evening.
+            let minute = DayKeyFormatter.minuteOfDay(from: Date())
+            let events: [(String, String, Int, Int)] = [
+                ("Lecture", "graduationcap.fill", max(0, minute - 60), 240),
+                ("Team call", "phone.fill", 780, 40),
+                ("Commute", "tram.fill", 790, 30),
+                ("Workshop", "person.3.fill", 900, 210),
+                ("Dinner", "fork.knife", 1230, 60)
+            ]
+            for (index, (title, icon, start, duration)) in events.enumerated() {
+                context.insert(PlannerTask(
+                    title: title, iconName: icon, 
+                    dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration,
+                    energyImpact: .neutral, alertOffsets: [], alertAtEnd: false,
+                    externalSource: .appleCalendar, externalIdentifier: "demo-\(index)-\(todayKey)"
+                ))
+            }
+        }
+        if demoArguments.contains("-demoNow") {
+            // Two tasks under way now, one ending sooner than the other, for the Now bar.
+            let minute = DayKeyFormatter.minuteOfDay(from: Date())
+            let underWay: [(String, String, TaskPaletteColor, Int, Int)] = [
+                ("Podcast", "headphones", .sky, max(0, minute - 10), 40),
+                ("Laundry", "washer.fill", .butter, max(0, minute - 5), 20)
+            ]
+            for (title, icon, _, start, duration) in underWay {
+                context.insert(PlannerTask(
+                    title: title, iconName: icon,
+                    dayKey: todayKey, startMinuteOfDay: start, durationMinutes: duration
+                ))
+            }
+        }
+        // A few tasks on the other days, so the week strip's small rings have different days to
+        // show: a quiet morning, a full working day, an evening out, a day with nothing.
+        let week: [(Int, [(String, String, TaskPaletteColor, Int, Int)])] = [
+            (-3, [("Run", "figure.run", .sage, 420, 45), ("Market", "cart.fill", .peach, 600, 60)]),
+            (-2, [("Emails", "envelope.fill", .sky, 540, 30), ("Workshop", "person.3.fill", .lavender, 600, 180),
+                  ("Gym", "dumbbell.fill", .sage, 1080, 60)]),
+            (-1, [("Write report", "pencil.and.outline", .lavender, 540, 240), ("Call home", "phone.fill", .sky, 1200, 15)]),
+            (1, [("Dentist", "cross.case.fill", .coral, 570, 45), ("Lunch", "fork.knife", .peach, 750, 60),
+                 ("Cinema", "film.fill", .butter, 1170, 150)]),
+            (3, [("Hike", "figure.hiking", .sage, 480, 300)])
+        ]
+        for (offset, tasks) in week {
+            guard let day = Calendar.current.date(byAdding: .day, value: offset, to: Date()) else { continue }
+            let key = DayKeyFormatter.string(from: day)
+            for (title, icon, _, start, duration) in tasks {
+                context.insert(PlannerTask(
+                    title: title, iconName: icon,
+                    dayKey: key, startMinuteOfDay: start, durationMinutes: duration
                 ))
             }
         }

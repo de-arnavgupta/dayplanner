@@ -1,16 +1,22 @@
 import SwiftData
 import SwiftUI
 
-struct AllDayStripView: View {
+struct AllDayStripView<MenuItems: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let date: Date
     let allDayTasks: [PlannerTask]
     let dragCoordinator: SpatialDragCoordinator
+    /// Only the day on screen says where its strip is: a neighbour kept ready beside it does not.
+    var isCurrent = true
     let onTapTask: (PlannerTask) -> Void
     let onToggleComplete: (PlannerTask) -> Void
     let onDropComplete: ((ActiveDragPayload, DragDropTarget)) -> Void
+    /// The same moves a row's touch-and-hold menu offers.
+    @ViewBuilder let menuItems: (PlannerTask) -> MenuItems
 
     @Environment(\.colorScheme) private var colorScheme
+    /// Where the strip is, kept so it can be told again when its day is swiped to.
+    @State private var frame = CGRect.zero
     private var preferences: AppPreferences { .shared }
 
     var body: some View {
@@ -18,13 +24,20 @@ struct AllDayStripView: View {
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
         let dayKey = DayKeyFormatter.string(from: date)
 
-        VStack(alignment: .leading, spacing: 6) {
+        // The band keeps the height of a row of chips on every day, with or without all-day
+        // tasks, so the circle beneath stays at one height as you go from day to day. An unseen
+        // chip sets it, so it matches at every text size.
+        ZStack(alignment: .leading) {
+            heightOfAChip.hidden()
+
             if !allDayTasks.isEmpty || isDropTargeted || dragCoordinator.isDragging {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         Text("All-day")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(PlannerTheme.inkSecondary)
+                            // A label in the strip's margin: the chips beside it keep growing.
+                            .railTextSize()
                             .padding(.trailing, 2)
 
                         ForEach(allDayTasks) { task in
@@ -52,7 +65,6 @@ struct AllDayStripView: View {
                                         .contentShape(.circle.inset(by: -12))
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel(completed ? "Mark \(task.title) incomplete" : "Mark \(task.title) complete")
                             }
                             .padding(.horizontal, 11)
                             .padding(.vertical, 7)
@@ -73,6 +85,9 @@ struct AllDayStripView: View {
                                     .onChanged { value in
                                         if case .second(true, let drag) = value, let drag {
                                             if !dragCoordinator.isDragging {
+                                                // A hold that stays still is the menu's: the chip is
+                                                // picked up only once the finger moves.
+                                                guard hypot(drag.translation.width, drag.translation.height) > 4 else { return }
                                                 dragCoordinator.beginTaskDrag(task: task, at: drag.location)
                                             } else {
                                                 dragCoordinator.updateDrag(to: drag.location, onSwitchDay: { _ in }, onOpenInbox: {})
@@ -87,6 +102,22 @@ struct AllDayStripView: View {
                                         }
                                     }
                             )
+                            // Touch and hold, still: the row's moves. Move the finger instead and
+                            // the chip is carried, as the system does with a lifted item.
+                            .contextMenu { menuItems(task) }
+                            // VoiceOver hears one chip: its name, that it is all day and whether it
+                            // is done. A double-tap opens it; the tick and the moves are actions.
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(task.title)
+                            .accessibilityValue(completed ? "All day, done" : "All day")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { onTapTask(task) }
+                            .accessibilityActions {
+                                Button(completed ? "Mark incomplete" : "Mark complete") {
+                                    onToggleComplete(task)
+                                }
+                                menuItems(task)
+                            }
                         }
 
                         if isDropTargeted {
@@ -111,15 +142,31 @@ struct AllDayStripView: View {
                 )
             }
         }
-        .frame(minHeight: (!allDayTasks.isEmpty || dragCoordinator.isDragging) ? 42 : 4)
-        .animation(reduceMotion ? nil : PlannerMotion.snappy, value: isDropTargeted)
-        .animation(reduceMotion ? nil : PlannerMotion.snappy, value: allDayTasks.count)
+        .animation(reduceMotion ? nil : PlannerMotion.quick, value: isDropTargeted)
+        .animation(reduceMotion ? nil : PlannerMotion.quick, value: allDayTasks.count)
         .background {
             Color.clear.onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .global)
             } action: { newFrame in
-                dragCoordinator.allDayZoneFrame = newFrame
+                frame = newFrame
+                if isCurrent { dragCoordinator.allDayZoneFrame = newFrame }
             }
         }
+        .onChange(of: isCurrent) {
+            if isCurrent { dragCoordinator.allDayZoneFrame = frame }
+        }
+    }
+
+    /// A chip like the ones above, laid out but never shown.
+    private var heightOfAChip: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "circle").font(.caption.weight(.semibold))
+            Text("All-day").plannerText(.caption, weight: .semibold)
+            Image(systemName: "circle").font(.subheadline.weight(.semibold))
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .padding(.vertical, 6)
+        .accessibilityHidden(true)
     }
 }

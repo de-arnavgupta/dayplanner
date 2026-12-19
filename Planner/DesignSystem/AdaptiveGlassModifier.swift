@@ -59,12 +59,13 @@ struct NativeProminentButtonModifier: ViewModifier {
             content
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
-                .tint(tint)
+                // Its label is white: the colour is deepened until the label reads.
+                .tint(tint.fillUnderWhite)
         } else {
             content
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
-                .tint(tint)
+                .tint(tint.fillUnderWhite)
         }
     }
 }
@@ -107,23 +108,25 @@ extension View {
     }
 }
 
-/// The confirming button of every sheet (Add, Done): one look everywhere, ink with the page colour
-/// on it, so it reads the same on a plain sheet and on a task-coloured bar.
+/// The confirming button of every sheet (Add, Done, Plan): one look everywhere (W-10). On iOS 26
+/// the system's own confirm button, a checkmark in the app colour; before it, the title in semibold.
+/// The title is what VoiceOver says.
 struct SheetConfirmButton: View {
     let title: String
-    var ink: Color = PlannerTheme.inkPrimary
-    var onInk: Color = PlannerTheme.paperCanvas
     var isDisabled = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            // Set on the label: the prominent style otherwise picks its own text colour per mode.
-            Text(title)
-                .foregroundStyle(isDisabled ? onInk.opacity(0.5) : onInk)
+        Group {
+            if #available(iOS 26.0, *) {
+                Button(title, systemImage: "checkmark", role: .confirm, action: action)
+            } else {
+                Button(title, action: action)
+                    .fontWeight(.semibold)
+            }
         }
-        .confirmationToolbarButton()
-        .tint(ink)
+        // The app colour, whatever the sheet's own tint: a task-coloured form keeps the same Done.
+        .tint(Color.plannerAppTint)
         .disabled(isDisabled)
     }
 }

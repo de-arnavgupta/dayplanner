@@ -32,18 +32,31 @@ struct WeekHeaderStripView: View {
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $weekOffset)
         .scrollIndicators(.hidden)
-        .frame(height: 68)
+        .frame(height: 70)
         .padding(.bottom, 4)
         .background(PlannerTheme.paperCanvas)
         // The strip is rebuilt when coming back from the week or month view; start it on the
         // selected day's week, not this week.
-        .onAppear { syncWeekOffset(to: selectedDate) }
+        .onAppear {
+            syncWeekOffset(to: selectedDate)
+            dragCoordinator.isDayStripShowing = true
+        }
+        .onDisappear { dragCoordinator.isDayStripShowing = false }
         .onChange(of: selectedDate) { _, newDate in syncWeekOffset(to: newDate) }
     }
 
+    /// The strip follows the day. Into the next or the previous week it slides, as the day page
+    /// does; further, it is there at once.
     private func syncWeekOffset(to date: Date) {
         let offset = weekOffset(for: date)
-        if offset != weekOffset { weekOffset = offset }
+        guard offset != weekOffset else { return }
+        if let current = weekOffset, abs(current - offset) == 1 {
+            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { weekOffset = offset }
+        } else {
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { weekOffset = offset }
+        }
     }
 
     /// How many weeks the week holding `date` is from this week.
@@ -56,7 +69,7 @@ struct WeekHeaderStripView: View {
     private func weekRow(forOffset offset: Int) -> some View {
         let baseWeekStart = calendar.date(byAdding: .weekOfYear, value: offset, to: weekStart(for: Date())) ?? Date()
         let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: baseWeekStart) }
-        let dotTokens = TimelineLayoutEngine.dotColorTokens(for: days, tasks: allTasks, calendar: calendar)
+        let rings = TimelineLayoutEngine.ringSegments(for: days, tasks: allTasks, calendar: calendar)
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         return HStack(spacing: 4) {
@@ -65,55 +78,42 @@ struct WeekHeaderStripView: View {
                 let isSelected = calendar.isDate(day, inSameDayAs: selectedDate)
                 let isToday = calendar.isDateInToday(day)
                 let isHoveredForDrop = dragCoordinator.hoveredDayKey == dayKey
-                let dotColors = (dotTokens[dayKey] ?? []).map { TaskColorStyle(token: $0).badgeColor }
+                let ring = rings[dayKey] ?? []
 
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
-                    PlannerMotion.run(PlannerMotion.snappy, reduceMotion: reduceMotion) {
+                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
                         selectedDate = day
                     }
                 } label: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 5) {
                         Text(day.formatted(.dateTime.weekday(.abbreviated)))
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(isToday ? accent.readable() : PlannerTheme.inkSecondary)
 
+                        // The date inside a small dial of its day. The day on screen has a
+                        // filled disc; today's number is bold and in the app's color.
                         Text(day.formatted(.dateTime.day()))
-                            .font(.subheadline.weight(isSelected || isToday ? .bold : .semibold).monospacedDigit())
+                            .font(.footnote.weight(isSelected || isToday ? .bold : .semibold).monospacedDigit())
                             .foregroundStyle(
                                 isSelected
                                     ? PlannerTheme.paperCanvas
                                     : (isToday ? accent.readable() : PlannerTheme.inkPrimary)
                             )
-                            .frame(width: 28, height: 28)
+                            .frame(width: 40, height: 40)
                             .background {
                                 if isSelected {
                                     Circle()
                                         .fill(PlannerTheme.inkPrimary)
+                                        .padding(6)
                                         .matchedGeometryEffect(id: "selectedDayCircle", in: weekNamespace)
                                 } else if isHoveredForDrop {
                                     Circle()
                                         .fill(accent.opacity(0.25))
-                                        .overlay(Circle().strokeBorder(accent, lineWidth: 1.5))
+                                        .padding(6)
                                 }
                             }
-
-                        HStack(spacing: -2) {
-                            if dotColors.isEmpty {
-                                Circle().fill(Color.clear).frame(width: 8, height: 8)
-                            } else {
-                                ForEach(Array(dotColors.prefix(3).enumerated()), id: \.offset) { _, color in
-                                    Circle()
-                                        .fill(color.opacity(0.85))
-                                        .frame(width: 8, height: 8)
-                                        .overlay(
-                                            Circle()
-                                                .strokeBorder(PlannerTheme.paperCanvas, lineWidth: 1)
-                                        )
-                                }
-                            }
-                        }
-                        .frame(height: 9)
+                            .background { DayRing(segments: ring) }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
@@ -123,6 +123,9 @@ struct WeekHeaderStripView: View {
                     .railTextSize()
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                .accessibilityValue(ring.isEmpty ? "Nothing planned" : (ring.count == 1 ? "1 task" : "\(ring.count) tasks"))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .accessibilityShowsLargeContentViewer {
                     Text(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
                 }
@@ -133,8 +136,6 @@ struct WeekHeaderStripView: View {
                         dragCoordinator.dayChipFrames[dayKey] = newFrame
                     }
                 }
-                // A week paged away is no drop target; don't leave its frames for the drag to search.
-                .onDisappear { dragCoordinator.dayChipFrames[dayKey] = nil }
                 .contextMenu {
                     Button {
                         onOpenCatchUp()

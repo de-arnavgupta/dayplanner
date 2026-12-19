@@ -6,11 +6,11 @@ struct NewTimelineTaskControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "PlannerNewTimelineTaskControl") {
             ControlWidgetButton(action: OpenNewTimelineTaskIntent()) {
-                Label("New Timeline Task", systemImage: "plus.circle.fill")
+                Label("Add Task", systemImage: "plus.circle.fill")
             }
         }
-        .displayName("Add Timeline Task")
-        .description("Quickly schedule a new block on today's timeline.")
+        .displayName("Add Task")
+        .description("Adds a task to today at the next free time.")
     }
 }
 
@@ -18,11 +18,11 @@ struct NewInboxTaskControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "PlannerNewInboxTaskControl") {
             ControlWidgetButton(action: OpenNewInboxTaskIntent()) {
-                Label("New Inbox Task", systemImage: "tray.and.arrow.down.fill")
+                Label("Add to Inbox", systemImage: "tray.and.arrow.down.fill")
             }
         }
-        .displayName("Add Inbox Task")
-        .description("Capture a task directly into your Inbox.")
+        .displayName("Add to Inbox")
+        .description("Adds a task to Inbox, without a day or time.")
     }
 }
 
@@ -34,6 +34,6 @@ struct StartFocusControl: ControlWidget {
             }
         }
         .displayName("Focus Now")
-        .description("Start the Focus Timer for your active or upcoming block.")
+        .description("Starts Focus on the task under way, or the next one.")
     }
 }

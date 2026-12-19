@@ -158,6 +158,14 @@ nonisolated struct EnergySummary: Equatable, Sendable {
     }
 }
 
+/// One task on the small ring round a date in the week strip.
+nonisolated struct DayRingSegment: Equatable, Sendable {
+    /// Minutes after midnight, 0 to 1440.
+    var startMinute: Int
+    var endMinute: Int
+    var colorToken: String
+}
+
 nonisolated enum DayRelation: Equatable, Sendable {
     case past
     case today
@@ -541,24 +549,43 @@ nonisolated enum TimelineLayoutEngine {
         return result
     }
 
-    static func pastIncompleteTasks(
-        from tasks: [PlannerTask],
-        before referenceDate: Date = Date(),
+    /// For each of `days`, the timed tasks of that day as stretches of the 24 hours, in the order
+    /// they start: what the small ring round each date in the week strip is drawn from. Like
+    /// `dotColorTokens`, it reads every task once for the whole week, not once a day.
+    static func ringSegments(
+        for days: [Date],
+        tasks: [PlannerTask],
         calendar: Calendar = .current
-    ) -> [PlannerTask] {
-        let todayStart = calendar.startOfDay(for: referenceDate)
-        return tasks.filter { task in
-            guard !task.isHiddenLocally,
-                  !task.isBookendAnchor,
-                  !task.isExternal,
-                  task.recurrence == .none,
-                  !task.isCompleted,
-                  let key = task.dayKey,
-                  let date = DayKeyFormatter.date(from: key, calendar: calendar) else {
-                return false
+    ) -> [String: [DayRingSegment]] {
+        let keys = days.map { DayKeyFormatter.string(from: $0, calendar: calendar) }
+        let wanted = Set(keys)
+        var oneOffByDay: [String: [PlannerTask]] = [:]
+        var repeating: [PlannerTask] = []
+        // Calendar events too: the small rings show the day as the circle does.
+        for task in tasks where !task.isBookendAnchor && !task.isHiddenLocally && !task.isAllDay {
+            guard task.startMinuteOfDay != nil else { continue }
+            if task.recurrence == .none {
+                guard let key = task.dayKey, wanted.contains(key), !task.excludedDayKeys.contains(key) else { continue }
+                oneOffByDay[key, default: []].append(task)
+            } else {
+                repeating.append(task)
             }
-            return calendar.startOfDay(for: date) < todayStart
         }
-        .sorted { ($0.dayKey ?? "") > ($1.dayKey ?? "") }
+
+        var result: [String: [DayRingSegment]] = [:]
+        for (day, key) in zip(days, keys) {
+            let matches = (oneOffByDay[key] ?? []) + repeating.filter { $0.occurs(on: day, calendar: calendar) }
+            var segments: [DayRingSegment] = []
+            for task in matches {
+                let start = max(0, min(1439, task.startMinuteOfDay ?? 0))
+                let end = min(1440, start + max(1, task.durationMinutes))
+                segments.append(DayRingSegment(startMinute: start, endMinute: end, colorToken: task.colorToken))
+            }
+            segments.sort { first, second in
+                first.startMinute != second.startMinute ? first.startMinute < second.startMinute : first.endMinute < second.endMinute
+            }
+            result[key] = segments
+        }
+        return result
     }
 }

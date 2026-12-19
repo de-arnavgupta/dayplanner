@@ -38,6 +38,11 @@ struct PlannerBackupPayload: Codable, Sendable {
         var inboxOrder: Int? = nil
         var customSoundName: String? = nil
         var createdAt: Date? = nil
+        var categoryRaw: String? = nil
+        var recurrenceWeekdays: [Int]? = nil
+        var allDayAlertOn: Bool? = nil
+        var allDayAlertMinute: Int? = nil
+        var location: String? = nil
     }
 
     let exportedAt: Date
@@ -97,7 +102,12 @@ enum BackupExportService {
                 allDayOrder: task.allDayOrder,
                 inboxOrder: task.inboxOrder,
                 customSoundName: task.customSoundName,
-                createdAt: task.createdAt
+                createdAt: task.createdAt,
+                categoryRaw: task.categoryRaw,
+                recurrenceWeekdays: task.recurrenceWeekdays,
+                allDayAlertOn: task.allDayAlertOn,
+                allDayAlertMinute: task.allDayAlertMinute,
+                location: task.location
             )
         }
         let payload = PlannerBackupPayload(exportedAt: Date(), appVersion: "1.0", tasks: dtos)
@@ -107,8 +117,12 @@ enum BackupExportService {
         return try encoder.encode(payload)
     }
 
-    nonisolated static let dailyBackupPrefix = "struct-backup-"
-    nonisolated static let preRestorePrefix = "struct-pre-restore-"
+    nonisolated static let dailyBackupPrefix = "planner-backup-"
+    nonisolated static let preRestorePrefix = "planner-pre-restore-"
+    nonisolated static let preDeletePrefix = "planner-pre-delete-"
+    /// Names written before the rename (B25), still read so older backups keep their labels.
+    private nonisolated static let legacyDailyPrefix = "struct" + "-backup-"
+    private nonisolated static let legacyPreRestorePrefix = "struct" + "-pre-restore-"
 
     nonisolated static var backupsDirectory: URL? {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
@@ -170,6 +184,34 @@ enum BackupExportService {
         return snapshotURL
     }
 
+    /// Delete Everything: every task, Inbox and repeating ones included, after saving them to a
+    /// copy that the backups list can restore. Wake Up and Bedtime stay, as the ends of every day.
+    /// Calendar and Reminders are not touched; their items are copied in again at the next read.
+    @discardableResult
+    static func deleteEverythingSafely(
+        in context: ModelContext,
+        snapshotDirectory: URL? = backupsDirectory,
+        now: Date = Date()
+    ) throws -> URL {
+        guard let directory = snapshotDirectory else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let tasks = try context.fetch(FetchDescriptor<PlannerTask>())
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        let snapshotURL = try writeSnapshot(
+            tasks: tasks,
+            name: "\(preDeletePrefix)\(formatter.string(from: now))",
+            in: directory
+        )
+        for task in tasks where !task.isBookendAnchor {
+            context.delete(task)
+        }
+        try context.save()
+        return snapshotURL
+    }
+
     static func listLocalBackups(in directory: URL? = backupsDirectory) -> [URL] {
         guard let directory else { return [] }
         return sortedNewestFirst(jsonFiles(in: directory))
@@ -182,16 +224,21 @@ enum BackupExportService {
         let parser = DateFormatter()
         parser.locale = Locale(identifier: "en_US_POSIX")
 
-        if name.hasPrefix(preRestorePrefix) {
-            let stamp = String(name.dropFirst(preRestorePrefix.count))
+        if let prefix = [preRestorePrefix, legacyPreRestorePrefix].first(where: name.hasPrefix) {
+            let stamp = String(name.dropFirst(prefix.count))
             for format in ["yyyy-MM-dd-HHmmss", "yyyy-MM-dd-HHmm"] {
                 parser.dateFormat = format
                 if let date = parser.date(from: stamp) {
-                    return "Saved before restore · \(date.formatted(date: .abbreviated, time: .shortened))"
+                    return "Saved before restore, \(date.formatted(date: .abbreviated, time: .shortened))"
                 }
             }
-        } else if name.hasPrefix(dailyBackupPrefix) {
-            let stamp = String(name.dropFirst(dailyBackupPrefix.count))
+        } else if name.hasPrefix(preDeletePrefix) {
+            parser.dateFormat = "yyyy-MM-dd-HHmmss"
+            if let date = parser.date(from: String(name.dropFirst(preDeletePrefix.count))) {
+                return "Saved before Delete Everything, \(date.formatted(date: .abbreviated, time: .shortened))"
+            }
+        } else if let prefix = [dailyBackupPrefix, legacyDailyPrefix].first(where: name.hasPrefix) {
+            let stamp = String(name.dropFirst(prefix.count))
             if let date = DayKeyFormatter.date(from: stamp) {
                 return "Backup from \(date.formatted(date: .abbreviated, time: .omitted))"
             }
@@ -217,7 +264,8 @@ enum BackupExportService {
                 title: dto.title,
                 notes: dto.notes,
                 iconName: dto.iconName,
-                colorToken: dto.colorToken,
+                // Older backups have no category: the title chooses one, as for older tasks.
+                category: dto.categoryRaw.flatMap(TaskCategory.init(rawValue:)),
                 dayKey: dto.dayKey,
                 startMinuteOfDay: dto.startMinuteOfDay,
                 durationMinutes: dto.durationMinutes,
@@ -236,6 +284,10 @@ enum BackupExportService {
             restored.completedDayKeys = dto.completedDayKeys ?? []
             restored.allDayOrder = dto.allDayOrder ?? 0
             restored.inboxOrder = dto.inboxOrder ?? 0
+            restored.recurrenceWeekdays = dto.recurrenceWeekdays ?? []
+            restored.allDayAlertOn = dto.allDayAlertOn ?? false
+            restored.allDayAlertMinute = dto.allDayAlertMinute
+            restored.location = dto.location
             if let sound = dto.customSoundName { restored.customSoundName = sound }
             if let createdAt = dto.createdAt { restored.createdAt = createdAt }
             for sub in dto.subtasks {

@@ -3,6 +3,7 @@ import Foundation
 import SwiftData
 import SwiftUI
 import Testing
+import UIKit
 @testable import Planner
 
 @Suite("Planner Domain Logic & Timeline Engine")
@@ -174,7 +175,7 @@ struct PlannerDomainTests {
             title: "Prepare Demo",
             notes: "Check slides",
             iconName: "laptopcomputer",
-            colorToken: TaskPaletteColor.sky.rawValue,
+            category: .leisure,
             dayKey: "2026-12-10",
             startMinuteOfDay: 600,
             durationMinutes: 45,
@@ -185,7 +186,7 @@ struct PlannerDomainTests {
         try context.save()
 
         let data = try BackupExportService.makeExportData(from: [task])
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("struct-test-backup.json")
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("planner-test-backup.json")
         try data.write(to: tempURL)
         defer { try? FileManager.default.removeItem(at: tempURL) }
 
@@ -196,6 +197,9 @@ struct PlannerDomainTests {
         let restored = try restoreContext.fetch(FetchDescriptor<PlannerTask>())
         #expect(restored.count == 1)
         #expect(restored.first?.title == "Prepare Demo")
+        // A category chosen by hand, not the one the title suggests, comes back with its colour.
+        #expect(restored.first?.category == .leisure)
+        #expect(restored.first?.colorToken == TaskPaletteColor.plum.rawValue)
         #expect(restored.first?.subtasks.count == 1)
         #expect(restored.first?.subtasks.first?.isCompleted == true)
     }
@@ -272,10 +276,10 @@ struct PlannerDomainTests {
     func preferencesObservationTracking() {
         let prefs = AppPreferences.shared
         let initialOnboarding = prefs.hasCompletedOnboarding
-        let initialDensity = prefs.densityMode
+        let initialSleep = prefs.sleepMinuteOfDay
         defer {
             prefs.hasCompletedOnboarding = initialOnboarding
-            prefs.densityMode = initialDensity
+            prefs.sleepMinuteOfDay = initialSleep
         }
 
         var didChangeOnboarding = false
@@ -287,14 +291,14 @@ struct PlannerDomainTests {
         prefs.hasCompletedOnboarding = !initialOnboarding
         #expect(didChangeOnboarding == true)
 
-        var didChangeDensity = false
+        var didChangeSleep = false
         withObservationTracking {
-            _ = prefs.densityMode
+            _ = prefs.sleepMinuteOfDay
         } onChange: {
-            didChangeDensity = true
+            didChangeSleep = true
         }
-        prefs.densityMode = (initialDensity == .full) ? .minimal : .full
-        #expect(didChangeDensity == true)
+        prefs.sleepMinuteOfDay = initialSleep == 1380 ? 1350 : 1380
+        #expect(didChangeSleep == true)
     }
 
     @Test("WidgetSnapshotStore persists and reloads timeline and inbox snapshots")
@@ -555,8 +559,74 @@ struct PlannerDomainTests {
         #expect(parsed?.durationMinutes == 90)
     }
 
+    @Test("A place after at or @ is read only when asked for, and only as a name")
+    func titleParserReadsPlaces() {
+        let gym = TaskTitleParser.parse("Gym with Sam at 18:00 for 1h at Pure Gym", readsPlace: true)
+        #expect(gym?.cleanedTitle == "Gym with Sam")
+        #expect(gym?.startMinute == 18 * 60)
+        #expect(gym?.durationMinutes == 60)
+        #expect(gym?.place == "Pure Gym")
+
+        let lunch = TaskTitleParser.parse("Lunch at Café Nero with Sam", readsPlace: true)
+        #expect(lunch?.place == "Café Nero")
+        #expect(lunch?.cleanedTitle == "Lunch with Sam")
+
+        #expect(TaskTitleParser.parse("Call mum @ home", readsPlace: true)?.place == "home")
+        // "at" before a word in lower case is not a place, and nothing is read without asking.
+        #expect(TaskTitleParser.parse("Look at the report", readsPlace: true) == nil)
+        #expect(TaskTitleParser.parse("Gym at Pure Gym")?.place == nil)
+    }
+
     @Test func taskTitleParserReturnsNilWhenNoScheduleTokensPresent() {
         #expect(TaskTitleParser.parse("Buy oat milk") == nil)
+    }
+
+    @Test("The audit's typed titles are read whole, and words that only look like times are left alone (B4)")
+    func typedTitlesAreReadWhole() {
+        let gym = TaskTitleParser.parse("Gym 6pm 1h")
+        #expect(gym?.cleanedTitle == "Gym")
+        #expect(gym?.startMinute == 18 * 60)
+        #expect(gym?.durationMinutes == 60)
+        #expect(gym?.matchedText == [.time: "6pm", .length: "1h"])
+
+        let standup = TaskTitleParser.parse("Standup 9:15am 15 min")
+        #expect(standup?.cleanedTitle == "Standup")
+        #expect(standup?.startMinute == 9 * 60 + 15)
+        #expect(standup?.durationMinutes == 15)
+
+        let lunch = TaskTitleParser.parse("Lunch with Sam at 12:30")
+        #expect(lunch?.cleanedTitle == "Lunch with Sam")
+        #expect(lunch?.startMinute == 12 * 60 + 30)
+
+        let dinner = TaskTitleParser.parse("Dinner at 7.30pm for 1h30")
+        #expect(dinner?.cleanedTitle == "Dinner")
+        #expect(dinner?.startMinute == 19 * 60 + 30)
+        #expect(dinner?.durationMinutes == 90)
+
+        #expect(TaskTitleParser.parse("Room 101 cleanup") == nil)
+        #expect(TaskTitleParser.parse("Pay 2 bills") == nil)
+        #expect(TaskTitleParser.parse("Sun cream") == nil)
+    }
+
+    @Test("A weekday typed is the next one, or today if it is today")
+    func typedWeekdayIsTheNextOne() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        // A Friday.
+        let friday = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 9)))
+        #expect(TaskTitleParser.parse("Plan sunday", now: friday, calendar: calendar)?.dayOffset == 2)
+        #expect(TaskTitleParser.parse("Gym on fri 7am", now: friday, calendar: calendar)?.dayOffset == 0)
+        #expect(TaskTitleParser.parse("Dentist Thursday 9:30", now: friday, calendar: calendar)?.dayOffset == 6)
+        #expect(TaskTitleParser.parse("Dentist Thursday 9:30", now: friday, calendar: calendar)?.cleanedTitle == "Dentist")
+    }
+
+    @Test("Waving away what was understood puts its words back in the title")
+    func ignoredReadingsStayInTheTitle() {
+        let parsed = TaskTitleParser.parse("Read 2 chapters tomorrow 30 min", ignoring: [.length])
+        #expect(parsed?.cleanedTitle == "Read 2 chapters 30 min")
+        #expect(parsed?.dayOffset == 1)
+        #expect(parsed?.durationMinutes == nil)
+        #expect(TaskTitleParser.parse("Gym 6pm", ignoring: [.time]) == nil)
     }
 
     @Test("Timeline drop time is read at the lifted drag ghost, not under the fingertip")
@@ -610,132 +680,384 @@ struct PlannerDomainTests {
         #expect(!coordinator.isHoveringInboxTab)
     }
 
-    @Test("The week axis is elastic: planned time gets room, free time folds up, and a short task is tall enough to tap")
-    func weekTimeScaleIsElastic() {
-        typealias Span = WeekTimeScale.Span
-        // Wake 7:30, a 9:00–10:30 task, a 5-minute task at 15:00, bedtime 22:30.
-        let scale = WeekTimeScale(
-            spans: [
-                Span(start: 450, end: 455, minHeight: 28),
-                Span(start: 540, end: 630, minHeight: 36),
-                Span(start: 900, end: 905, minHeight: 36),
-                Span(start: 1350, end: 1355, minHeight: 28)
-            ],
-            wakeMinute: 450,
-            sleepMinute: 1350
-        )
-        func y(_ minute: Int) -> CGFloat { scale.y(forMinute: minute) }
-        #expect(scale.startMinute == 420)
-        #expect(scale.endMinute == 1380)
-        #expect(scale.hourMarks.first == 7 && scale.hourMarks.last == 23)
-        // Nothing is drawn before the axis starts.
-        #expect(y(300) == WeekTimeScale.topInset)
-        // Time never runs backwards down the axis.
-        let positions = stride(from: 420, through: 1380, by: 5).map(y)
-        #expect(zip(positions, positions.dropFirst()).allSatisfy { $0 < $1 })
-        // An hour with a task takes more than twice the room of an empty one, and empty hours match.
-        let busyHour = y(600) - y(540)
-        let quietHour = y(780) - y(720)
-        #expect(busyHour > quietHour * 2)
-        #expect(abs((y(840) - y(780)) - quietHour) < 0.001)
-        // Inside one task, equal time is equal height.
-        #expect(abs((y(570) - y(540)) - (y(630) - y(600))) < 0.001)
-        // A 5-minute task and a marker each get the height they asked for.
-        #expect(y(905) - y(900) >= 36 - 0.001)
-        #expect(y(455) - y(450) >= 28 - 0.001)
-
-        // An early task pulls the start earlier than wake-up; a late one pushes the end.
-        let early = WeekTimeScale(
-            spans: [Span(start: 360, end: 390, minHeight: 36), Span(start: 1380, end: 1425, minHeight: 36)],
-            wakeMinute: 450,
-            sleepMinute: 1350
-        )
-        #expect(early.startMinute == 360)
-        #expect(early.endMinute == 1440)
-
-        // The axis loosens to fill the screen when it can; too little room leaves it at its
-        // tightest, to scroll; too much stops at its loosest.
-        #expect(abs(scale.fitted(to: 600).totalHeight - 600) < 1)
-        #expect(scale.fitted(to: 200).totalHeight == scale.totalHeight)
-        #expect(scale.totalHeight > 200)
-        let loosest = scale.fitted(to: 5000)
-        #expect(loosest.totalHeight < 800)
-        #expect(loosest.fitted(to: 5000).totalHeight == loosest.totalHeight)
-
-        // Hours that crowd together are not all named; the first always is.
-        #expect(scale.labelledHours(minSpacing: 13).first == 7)
-        let sparse = scale.labelledHours(minSpacing: 40)
-        #expect(sparse.first == 7 && sparse.count < scale.hourMarks.count)
-        #expect(zip(sparse, sparse.dropFirst()).allSatisfy { y($1 * 60) - y($0 * 60) >= 40 })
-
-        // Two short tasks back to back each keep their height: neither is pushed onto the other.
-        let pair = WeekTimeScale(
-            spans: [Span(start: 540, end: 545, minHeight: 36), Span(start: 545, end: 550, minHeight: 36)],
-            wakeMinute: 450,
-            sleepMinute: 1350
-        )
-        #expect(pair.y(forMinute: 545) - pair.y(forMinute: 540) >= 36 - 0.001)
-        #expect(pair.y(forMinute: 550) - pair.y(forMinute: 545) >= 36 - 0.001)
+    @Test("A week day's caption says how many tasks, how many are done, and the all-day ones")
+    func weekDayCaption() {
+        func day(_ tasks: Int, _ done: Int, _ allDay: Int) -> WeekCirclesView.DaySummary {
+            .init(day: .now, pills: [], window: (420, 1380), tasks: tasks, done: done, allDay: allDay)
+        }
+        #expect(WeekCirclesView.caption(day(0, 0, 0)) == "Nothing planned")
+        #expect(WeekCirclesView.caption(day(1, 0, 0)) == "1 task")
+        #expect(WeekCirclesView.caption(day(5, 0, 1)) == "5 tasks, 1 all-day")
+        #expect(WeekCirclesView.caption(day(5, 3, 0)) == "3 of 5 done")
+        #expect(WeekCirclesView.caption(day(0, 0, 2)) == "2 all-day")
     }
 
-    @Test("The week draws each day in one column: a later task over an earlier one, a task inside another narrower")
-    func weekStack() {
-        // 9:00–10:00 and 9:30–10:30 overlap; 11:00–12:00 stands alone.
-        let pair = WeekTimeScale.stack(for: [(540, 600), (570, 630), (660, 720)])
-        #expect(pair.map(\.depth) == [0, 0, 0])
-        #expect(pair.map(\.coversEarlier) == [false, true, false])
-        // The first task's icon goes in the half the second leaves uncovered.
-        #expect(pair[0].clearStart == 540 && pair[0].clearEnd == 570)
-        #expect(pair[1].clearStart == 570 && pair[1].clearEnd == 630)
-
-        // A short task inside a long one is drawn narrower on top; the long one's icon takes the
-        // longer free stretch, here the part after it.
-        let inside = WeekTimeScale.stack(for: [(540, 720), (570, 600)])
-        #expect(inside.map(\.depth) == [0, 1])
-        #expect(inside[0].clearStart == 600 && inside[0].clearEnd == 720)
-
-        // Two tasks at the same time: the second sits inside the first, so both can be seen.
-        let same = WeekTimeScale.stack(for: [(540, 600), (540, 600), (540, 600), (540, 600)])
-        #expect(same.map(\.depth) == [0, 1, 2, 2])
-        #expect(same[0].clearEnd == same[0].clearStart)
-
-        // Tasks that only meet are not an overlap.
-        let meeting = WeekTimeScale.stack(for: [(540, 545), (545, 660)])
-        #expect(meeting.map(\.coversEarlier) == [false, false])
-
-        #expect(WeekTimeScale.stack(for: []).isEmpty)
+    @Test("A calendar event on the circle is drawn like a task: done when ticked, missed if its time passed unticked")
+    func calendarEventPillState() {
+        func block(external: Bool) -> TimelineRenderBlock {
+            TimelineRenderBlock(
+                id: UUID(), taskID: UUID(), title: "Lecture", notes: "",
+                iconName: "graduationcap.fill", colorToken: "sky",
+                startMinute: 540, durationMinutes: 60,
+                isCompleted: false, isBookendAnchor: false, isExternal: external,
+                energyImpact: .neutral, subtaskCount: 0, completedSubtaskCount: 0,
+                height: 80
+            )
+        }
+        let event = block(external: true)
+        #expect(DayDialDayView.state(of: event, relation: .today, nowSecond: 500 * 60) == .upcoming)
+        #expect(DayDialDayView.state(of: event, relation: .today, nowSecond: 570 * 60) == .running(fraction: 0.5))
+        for external in [true, false] {
+            #expect(DayDialDayView.state(of: block(external: external), relation: .today, nowSecond: 700 * 60) == .missed)
+            #expect(DayDialDayView.state(of: block(external: external), relation: .past, nowSecond: 0) == .missed)
+        }
     }
 
-    @Test("The week card: sideways swipes change the day, vertical swipes the task, and short drags do nothing")
-    func weekCardSwipes() {
-        typealias Nav = WeekCardNavigation
-        // Left and up move forward, as content moves under a finger.
-        #expect(Nav.swipe(translation: CGSize(width: -80, height: 10), predicted: CGSize(width: -200, height: 20)) == .day(1))
-        #expect(Nav.swipe(translation: CGSize(width: 80, height: -10), predicted: CGSize(width: 200, height: 0)) == .day(-1))
-        #expect(Nav.swipe(translation: CGSize(width: 5, height: -60), predicted: CGSize(width: 0, height: -150)) == .task(1))
-        #expect(Nav.swipe(translation: CGSize(width: -5, height: 60), predicted: CGSize(width: 0, height: 150)) == .task(-1))
-        // A short drag counts only when it was thrown.
-        #expect(Nav.swipe(translation: CGSize(width: 0, height: -20), predicted: CGSize(width: 0, height: -40)) == nil)
-        #expect(Nav.swipe(translation: CGSize(width: 0, height: -20), predicted: CGSize(width: 0, height: -180)) == .task(1))
-        #expect(Nav.swipe(translation: CGSize(width: 4, height: 6), predicted: CGSize(width: 300, height: 300)) == nil)
+    @Test("A repeating task opened on a later day shows that day, and saving keeps the series' start")
+    func editorActsOnTheOpenedDay() {
+        let task = PlannerTask(title: "Stretch", dayKey: "2026-12-17", startMinuteOfDay: 480, durationMinutes: 15, recurrence: .daily)
+        #expect(DayKeyFormatter.string(from: TaskEditorSheet.shownDate(of: task, openedOn: "2026-12-25")) == "2026-12-25")
+        // A day it doesn't happen on, or no day given: its own first day.
+        #expect(DayKeyFormatter.string(from: TaskEditorSheet.shownDate(of: task, openedOn: "2026-12-10")) == "2026-12-17")
+        #expect(DayKeyFormatter.string(from: TaskEditorSheet.shownDate(of: task, openedOn: nil)) == "2026-12-17")
 
-        // A day's tasks do not wrap around.
-        #expect(Nav.step(0, count: 3, by: 1) == 1)
-        #expect(Nav.step(2, count: 3, by: 1) == nil)
-        #expect(Nav.step(0, count: 3, by: -1) == nil)
+        let opened = (dayKey: "2026-12-25", seriesStartKey: "2026-12-17")
+        // Saved without touching the date: the series still starts on the 17th.
+        #expect(TaskEditorSheet.seriesDayKey(for: "2026-12-25", openedOccurrence: opened, keepsRepeating: true) == "2026-12-17")
+        // Date moved a day later: the series moves a day later.
+        #expect(TaskEditorSheet.seriesDayKey(for: "2026-12-26", openedOccurrence: opened, keepsRepeating: true) == "2026-12-18")
+        // Made a one-off: it becomes the day shown.
+        #expect(TaskEditorSheet.seriesDayKey(for: "2026-12-25", openedOccurrence: opened, keepsRepeating: false) == "2026-12-25")
+        // Moved to the Inbox: no day.
+        #expect(TaskEditorSheet.seriesDayKey(for: nil, openedOccurrence: opened, keepsRepeating: true) == nil)
+    }
 
-        // Moving to another day lands on the task nearest the time that was picked.
-        #expect(Nav.closestIndex(toMinute: 600, starts: [480, 590, 900]) == 1)
-        #expect(Nav.closestIndex(toMinute: 540, starts: [480, 600]) == 0)
-        #expect(Nav.closestIndex(toMinute: 600, starts: []) == nil)
+    @Test("Widgets and Shortcuts read today's tasks in order of time, without the markers, and only what is still ahead")
+    func widgetFeedIsSortedAndCurrent() {
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: Date())
+        let key = DayKeyFormatter.string(from: day)
+        // Made in the wrong order on purpose: Bedtime first, then a late task, then an early one.
+        let tasks = [
+            PlannerTask(title: "Bedtime", dayKey: key, startMinuteOfDay: 1380, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily),
+            PlannerTask(title: "Call mom", dayKey: key, startMinuteOfDay: 1080, durationMinutes: 30),
+            PlannerTask(title: "Write report", dayKey: key, startMinuteOfDay: 540, durationMinutes: 120)
+        ]
+        let blocks = WidgetDaySnapshot.todayItems(from: TimelineLayoutEngine.dayBlocks(from: tasks, on: day))
+        #expect(blocks.map(\.title) == ["Write report", "Call mom"])
 
-        // Today starts on the task running now, else the next one, else the last.
-        let spans = [(start: 480, end: 540), (start: 600, end: 660), (start: 900, end: 960)]
-        #expect(Nav.indexForNow(620, spans: spans) == 1)
-        #expect(Nav.indexForNow(700, spans: spans) == 2)
-        #expect(Nav.indexForNow(1200, spans: spans) == 2)
-        #expect(Nav.indexForNow(300, spans: spans) == 0)
-        #expect(Nav.indexForNow(300, spans: []) == nil)
+        let items = blocks.map {
+            WidgetTaskItem(id: $0.taskID, title: $0.title, iconName: "", colorToken: "sage",
+                           startMinute: $0.startMinute, durationMinutes: $0.durationMinutes, isCompleted: false, isAllDay: false)
+        }
+        let snapshot = WidgetDaySnapshot(upcomingBlocks: items.reversed(), inboxItems: [], dailyEnergyUsed: 0,
+                                         dailyEnergyLimit: 100, updatedAt: day, day: day)
+        func at(_ minute: Int) -> Date { calendar.date(byAdding: .minute, value: minute, to: day)! }
+        #expect(snapshot.upcoming(at: at(480)).map(\.title) == ["Write report", "Call mom"])
+        // Under way still counts; over does not.
+        #expect(snapshot.upcoming(at: at(600)).map(\.title) == ["Write report", "Call mom"])
+        #expect(snapshot.upcoming(at: at(700)).map(\.title) == ["Call mom"])
+        // The next day, yesterday's list shows nothing.
+        #expect(snapshot.upcoming(at: at(1440 + 480)).isEmpty)
+        // The widget redraws at each start and end still to come, and at midnight.
+        #expect(snapshot.changeTimes(after: at(600)) == [at(660), at(1080), at(1110), at(1440)])
+    }
+
+    @Test("Free time is the first quarter hour that fits, clear of every task, inside the given hours")
+    func freeTimeFindsTheFirstGap() {
+        let busy = [(start: 540, end: 600), (start: 615, end: 720), (start: 600, end: 610)]
+        // Nothing in the way: the first quarter hour from the start.
+        #expect(FreeTime.firstStart(length: 30, busy: [], notBefore: 482, notAfter: 1380) == 495)
+        // 9:00-10:00, 10:00-10:10 and 10:15-12:00 taken: 30 minutes fits only at 12:00.
+        #expect(FreeTime.firstStart(length: 30, busy: busy, notBefore: 540, notAfter: 1380) == 720)
+        // A task that ends off the quarter hour pushes to the next one, never on top of it.
+        #expect(FreeTime.firstStart(length: 5, busy: [(start: 540, end: 547)], notBefore: 540, notAfter: 1380) == 555)
+        // No room before the end: nothing.
+        #expect(FreeTime.firstStart(length: 120, busy: [(start: 1300, end: 1380)], notBefore: 1260, notAfter: 1380) == nil)
+    }
+
+    @Test("A task planned for today lands in free time after now, not on another task")
+    @MainActor
+    func planningLandsInFreeTime() {
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: Date())
+        let key = DayKeyFormatter.string(from: day)
+        let tasks = [
+            PlannerTask(title: "Wake Up", dayKey: key, startMinuteOfDay: 420, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily),
+            PlannerTask(title: "Bedtime", dayKey: key, startMinuteOfDay: 1380, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily),
+            PlannerTask(title: "Meeting", dayKey: key, startMinuteOfDay: 600, durationMinutes: 60)
+        ]
+        let errand = PlannerTask(title: "Errand", durationMinutes: 30)
+        func at(_ minute: Int) -> Date { calendar.date(byAdding: .minute, value: minute, to: day)! }
+        // At 9:50 the meeting at 10:00 is in the way: after it, at 11:00.
+        #expect(FreeTime.start(for: errand, on: day, among: tasks, now: at(590)) == 660)
+        // At 6:00, before Wake Up: from Wake Up.
+        #expect(FreeTime.start(for: errand, on: day, among: tasks, now: at(360)) == 420)
+        // Another day: from that day's Wake Up, whatever the time now.
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: day)!
+        #expect(FreeTime.start(for: errand, on: tomorrow, among: tasks, now: at(900)) == 420)
+    }
+
+    @Test("Alerts cover a week, only a start is Time Sensitive, and the evening reminder counts today's unfinished tasks")
+    @MainActor
+    func alertsCoverAWeek() {
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: Date())
+        let key = DayKeyFormatter.string(from: day)
+        func at(_ minute: Int) -> Date { calendar.date(byAdding: .minute, value: minute, to: day)! }
+        let walk = PlannerTask(title: "Walk", dayKey: key, startMinuteOfDay: 600, durationMinutes: 30, recurrence: .daily)
+        walk.alertOffsets = [0, -5]
+        walk.alertAtEnd = true
+        let tasks = [
+            PlannerTask(title: "Wake Up", dayKey: key, startMinuteOfDay: 420, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily),
+            PlannerTask(title: "Bedtime", dayKey: key, startMinuteOfDay: 1320, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily),
+            walk
+        ]
+        let alerts = NotificationScheduler.taskAlerts(for: tasks, now: at(480))
+        // Three a day (5 minutes before, at the start, at the end) for seven days, not two.
+        #expect(alerts.count == 21)
+        #expect(alerts.filter(\.isStart).count == 7)
+        #expect(alerts.first?.title == "Walk" && alerts.first?.body == "Starts in 5 min")
+        #expect(alerts.contains { $0.title == "Time's up: Walk" })
+        // The limit keeps room for the other reminders.
+        #expect(NotificationScheduler.taskAlerts(for: tasks, now: at(480), limit: 4).count == 4)
+
+        // At 9:00 the walk is still ahead, but it will be over and not done by 21:00, an hour
+        // before Bedtime: the reminder counts it then.
+        let reminder = NotificationScheduler.unfinishedReminder(for: tasks, now: at(540), fallbackBedtime: 1380)
+        #expect(reminder?.title == "1 task from today is not done")
+        #expect(reminder?.when.hour == 21 && reminder?.when.minute == 0)
+        // After 21:00, nothing.
+        #expect(NotificationScheduler.unfinishedReminder(for: tasks, now: at(1270), fallbackBedtime: 1380) == nil)
+        // Done: nothing to remind about.
+        walk.toggleCompleted(on: key)
+        #expect(NotificationScheduler.unfinishedReminder(for: tasks, now: at(540), fallbackBedtime: 1380) == nil)
+    }
+
+    @Test("A start alert says until when and what's next, tasks starting together come as one, and each morning says what the day holds")
+    @MainActor
+    func alertWordsGroupsAndMornings() {
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: Date())
+        let key = DayKeyFormatter.string(from: day)
+        func at(_ minute: Int) -> Date { calendar.date(byAdding: .minute, value: minute, to: day)! }
+        let report = PlannerTask(title: "Report", dayKey: key, startMinuteOfDay: 1020, durationMinutes: 90)
+        let call = PlannerTask(title: "Call", dayKey: key, startMinuteOfDay: 1080, durationMinutes: 15)
+        let stretch = PlannerTask(title: "Stretch", dayKey: key, startMinuteOfDay: 1080, durationMinutes: 10)
+        let gym = PlannerTask(title: "Gym", dayKey: key, startMinuteOfDay: 1140, durationMinutes: 60)
+        let tasks = [
+            PlannerTask(title: "Wake Up", dayKey: key, startMinuteOfDay: 420, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily),
+            report, call, stretch, gym
+        ]
+        let alerts = NotificationScheduler.taskAlerts(for: tasks, now: at(600))
+        let reportStart = alerts.first { $0.taskID == report.id && $0.isStart }
+        #expect(reportStart?.body == "\(DayKeyFormatter.formatTime(minuteOfDay: 1020)) to \(DayKeyFormatter.formatTime(minuteOfDay: 1110)). Next: Call at \(DayKeyFormatter.formatTime(minuteOfDay: 1080)).")
+        #expect(reportStart?.category == TaskAlertActions.startCategory)
+        #expect(reportStart?.dayKey == key)
+        // Call and Stretch start together: one alert, no task, opens Today.
+        let together = alerts.filter { $0.isStart && $0.when.hour == 18 && $0.when.minute == 0 }
+        #expect(together.count == 1)
+        #expect(together.first?.taskID == nil)
+        #expect(together.first?.category == TaskAlertActions.groupCategory)
+        #expect(together.first?.body == "Both start now.")
+        // The last task has no next.
+        #expect(alerts.first { $0.taskID == gym.id && $0.isStart }?.body.contains("Next") == false)
+
+        // Mornings: today's Wake Up has passed at 10:00, so six are left, the first tomorrow.
+        let mornings = NotificationScheduler.morningReminders(for: tasks, now: at(600), fallbackWake: 420)
+        #expect(mornings.count == 6)
+        #expect(mornings.first?.when.hour == 7)
+        #expect(mornings.first?.body == "Nothing planned yet.")
+        // Before Wake Up, today's counts its four tasks.
+        let early = NotificationScheduler.morningReminders(for: tasks, now: at(300), fallbackWake: 420)
+        #expect(early.first?.dayKey == key && early.first?.body == "You have 4 tasks today.")
+    }
+
+    @Test("Siri adds a task where the words say, marks the one under way as done, and says what's now and next")
+    @MainActor
+    func siriAddsMarksAndAnswers() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        let calendar = Calendar.current
+        // Ten in the morning, so the 16:30 call below is still ahead whenever the tests run.
+        let now = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: Date())!
+        let today = calendar.startOfDay(for: now)
+        let tomorrowKey = DayKeyFormatter.string(from: calendar.date(byAdding: .day, value: 1, to: today)!)
+
+        // A time: on that day. Siri writes "p.m." and bare hours after "at".
+        let dentist = AddTaskIntent.add("dentist tomorrow at 3 for 30 minutes", in: context, now: now)
+        #expect(dentist.title == "Dentist")
+        #expect(dentist.sentence == "Added Dentist, tomorrow at \(DayKeyFormatter.formatTime(minuteOfDay: 900)), for 30 min.")
+        let spokenPM = AddTaskIntent.add("Call the bank at 4:30 p.m.", in: context, now: now)
+        #expect(spokenPM.title == "Call the bank")
+        // A day alone: all day. Nothing: the Inbox.
+        let plants = AddTaskIntent.add("water plants tomorrow", in: context, now: now)
+        #expect(plants.whereLine == "Tomorrow, all day")
+        let mum = AddTaskIntent.add("call mum", in: context, now: now)
+        #expect(mum.sentence == "Added Call mum to the Inbox.")
+
+        let saved = try context.fetch(FetchDescriptor<PlannerTask>())
+        let dentistTask = try #require(saved.first { $0.title == "Dentist" })
+        #expect(dentistTask.dayKey == tomorrowKey && dentistTask.startMinuteOfDay == 900 && dentistTask.durationMinutes == 30)
+        #expect(saved.first { $0.title == "Call the bank" }?.startMinuteOfDay == 990)
+        #expect(saved.first { $0.title == "Call mum" }?.isInbox == true)
+        #expect(TaskWhen.describe(dentistTask, now: now) == "Tomorrow, \(DayKeyFormatter.formatTime(minuteOfDay: 900))")
+
+        // Nothing under way: said plainly.
+        let nothing = MarkTaskDoneIntent.markDone(nil, in: context, now: now)
+        #expect(nothing == "Nothing is under way right now.")
+
+        // A task under way now: "Mark it done" ticks it.
+        let minute = DayKeyFormatter.minuteOfDay(from: now)
+        let start = min(max(0, minute - 5), 1440 - 30)
+        let key = DayKeyFormatter.string(from: now)
+        let laundry = PlannerTask(title: "Laundry", dayKey: key, startMinuteOfDay: start, durationMinutes: 30)
+        context.insert(laundry)
+        try context.save()
+        let snapshot = DaySnapshot.make(in: context, now: now)
+        #expect(NowAndNextIntent.sentence(for: snapshot, at: now).hasPrefix("Now: Laundry, until "))
+        let done = MarkTaskDoneIntent.markDone(nil, in: context, now: now)
+        // With what comes next: the bank call added above for 16:30 today.
+        #expect(done == "Done: Laundry. Next: Call the bank at \(DayKeyFormatter.formatTime(minuteOfDay: 990)).")
+        #expect(laundry.isCompleted(on: key))
+        // By name, again: already done.
+        let again = MarkTaskDoneIntent.markDone(laundry.id, in: context, now: now)
+        #expect(again == "Laundry was already done.")
+        // Today's list for Siri leaves out what is done, and ends with the Inbox.
+        let names = TaskEntityQuery.today(in: context, now: now).map(\.title)
+        #expect(!names.contains("Laundry") && names.last == "Call mum")
+    }
+
+    @Test("A copy changed here is written to Calendar, unless it is kept apart, deleted, in the Inbox or never read")
+    @MainActor
+    func copiesChangedHereGoToCalendar() throws {
+        // Keys: an event, one time of a repeating event, and a key that is not an event.
+        #expect(CalendarSync.eventReference(from: "cal-AB12:CD-34")?.id == "AB12:CD-34")
+        #expect(CalendarSync.eventReference(from: "cal-AB12:CD-34")?.day == nil)
+        #expect(CalendarSync.eventReference(from: "cal-AB12-2026-12-20")?.id == "AB12")
+        #expect(CalendarSync.eventReference(from: "cal-AB12-2026-12-20")?.day == "2026-12-20")
+        #expect(CalendarSync.eventReference(from: "rem-AB12") == nil)
+
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        func copy(_ title: String) -> PlannerTask {
+            let task = PlannerTask(title: title, dayKey: "2026-12-20", startMinuteOfDay: 600, durationMinutes: 60,
+                                   externalSource: .appleCalendar, externalIdentifier: "cal-\(title)")
+            task.externalFingerprint = CalendarSync.fingerprint(of: task)
+            context.insert(task)
+            return task
+        }
+        let moved = copy("Moved")
+        moved.startMinuteOfDay = 660
+        let renamed = copy("Renamed")
+        renamed.title = "Renamed again"
+        let untouched = copy("Untouched")
+        let apart = copy("Apart")
+        apart.durationMinutes = 30
+        let hidden = copy("Hidden")
+        hidden.startMinuteOfDay = 700
+        hidden.isHiddenLocally = true
+        let inbox = copy("Inbox")
+        inbox.dayKey = nil
+        let neverRead = copy("Never read")
+        neverRead.externalFingerprint = nil
+        let mine = PlannerTask(title: "Mine", dayKey: "2026-12-20", startMinuteOfDay: 600)
+        context.insert(mine)
+
+        let changed = CalendarSync.changedHere([moved, renamed, untouched, apart, hidden, inbox, neverRead, mine],
+                                               keptApart: [apart.id.uuidString])
+        #expect(Set(changed.map(\.title)) == ["Moved", "Renamed again"])
+        _ = untouched
+    }
+
+    @Test("A calendar change reaches its copy unless it was changed here; a deleted event takes its copy unless ticked")
+    @MainActor
+    func calendarChangesReachCopies() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        func all() -> [PlannerTask] { (try? context.fetch(FetchDescriptor<PlannerTask>())) ?? [] }
+        func event(_ key: String, _ title: String, day: String = "2026-12-20", at start: Int? = 600, legacy: [String] = []) -> CalendarSync.Event {
+            CalendarSync.Event(key: key, legacyKeys: legacy, title: title, notes: "", dayKey: day, startMinute: start, durationMinutes: 60, isAllDay: start == nil)
+        }
+        let window = "2026-12-18"..."2027-01-02"
+        func sync(_ events: [CalendarSync.Event], removes: Bool = true) {
+            CalendarSync.apply(events, window: window, removesMissing: removes, to: all(), in: context)
+            try? context.save()
+        }
+
+        // Copied in once.
+        sync([event("cal-a", "Standup"), event("cal-b", "Lunch"), event("cal-c", "Review"), event("cal-d", "Gym")])
+        #expect(all().count == 4)
+        sync([event("cal-a", "Standup"), event("cal-b", "Lunch"), event("cal-c", "Review"), event("cal-d", "Gym")])
+        #expect(all().count == 4)
+        func copy(_ title: String) -> PlannerTask? { all().first { $0.title == title } }
+
+        // Moved in Calendar, untouched here: the copy follows.
+        sync([event("cal-a", "Standup", day: "2026-12-21", at: 540), event("cal-b", "Lunch"), event("cal-c", "Review"), event("cal-d", "Gym")])
+        #expect(copy("Standup")?.dayKey == "2026-12-21" && copy("Standup")?.startMinuteOfDay == 540)
+
+        // Moved here first: Calendar's later change leaves it where the user put it.
+        copy("Lunch")?.startMinuteOfDay = 780
+        try context.save()
+        sync([event("cal-a", "Standup", day: "2026-12-21", at: 540), event("cal-b", "Lunch break", at: 720), event("cal-c", "Review"), event("cal-d", "Gym")])
+        #expect(copy("Lunch")?.startMinuteOfDay == 780)
+        #expect(copy("Lunch break") == nil)
+
+        // Deleted in Calendar: gone, unless ticked.
+        copy("Review")?.toggleCompleted(on: "2026-12-20")
+        try context.save()
+        sync([event("cal-a", "Standup", day: "2026-12-21", at: 540), event("cal-b", "Lunch break", at: 720)], removes: false)
+        #expect(all().count == 4)
+        sync([event("cal-a", "Standup", day: "2026-12-21", at: 540), event("cal-b", "Lunch break", at: 720)])
+        #expect(copy("Gym") == nil)
+        #expect(copy("Review") != nil)
+
+        // A copy from before: found by its old key, renamed, and kept as it is the first time.
+        let old = PlannerTask(title: "Dentist", dayKey: "2026-12-22", startMinuteOfDay: 900, durationMinutes: 60, externalSource: .appleCalendar, externalIdentifier: "cal-e-2026-12-22")
+        context.insert(old)
+        try context.save()
+        // One that already differs from Calendar may have been moved here, so it stays.
+        let moved = PlannerTask(title: "Physio", dayKey: "2026-12-22", startMinuteOfDay: 600, durationMinutes: 60, externalSource: .appleCalendar, externalIdentifier: "cal-g-2026-12-22")
+        context.insert(moved)
+        try context.save()
+        let before = [event("cal-a", "Standup", day: "2026-12-21", at: 540), event("cal-b", "Lunch break", at: 720)]
+        sync(before + [
+            event("cal-e", "Dentist", day: "2026-12-22", at: 900, legacy: ["cal-e-2026-12-22"]),
+            event("cal-g", "Physio", day: "2026-12-22", at: 660, legacy: ["cal-g-2026-12-22"])
+        ])
+        #expect(old.externalIdentifier == "cal-e" && old.startMinuteOfDay == 900)
+        #expect(moved.externalIdentifier == "cal-g" && moved.startMinuteOfDay == 600)
+        // Afterwards a matching one follows Calendar like the rest.
+        sync(before + [
+            event("cal-e", "Dentist", day: "2026-12-22", at: 1000, legacy: ["cal-e-2026-12-22"]),
+            event("cal-g", "Physio", day: "2026-12-22", at: 660, legacy: ["cal-g-2026-12-22"])
+        ])
+        #expect(old.startMinuteOfDay == 1000)
+
+        // Outside the days read, nothing is taken for deleted.
+        let far = PlannerTask(title: "Trip", dayKey: "2027-03-01", startMinuteOfDay: 600, durationMinutes: 60, externalSource: .appleCalendar, externalIdentifier: "cal-f-2027-03-01")
+        context.insert(far)
+        try context.save()
+        sync([])
+        #expect(copy("Trip") != nil && copy("Review") != nil)
+        #expect(copy("Standup") == nil)
+    }
+
+    @Test("Focus is offered only for a task under way or starting within the half hour, and its label follows the timer")
+    func focusOnlyWhenItCanStart() {
+        // An 18:00-19:00 task.
+        func focusable(_ nowMinute: Int, today: Bool = true) -> Bool {
+            FocusTimerView.isFocusable(startMinute: 1080, durationMinutes: 60, isToday: today, nowSecond: nowMinute * 60)
+        }
+        #expect(focusable(1050))          // 17:30, starting in half an hour
+        #expect(!focusable(1040))         // 17:20, too early
+        #expect(focusable(1100))          // under way
+        #expect(!focusable(1140))         // over
+        #expect(!focusable(1100, today: false))
+        #expect(FocusTimerView.phaseLabel(remaining: 300, isRunning: true, isBreak: false) == "Focusing")
+        #expect(FocusTimerView.phaseLabel(remaining: 300, isRunning: false, isBreak: false) == "Paused")
+        #expect(FocusTimerView.phaseLabel(remaining: 300, isRunning: true, isBreak: true) == "Break")
+        #expect(FocusTimerView.phaseLabel(remaining: 0, isRunning: false, isBreak: false) == "Time's Up")
     }
 
     @Test("Duplicate cleanup keeps the oldest bookend and imported item, and leaves ordinary tasks alone")
@@ -806,7 +1128,6 @@ struct PlannerDomainTests {
         #expect(DayWindow.normalizedSleepMinute(wake: 420, sleep: 480) == 540)
         #expect(DayWindow.windDownStartMinute(wake: 420, sleep: 30) == 1410)
         #expect(DayWindow.windDownStartMinute(wake: 420, sleep: 1380) == 1380)
-        #expect(WeekTimeScale(spans: [], wakeMinute: 420, sleepMinute: 30).endMinute == 1440)
     }
 
     @Test("A drop flags the task whose time it would overlap, ignoring the dragged task")
@@ -921,6 +1242,158 @@ struct PlannerDomainTests {
         #expect(FocusTimerView.fullBlockSeconds(startMinute: 1080, durationMinutes: 60, isToday: true, nowSecond: 1139 * 60 + 50) == 60)
     }
 
+    @Test("Focus measures one timer against the task, through rounds, breaks and time away")
+    func focusSessionRoundsAndBreaks() {
+        let t0 = Date(timeIntervalSinceReferenceDate: 2_000_000)
+        // A 60-minute task, 20 minutes in: 40 minutes of work left, the arch a third full.
+        var session = FocusSession(taskID: UUID(), dayKey: "2026-12-19", taskSeconds: 3600, secondsLeft: 2400, mode: .twentyFive, now: t0)
+        #expect(abs(session.taskFraction(at: t0) - 1.0 / 3) < 0.001)
+        #expect(session.shown.remainingSeconds(at: t0) == 1500)
+        #expect(session.label(at: t0) == "Focusing")
+        // The round ends 25 minutes on, at 45 of 60: the notch.
+        #expect(abs((session.roundEndFraction(at: t0) ?? 0) - 0.75) < 0.001)
+
+        // Away for 27 minutes: the round ended at 25 and a 5-minute break began then.
+        let rang1 = session.advance(to: t0 + 27 * 60)
+        #expect(rang1)
+        #expect(session.isBreak)
+        #expect(session.label(at: t0 + 27 * 60) == "Break")
+        #expect(session.shown.remainingSeconds(at: t0 + 27 * 60) == 180)
+        // The task doesn't count down through the break.
+        #expect(session.task.remainingSeconds(at: t0 + 27 * 60) == 900)
+        #expect(session.roundEndFraction(at: t0 + 27 * 60) == nil)
+
+        // The break ends at 30; the next round is only the 15 minutes the task has left.
+        let rang2 = session.advance(to: t0 + 31 * 60)
+        #expect(rang2)
+        #expect(!session.isBreak)
+        #expect(session.shown.remainingSeconds(at: t0 + 31 * 60) == 840)
+        // Nothing more is due yet: no bell.
+        let rang3 = session.advance(to: t0 + 32 * 60)
+        #expect(!rang3)
+
+        // Paused, nothing moves; the label says so.
+        session.pause(at: t0 + 32 * 60)
+        #expect(session.label(at: t0 + 50 * 60) == "Paused")
+        #expect(session.shown.remainingSeconds(at: t0 + 50 * 60) == 780)
+        session.resume(at: t0 + 50 * 60)
+
+        // The task's time runs out: Time's Up, and everything stops.
+        let rang4 = session.advance(to: t0 + 70 * 60)
+        #expect(rang4)
+        #expect(session.isTimeUp(at: t0 + 70 * 60))
+        #expect(session.label(at: t0 + 70 * 60) == "Time's Up")
+        #expect(!session.isRunning)
+        let rang5 = session.advance(to: t0 + 80 * 60)
+        #expect(!rang5)
+
+        // Ten more minutes: running again, and the arch measures the longer task.
+        session.addTime(minutes: 10, at: t0 + 80 * 60)
+        #expect(session.shown.remainingSeconds(at: t0 + 80 * 60) == 600)
+        #expect(session.taskSeconds == 4200)
+    }
+
+    @Test("Changing the Focus mode starts a fresh round from the work left, paused or not")
+    func focusSessionModeChange() {
+        let t0 = Date(timeIntervalSinceReferenceDate: 3_000_000)
+        var session = FocusSession(taskID: UUID(), dayKey: "2026-12-19", taskSeconds: 5400, secondsLeft: 5400, mode: .untilEnd, now: t0)
+        #expect(session.phase == nil)
+        #expect(session.label(at: t0) == "Focusing")
+        session.setMode(.fifty, at: t0 + 600)
+        #expect(session.shown.remainingSeconds(at: t0 + 600) == 3000)
+        session.pause(at: t0 + 700)
+        session.setMode(.twentyFive, at: t0 + 800)
+        #expect(!session.isRunning)
+        #expect(session.shown.remainingSeconds(at: t0 + 900) == 1500)
+        // A round never runs past the task: 9 minutes left gives a 9-minute round (B15).
+        let short = FocusSession(taskID: UUID(), dayKey: "2026-12-19", taskSeconds: 1800, secondsLeft: 540, mode: .twentyFive, now: t0)
+        #expect(short.shown.remainingSeconds(at: t0) == 540)
+        // Without seconds: minutes, rounded up.
+        #expect(FocusTimerView.formatted(3725, hideSeconds: false) == "1:02:05")
+        #expect(FocusTimerView.formatted(125, hideSeconds: true) == "3 min")
+        #expect(FocusTimerView.formatted(3725, hideSeconds: true) == "1 h 3 min")
+    }
+
+    @Test("The Live Activity's Pause and Done act on the session and the saved task")
+    @MainActor
+    func focusActivityButtons() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        let now = Date()
+        let task = PlannerTask(
+            title: "Write report",
+            iconName: "pencil",
+            dayKey: DayKeyFormatter.string(from: now),
+            // Started now, or earlier if that would run past midnight.
+            startMinuteOfDay: min(DayKeyFormatter.minuteOfDay(from: now), 1440 - 30),
+            durationMinutes: 30
+        )
+        context.insert(task)
+        try context.save()
+
+        let suite = "focusActivityButtons-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = FocusSessionStore(defaults: defaults)
+        store.open(task, present: false, now: now)
+        #expect(store.session?.isRunning == true)
+
+        store.perform(.togglePause, in: context, now: now.addingTimeInterval(60))
+        #expect(store.session?.isRunning == false)
+        store.perform(.togglePause, in: context, now: now.addingTimeInterval(90))
+        #expect(store.session?.isRunning == true)
+
+        // The arch the Lock Screen draws fills by itself: the task's length, ending when the
+        // work left runs out.
+        let session = try #require(store.session)
+        let (state, stale) = FocusLiveActivityManager.contentState(for: session, now: now.addingTimeInterval(90))
+        let span = try #require(state.taskInterval)
+        #expect(abs(span.upperBound.timeIntervalSince(span.lowerBound) - 1800) < 1)
+        #expect(stale == session.task.endDate)
+        #expect(!state.isPaused && !state.isTimeUp)
+
+        store.perform(.complete, in: context, now: now.addingTimeInterval(120))
+        #expect(task.isCompleted(on: DayKeyFormatter.string(from: now)))
+        #expect(store.session == nil)
+    }
+
+    @Test("A widget reads what is on now, what is next and what is still to come; old saved days load")
+    func widgetNowNextAndLeft() throws {
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: Date())
+        func item(_ title: String, _ start: Int, _ length: Int, done: Bool = false) -> WidgetTaskItem {
+            WidgetTaskItem(id: UUID(), title: title, iconName: "circle", colorToken: "sage",
+                           startMinute: start, durationMinutes: length, isCompleted: done, isAllDay: false)
+        }
+        let long = item("Long", 540, 120)       // 9:00 to 11:00
+        let short = item("Short", 600, 30)      // 10:00 to 10:30, inside Long
+        let ticked = item("Ticked", 615, 30, done: true)
+        let later = item("Later", 720, 60)
+        let snapshot = WidgetDaySnapshot(
+            upcomingBlocks: [later, ticked, long, short], inboxItems: [],
+            dailyEnergyUsed: 0, dailyEnergyLimit: 100, updatedAt: day, day: day
+        )
+        let tenFifteen = try #require(calendar.date(byAdding: .minute, value: 620, to: day))
+
+        // Of two under way, the one ending soonest; a ticked one is never "now".
+        #expect(snapshot.running(at: tenFifteen)?.title == "Short")
+        #expect(snapshot.next(at: tenFifteen)?.title == "Later")
+        // A ticked task stays listed, ticked, until it ends, so the tick can be taken back.
+        #expect(snapshot.notOver(at: tenFifteen).map(\.title) == ["Long", "Short", "Ticked", "Later"])
+        // Another day's list shows nothing.
+        let tomorrow = try #require(calendar.date(byAdding: .day, value: 1, to: tenFifteen))
+        #expect(snapshot.notOver(at: tomorrow).isEmpty)
+        #expect(snapshot.running(at: tomorrow) == nil)
+
+        // A day saved before Wake Up and Bedtime were kept still loads, without them.
+        let data = try JSONEncoder().encode(snapshot)
+        var json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json.removeValue(forKey: "bookends")
+        let old = try JSONDecoder().decode(WidgetDaySnapshot.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(old.bookends == nil)
+        #expect(old.upcomingBlocks.count == 4)
+    }
+
     @Test("Deleting a repeating task removes one day, the days after it, or the series")
     @MainActor
     func recurringDeleteScopes() throws {
@@ -944,17 +1417,6 @@ struct PlannerDomainTests {
 
         task.deleteRecurring(.entireSeries, on: monday, in: context, calendar: calendar)
         #expect(try context.fetch(FetchDescriptor<PlannerTask>()).isEmpty)
-    }
-
-    @Test("A timeline row ticks only while now is inside it")
-    func rowScheduleTicksOnlyInsideItsSpan() {
-        let base = Date(timeIntervalSinceReferenceDate: 0)
-        let schedule = RowSpanSchedule(start: base + 600, end: base + 660)
-        // Before it starts: now, then the start, then every 15s to the end, then nothing.
-        let entries = Array(schedule.entries(from: base, mode: .normal).prefix(20))
-        #expect(entries == [base, base + 600, base + 615, base + 630, base + 645, base + 660])
-        // Already over: a single entry and no more ticks.
-        #expect(Array(schedule.entries(from: base + 900, mode: .normal).prefix(5)) == [base + 900])
     }
 
     @Test("Undo puts a moved task back, and brings a deleted one back with its subtasks")
@@ -1000,15 +1462,40 @@ struct PlannerDomainTests {
         let tuesdayKey = DayKeyFormatter.string(from: tuesday, calendar: calendar)
 
         let tasks = [
-            PlannerTask(title: "a", colorToken: "coral", dayKey: mondayKey, startMinuteOfDay: 540),
-            PlannerTask(title: "b", colorToken: "coral", dayKey: mondayKey, startMinuteOfDay: 600),
-            PlannerTask(title: "c", colorToken: "sky", dayKey: tuesdayKey, startMinuteOfDay: 600),
-            PlannerTask(title: "daily", colorToken: "sage", dayKey: mondayKey, startMinuteOfDay: 480, recurrence: .daily),
-            PlannerTask(title: "wake", colorToken: "butter", dayKey: mondayKey, startMinuteOfDay: 420, isBookendAnchor: true, recurrence: .daily)
+            PlannerTask(title: "a", category: .social, dayKey: mondayKey, startMinuteOfDay: 540),
+            PlannerTask(title: "b", category: .social, dayKey: mondayKey, startMinuteOfDay: 600),
+            PlannerTask(title: "c", category: .productivity, dayKey: tuesdayKey, startMinuteOfDay: 600),
+            PlannerTask(title: "daily", category: .health, dayKey: mondayKey, startMinuteOfDay: 480, recurrence: .daily),
+            PlannerTask(title: "wake", dayKey: mondayKey, startMinuteOfDay: 420, isBookendAnchor: true, recurrence: .daily)
         ]
         let dots = TimelineLayoutEngine.dotColorTokens(for: [monday, tuesday], tasks: tasks, calendar: calendar)
-        #expect(dots[mondayKey] == ["coral", "sage"])
+        #expect(dots[mondayKey] == ["peach", "sage"])
         #expect(dots[tuesdayKey] == ["sky", "sage"])
+    }
+
+    @Test("The week strip's small rings show each day's timed tasks at their times, in order")
+    func ringSegmentsPerDay() {
+        let calendar = Calendar(identifier: .gregorian)
+        let monday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 12))!
+        let tuesday = calendar.date(byAdding: .day, value: 1, to: monday)!
+        let mondayKey = DayKeyFormatter.string(from: monday, calendar: calendar)
+        let tuesdayKey = DayKeyFormatter.string(from: tuesday, calendar: calendar)
+
+        let tasks = [
+            PlannerTask(title: "late", category: .social, dayKey: mondayKey, startMinuteOfDay: 1380, durationMinutes: 120),
+            PlannerTask(title: "a", category: .productivity, dayKey: mondayKey, startMinuteOfDay: 600, durationMinutes: 30),
+            PlannerTask(title: "untimed", category: .leisure, dayKey: mondayKey, startMinuteOfDay: nil),
+            PlannerTask(title: "daily", category: .health, dayKey: mondayKey, startMinuteOfDay: 480, durationMinutes: 15, recurrence: .daily),
+            PlannerTask(title: "wake", dayKey: mondayKey, startMinuteOfDay: 420, isBookendAnchor: true, recurrence: .daily)
+        ]
+        let rings = TimelineLayoutEngine.ringSegments(for: [monday, tuesday], tasks: tasks, calendar: calendar)
+        #expect(rings[mondayKey] == [
+            DayRingSegment(startMinute: 480, endMinute: 495, colorToken: "sage"),
+            DayRingSegment(startMinute: 600, endMinute: 630, colorToken: "sky"),
+            // A task running past midnight stops at the end of its day.
+            DayRingSegment(startMinute: 1380, endMinute: 1440, colorToken: "peach")
+        ])
+        #expect(rings[tuesdayKey] == [DayRingSegment(startMinute: 480, endMinute: 495, colorToken: "sage")])
     }
 
     @Test("New tasks default to the next quarter hour, never a time already past")
@@ -1058,22 +1545,31 @@ func timesFollowLocaleClock() {
     #expect(text.contains("23") == !uses12Hour, "\(text)")
 }
 
-@Test("New tasks take their type's colour, a neutral when nothing matches, and the app colour when asked")
-func taskColoursFollowType() {
-    #expect(IconSuggestionEngine.suggestColorToken(for: "gym") == TaskPaletteColor.sage.rawValue)
-    #expect(IconSuggestionEngine.suggestColorToken(for: "call mom") == IconCategory.food.paletteColor.rawValue)
-    #expect(IconSuggestionEngine.suggestColorToken(for: "qzxv") == TaskPaletteColor.stone.rawValue)
-    #expect(!TaskPaletteColor.appColorChoices.contains(.stone))
+@Test("Every task has a category from its title, and its colour is always the category's")
+@MainActor
+func tasksTakeTheirCategoryColour() {
+    #expect(TaskCategory.guess(title: "gym") == .health)
+    #expect(TaskCategory.guess(title: "call mom") == .social)
+    #expect(TaskCategory.guess(title: "Lecture on design") == .productivity)
+    #expect(TaskCategory.guess(title: "Design the Timeline") == .productivity)
+    #expect(TaskCategory.guess(title: "paint") == .leisure)
+    #expect(TaskCategory.guess(title: "Workshop") == .productivity)
+    #expect(TaskCategory.guess(title: "Team meetings") == .productivity)
+    #expect(TaskCategory.guess(title: "qzxv") == .misc)
+    #expect(TaskCategory.guess(title: "Bedtime", isBookendAnchor: true) == .routines)
+    // Seven different colours, none of them an app colour choice made only for tasks.
+    #expect(Set(TaskCategory.allCases.map(\.palette)).count == 7)
+    #expect(!TaskPaletteColor.appColorChoices.contains(.slate))
+
+    let gym = PlannerTask(title: "gym")
+    #expect(gym.category == .health && gym.colorToken == TaskPaletteColor.sage.rawValue)
+    gym.category = .leisure
+    #expect(gym.colorToken == TaskPaletteColor.plum.rawValue)
+    #expect(PlannerTask(title: "anything", category: .home).colorToken == TaskPaletteColor.clay.rawValue)
 
     let preferences = AppPreferences.shared
-    let savedMode = preferences.taskColorsByType
-    defer { preferences.taskColorsByType = savedMode }
-
-    preferences.taskColorsByType = true
     #expect(preferences.colorToken(forNewTaskTitled: "   ") == preferences.defaultColorToken)
     #expect(preferences.colorToken(forNewTaskTitled: "gym") == TaskPaletteColor.sage.rawValue)
-    preferences.taskColorsByType = false
-    #expect(preferences.colorToken(forNewTaskTitled: "gym") == preferences.defaultColorToken)
 }
 
 @Test("A task only goes inside a different, longer task that isn't a wake-up or bedtime anchor")
@@ -1151,32 +1647,52 @@ func energyFollowsType() {
 }
 
 @MainActor
-@Test("Recoloring by type skips calendar items, day markers and tasks already the right color")
-func recolorChanges() {
-    let gym = PlannerTask(title: "gym", colorToken: TaskPaletteColor.coral.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 480, durationMinutes: 60)
-    let already = PlannerTask(title: "gym", colorToken: IconSuggestionEngine.suggestColorToken(for: "gym"), dayKey: "2026-12-16", startMinuteOfDay: 600, durationMinutes: 60)
-    let marker = PlannerTask(title: "Wake Up", colorToken: TaskPaletteColor.butter.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 390, durationMinutes: 30, isBookendAnchor: true)
-    let event = PlannerTask(title: "gym", colorToken: TaskPaletteColor.coral.rawValue, dayKey: "2026-12-16", startMinuteOfDay: 700, durationMinutes: 60)
-    event.externalSource = .appleCalendar
+@Test("Tasks made before categories get the one their title suggests, and a chosen one is kept")
+func olderTasksGetCategories() throws {
+    let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+    let context = container.mainContext
+    let old = PlannerTask(title: "gym", dayKey: "2026-12-16", startMinuteOfDay: 480)
+    old.categoryRaw = ""
+    old.colorToken = TaskPaletteColor.coral.rawValue
+    let chosen = PlannerTask(title: "gym", category: .leisure)
+    let event = PlannerTask(title: "Lecture", externalSource: .appleCalendar)
+    event.categoryRaw = ""
+    event.colorToken = TaskPaletteColor.sky.rawValue
+    [old, chosen, event].forEach(context.insert)
 
-    let changes = TaskRecoloring.changes(in: [gym, already, marker, event])
-    #expect(changes.count == 1)
-    #expect(changes.first?.task.id == gym.id)
-    #expect(changes.first?.token == IconSuggestionEngine.suggestColorToken(for: "gym"))
+    #expect(TaskCategorizing.needingCategory(in: [old, chosen, event]).count == 2)
+    #expect(TaskCategorizing.assignMissing([old, chosen, event], in: context) == 2)
+    #expect(old.category == .health && old.colorToken == TaskPaletteColor.sage.rawValue)
+    #expect(chosen.category == .leisure)
+    #expect(event.categoryRaw == TaskCategory.productivity.rawValue)
+    #expect(TaskCategorizing.needingCategory(in: [old, chosen, event]).isEmpty)
 }
 
-@Test("The Inbox plan sheet opens on the next quarter hour")
-func planSheetStartsAhead() {
+@Test("A line typed in the Inbox goes where its day and time say, or waits in the Inbox")
+func inboxCaptureLanding() {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "UTC")!
-    let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9, minute: 7, second: 30))!
-    let next = InboxPlanSheet.nextQuarterHour(after: now, calendar: calendar)
-    #expect(calendar.component(.hour, from: next) == 9)
-    #expect(calendar.component(.minute, from: next) == 15)
-    #expect(calendar.component(.second, from: next) == 0)
-    // On the quarter hour it moves to the next one, so the time is always ahead.
-    let onTheDot = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9, minute: 45))!
-    #expect(calendar.component(.minute, from: InboxPlanSheet.nextQuarterHour(after: onTheDot, calendar: calendar)) == 0)
+    let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 21, minute: 30))!
+    let today = calendar.startOfDay(for: now)
+    let tomorrow = calendar.date(byAdding: .day, value: 1, to: today)!
+
+    let milk = TaskTitleParser.parse("Buy milk tomorrow 5pm", now: now, calendar: calendar)
+    #expect(milk?.cleanedTitle == "Buy milk")
+    #expect(InboxActions.landing(for: milk, now: now, calendar: calendar) == .timed(day: tomorrow, minute: 17 * 60))
+
+    // 18 December 2026 is a Friday, so Saturday is the next day.
+    let gym = TaskTitleParser.parse("Gym saturday 9am", now: now, calendar: calendar)
+    #expect(InboxActions.landing(for: gym, now: now, calendar: calendar) == .timed(day: tomorrow, minute: 9 * 60))
+
+    let call = TaskTitleParser.parse("Call the bank tomorrow", now: now, calendar: calendar)
+    #expect(InboxActions.landing(for: call, now: now, calendar: calendar) == .allDay(tomorrow))
+
+    // A length alone keeps it in the Inbox, with that length.
+    let read = TaskTitleParser.parse("Read chapter 30 min", now: now, calendar: calendar)
+    #expect(read?.durationMinutes == 30)
+    #expect(InboxActions.landing(for: read, now: now, calendar: calendar) == .inbox)
+
+    #expect(InboxActions.landing(for: TaskTitleParser.parse("Plan the trip", now: now, calendar: calendar), now: now, calendar: calendar) == .inbox)
 }
 
 @MainActor
@@ -1273,29 +1789,6 @@ func edgeScrollSpeedGrowsTowardTheEdge() {
 }
 
 @MainActor
-@Test("The edge scroll moves by speed and time, eases in, and stops at the ends")
-func edgeScrollStepsEvenly() {
-    let state = EdgeScrollState()
-    state.start(at: 40)
-    let t0 = Date(timeIntervalSinceReferenceDate: 0)
-    // The first frame only sets the clock.
-    #expect(state.step(now: t0, targetSpeed: 600, maxY: 1000) == nil)
-    let first = state.step(now: t0.addingTimeInterval(1.0 / 60), targetSpeed: 600, maxY: 1000)
-    #expect(first != nil)
-    // Eased in: the first frame covers less than full speed would.
-    #expect((first ?? 0) - 40 < 600.0 / 60)
-    var y = first ?? 0
-    for frame in 2...240 {
-        if let next = state.step(now: t0.addingTimeInterval(Double(frame) / 60), targetSpeed: 600, maxY: 1000) {
-            #expect(next > y)
-            y = next
-        }
-    }
-    #expect(y == 1000)
-    #expect(state.step(now: t0.addingTimeInterval(5), targetSpeed: 600, maxY: 1000) == nil)
-}
-
-@MainActor
 @Test("A new task carried back onto the + is cancelled instead of dropped on the day")
 func newTaskBackOnPlusCancels() {
     let drag = SpatialDragCoordinator()
@@ -1373,7 +1866,7 @@ func dragBelowTimelineStillScrolls() {
     #expect(drag.currentTarget == .none)
 }
 
-@Test("Wake Up and Bedtime are on every day; a repeating task keeps its first day when moved")
+@Test("Wake Up and Bedtime are on every day; a repeating task moved on one day changes on that day only")
 @MainActor
 func dayMarkersAreOnEveryDay() throws {
     let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
@@ -1406,12 +1899,665 @@ func dayMarkersAreOnEveryDay() throws {
     context.insert(stretch)
     #expect(!stretch.occurs(on: monday, calendar: calendar))
 
-    // Dropped on a later day it already happens on, it keeps its first day, so this week keeps it.
-    #expect(stretch.dayKey(afterDropOn: key(nextMonday), calendar: calendar) == key(thursday))
-    // Dropped on a day before it began, it starts there instead.
-    #expect(stretch.dayKey(afterDropOn: key(monday), calendar: calendar) == key(monday))
-    // A one-off task simply moves.
+
+    // Moved on one day (glided on the circle, or dropped), it changes on that day only: a one-off
+    // copy stands in for the day and the series keeps its time everywhere else.
+    TaskQuickActions.change(stretch, on: key(nextMonday), message: "Moved", in: context) {
+        $0.startMinuteOfDay = 600
+    }
+    #expect(stretch.startMinuteOfDay == 480)
+    #expect(stretch.dayKey == key(thursday))
+    #expect(!stretch.occurs(on: nextMonday, calendar: calendar))
+    let moved = TimelineLayoutEngine.dayBlocks(
+        from: try context.fetch(FetchDescriptor<PlannerTask>()), on: nextMonday, calendar: calendar
+    ).filter { $0.title == "Stretch" }
+    #expect(moved.map(\.startMinute) == [600])
+
+    // A one-off task simply changes.
     let errand = PlannerTask(title: "Errand", dayKey: key(thursday), startMinuteOfDay: 600, durationMinutes: 30)
     context.insert(errand)
-    #expect(errand.dayKey(afterDropOn: key(nextMonday), calendar: calendar) == key(nextMonday))
+    TaskQuickActions.change(errand, on: key(thursday), message: "Moved", in: context) { $0.dayKey = key(nextMonday) }
+    #expect(errand.dayKey == key(nextMonday))
+}
+
+@Suite("Day dial scale")
+struct DayDialScaleTests {
+    @Test func anEmptyDayIsAnHonestClock() {
+        let scale = DayDialScale.resting(tasks: [])
+        #expect(abs(scale.angle(at: 0)) < 0.001)
+        #expect(abs(scale.angle(at: 360) - 90) < 0.001)
+        #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
+        #expect(abs(scale.minute(at: 180) - 720) < 0.001)
+    }
+
+    @Test func atRestTasksAreLargerThanTrueAndLongBlanksAreSqueezed() {
+        // 15 minutes at 10:00 and two hours at 14:00.
+        let scale = DayDialScale.resting(tasks: [(start: 600, end: 615), (start: 840, end: 960)])
+        let brief = scale.angle(at: 615) - scale.angle(at: 600)
+        let long = scale.angle(at: 960) - scale.angle(at: 840)
+        // The brief task is a pill as long as it is thick, and the long one has more than its own.
+        #expect(abs(brief - 16) < 0.001)
+        #expect(long > 120.0 / 1440 * 360)
+        #expect(long > brief)
+        // The ten empty hours before the first task are drawn smaller than true.
+        #expect(scale.angle(at: 600) < 600.0 / 1440 * 360)
+        #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
+    }
+
+    @Test func onABusyDayNoTaskIsShorterThanACircleAndThereIsLineBetweenThem() {
+        // Twelve tasks from 8:00, each 20 minutes, one an hour.
+        let tasks: [(start: Double, end: Double)] = (0..<12).map { hour in
+            let start = 480.0 + Double(hour) * 60.0
+            return (start: start, end: start + 20.0)
+        }
+        let scale = DayDialScale.resting(tasks: tasks)
+        for task in tasks {
+            #expect(scale.angle(at: task.end) - scale.angle(at: task.start) >= 16 - 0.001)
+        }
+        for (task, next) in zip(tasks, tasks.dropFirst()) {
+            #expect(scale.angle(at: next.start) - scale.angle(at: task.end) > 2)
+        }
+        #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
+    }
+
+    @Test func theScaleReadsBothWays() {
+        let scale = DayDialScale.resting(tasks: [(start: 540, end: 660), (start: 700, end: 710)])
+        for minute in stride(from: 0.0, through: 1440, by: 35) {
+            #expect(abs(scale.minute(at: scale.angle(at: minute)) - minute) < 0.001)
+        }
+    }
+
+    @Test func aDayTooFullStillClosesTheCircle() {
+        // Forty-eight 10-minute tasks, one every half hour: the least alone would overfill the day.
+        let tasks: [(start: Double, end: Double)] = (0..<48).map { index in
+            let start = Double(index) * 30.0
+            return (start: start, end: start + 10.0)
+        }
+        let resting = DayDialScale.resting(tasks: tasks)
+        for scale in [resting, DayDialScale.moving(from: resting, tasks: tasks)] {
+            #expect(abs(scale.angle(at: 1440) - 360) < 0.001)
+            #expect(scale.angle(at: 30) > scale.angle(at: 10))
+        }
+    }
+
+    @Test func whileMovingEveryTaskShrinksWhereItIsAndTheLineTakesTheRoom() {
+        let tasks = [(start: 540.0, end: 660.0), (start: 700.0, end: 715.0)]
+        let resting = DayDialScale.resting(tasks: tasks)
+        let moving = DayDialScale.moving(from: resting, tasks: tasks)
+        let long = moving.angle(at: 660) - moving.angle(at: 540)
+        let brief = moving.angle(at: 715) - moving.angle(at: 700)
+        #expect(abs(long - 11) < 0.001)
+        #expect(abs(brief - 11) < 0.001)
+        // Neither has travelled: each is still round the middle it had at rest.
+        #expect(abs(moving.angle(at: 600) - resting.angle(at: 600)) < 0.001)
+        #expect(abs(moving.angle(at: 707.5) - resting.angle(at: 707.5)) < 0.001)
+        // The empty 40 minutes between them has more room than it had at rest.
+        #expect(moving.angle(at: 700) - moving.angle(at: 660) > resting.angle(at: 700) - resting.angle(at: 660))
+        // The order of the day is kept, and the scale still reads both ways in the empty time.
+        var last = -1.0
+        for minute in stride(from: 0.0, through: 1440, by: 20) {
+            let angle = moving.angle(at: minute)
+            #expect(angle.isFinite && angle >= last)
+            last = angle
+        }
+        #expect(abs(moving.minute(at: moving.angle(at: 300)) - 300) < 0.001)
+    }
+
+    @Test func tasksThatMeetAreTwoSmallCirclesWhileAnotherIsHeld() {
+        // 9:00 to 10:30, then 10:30 to 11:00 with nothing between.
+        let tasks = [(start: 540.0, end: 630.0), (start: 630.0, end: 660.0)]
+        let moving = DayDialScale.moving(from: DayDialScale.resting(tasks: tasks), tasks: tasks)
+        #expect(abs(moving.angle(at: 630) - moving.angle(startingAt: 540) - 11) < 0.001)
+        #expect(abs(moving.angle(at: 660) - moving.angle(startingAt: 630) - 11) < 0.001)
+        // There is line between them now, and the later one begins after it.
+        #expect(moving.angle(startingAt: 630) > moving.angle(at: 630))
+    }
+
+    @Test func theMovingLayoutKeepsTheHeldTaskWhereItWas() {
+        let held = (start: 870.0, end: 930.0)
+        let others = [(start: 540.0, end: 660.0), (start: 1080.0, end: 1140.0)]
+        let resting = DayDialScale.resting(tasks: others + [held])
+        // The task at 14:30 is picked up: its middle, 15:00, keeps the angle it had.
+        let moving = DayDialScale.moving(from: resting, tasks: others, pin: 900)
+        #expect(abs(moving.angle(at: 900) - resting.angle(at: 900)) < 0.001)
+        #expect(abs(moving.minute(at: resting.angle(at: 900)) - 900) < 0.001)
+        #expect(abs(moving.angle(at: 1440) - 360) < 0.001)
+        // A pin inside another task is ignored: the circle still closes and the day keeps its order.
+        let inside = DayDialScale.moving(from: resting, tasks: others, pin: 600)
+        #expect(abs(inside.angle(at: 1440) - 360) < 0.001)
+        #expect(inside.angle(at: 660) > inside.angle(at: 540))
+    }
+
+    @Test func theClockWritesTheSecondsSmallerThanTheHoursAndMinutes() {
+        let date = Date(timeIntervalSince1970: 1_800_000_009)
+        let locale = Locale(identifier: "en_GB")
+        let text = DayClock.text(for: date, locale: locale)
+        let plain = String(text.characters)
+        #expect(plain == date.formatted(.dateTime.hour().minute().second().locale(locale)))
+        // Hours and minutes carry no font of their own; the seconds, and the mark before them, do.
+        var small = ""
+        for run in text.runs where run.font != nil {
+            small += String(text[run.range].characters)
+        }
+        #expect(small == String(plain.suffix(3)))
+        #expect(text.runs.first?.font == nil)
+    }
+}
+
+/// The dial's layout, tried on every made-up day and on hundreds of days dealt at random: every
+/// task is drawn, each at its own time, and no two in the same place.
+@MainActor
+struct DayDialLayoutTests {
+    private typealias Task = DayDialLayout.Task
+
+    /// A day dealt from a seed, so that a day that fails can be dealt again.
+    private struct Dealer {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+        mutating func pick(_ count: Int) -> Int { Int(next() % UInt64(count)) }
+
+        mutating func day() -> [Task] {
+            let lengths = [1, 5, 10, 15, 15, 30, 30, 45, 60, 90, 120, 240, 600]
+            // Some days are spread out, and some crowd round a few hours so that tasks share time.
+            let crowded = pick(3) == 0
+            let count = pick(crowded ? 14 : 34)
+            var tasks: [Task] = []
+            for index in 0..<count {
+                let start = crowded ? 540 + pick(24) * 5 : pick(288) * 5
+                let length = lengths[pick(lengths.count)]
+                tasks.append(Task(id: "t\(index)", start: Double(start), end: Double(min(1440, start + length))))
+            }
+            return tasks
+        }
+    }
+
+    private func sharesTime(_ first: Task, _ second: Task) -> Bool {
+        first.start < second.end && second.start < first.end
+    }
+
+    /// Everything that must be true of a day however it is laid out.
+    private func check(_ tasks: [Task], on scale: DayDialScale, layout: DayDialLayout, without held: String?, _ name: String) {
+        let pieces = layout.pieces(on: scale, without: held)
+        let shown = tasks.filter { $0.id != held }
+        let byID = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+        // The circle closes and never runs backwards.
+        #expect(abs(scale.angle(at: 0)) < 0.001, "\(name): midnight is at the top")
+        // While a task is held, one that ends at midnight has shrunk back from the top, and the
+        // line runs on from its end.
+        if held == nil {
+            #expect(abs(scale.angle(at: 1440) - 360) < 0.001, "\(name): the circle closes")
+        } else {
+            #expect(scale.angle(at: 1440) <= 360.001, "\(name): the circle overruns")
+        }
+        var last = 0.0
+        for minute in stride(from: 0.0, through: 1440, by: 5) {
+            let angle = scale.angle(at: minute)
+            #expect(angle >= last - 0.000_001, "\(name): the circle runs backwards at \(minute)")
+            last = angle
+        }
+
+        // Every task is drawn, once.
+        #expect(pieces.count == shown.count, "\(name): \(shown.count) tasks, \(pieces.count) drawn")
+        #expect(Set(pieces.map(\.id)) == Set(shown.map(\.id)), "\(name): a task is missing")
+
+        for piece in pieces {
+            guard let task = byID[piece.id] else { continue }
+            #expect(piece.from >= -0.001 && piece.to <= 360.001, "\(name): \(piece.id) is off the circle")
+            #expect(piece.to > piece.from, "\(name): \(piece.id) has no length")
+            #expect((0...2).contains(piece.lane), "\(name): \(piece.id) is on no lane")
+
+            if piece.sharesLane {
+                // Beside others on the outer lane: still within the time those tasks cover.
+                let group = shown.filter { other in sharesTime(other, task) }
+                let middle = scale.minute(at: (piece.from + piece.to) / 2)
+                let earliest = shown.map(\.start).min() ?? 0
+                let latest = shown.map(\.end).max() ?? 1440
+                #expect(!group.isEmpty && middle >= earliest - 0.01 && middle <= latest + 0.01, "\(name): \(piece.id) has strayed")
+            } else {
+                // At its own time: from the place of its start to the place of its end.
+                #expect(abs(piece.from - scale.angle(startingAt: task.start)) < 0.000_001, "\(name): \(piece.id) starts at the wrong place")
+                #expect(abs(piece.to - scale.angle(at: task.end)) < 0.000_001, "\(name): \(piece.id) ends at the wrong place")
+                let middle = scale.minute(at: (piece.from + piece.to) / 2)
+                #expect(middle >= task.start - 0.01 && middle <= task.end + 0.01, "\(name): the middle of \(piece.id) is at \(middle)")
+            }
+        }
+
+        // No two in the same place: tasks on one lane never share a stretch of the circle, and
+        // tasks that share time are on different lanes unless they stand side by side.
+        for first in pieces.indices {
+            for second in pieces.indices where second > first {
+                let a = pieces[first]
+                let b = pieces[second]
+                if a.lane == b.lane {
+                    let apart = a.to <= b.from + 0.000_001 || b.to <= a.from + 0.000_001
+                    #expect(apart, "\(name): \(a.id) and \(b.id) are drawn over each other")
+                }
+                if let x = byID[a.id], let y = byID[b.id], sharesTime(x, y), !a.sharesLane, !b.sharesLane {
+                    #expect(a.lane != b.lane, "\(name): \(a.id) and \(b.id) share time and a lane")
+                }
+            }
+        }
+
+        // The day keeps its order round the circle.
+        let inOrder = pieces.filter { !$0.sharesLane }.sorted { first, second in
+            (byID[first.id]?.start ?? 0) < (byID[second.id]?.start ?? 0)
+        }
+        for (earlier, later) in zip(inOrder, inOrder.dropFirst()) {
+            #expect(later.from >= earlier.from - 0.000_001, "\(name): \(later.id) is drawn before \(earlier.id)")
+        }
+    }
+
+    /// At rest, and then with each of the first few tasks held in turn.
+    private func checkAll(_ tasks: [Task], _ name: String) {
+        let layout = DayDialLayout(tasks: tasks)
+        let resting = layout.resting()
+        check(tasks, on: resting, layout: layout, without: nil, name)
+        for task in tasks.prefix(6) {
+            let moving = layout.moving(from: resting, holding: task.id)
+            check(tasks, on: moving, layout: layout, without: task.id, "\(name), holding \(task.id)")
+        }
+    }
+
+    @Test func everyMadeUpDayIsLaidOutTruthfully() {
+        #expect(DayDialScenario.all.count >= 30)
+        for scenario in DayDialScenario.all {
+            checkAll(scenario.layoutTasks, scenario.name)
+        }
+    }
+
+    @Test func fourHundredDaysDealtAtRandomAreLaidOutTruthfully() {
+        var dealer = Dealer(state: 20_261_217)
+        for day in 0..<400 {
+            checkAll(dealer.day(), "day \(day)")
+        }
+    }
+
+    @Test func theSameDayIsLaidOutTheSameWayWhateverOrderItComesIn() {
+        var dealer = Dealer(state: 7)
+        for _ in 0..<40 {
+            let tasks = dealer.day()
+            let first = DayDialLayout(tasks: tasks)
+            let second = DayDialLayout(tasks: Array(tasks.reversed()))
+            #expect(first.pieces(on: first.resting()) == second.pieces(on: second.resting()))
+        }
+    }
+
+    @Test func tasksInsideALongerTaskAreDrawnAtTheirOwnTimes() {
+        // 16:00 to 17:30, with 15-minute tasks at 16:15 (two of them), 16:30 and 16:45.
+        let tasks = [
+            Task(id: "long", start: 960, end: 1050),
+            Task(id: "a", start: 975, end: 990),
+            Task(id: "b", start: 975, end: 990),
+            Task(id: "c", start: 990, end: 1005),
+            Task(id: "d", start: 1005, end: 1020)
+        ]
+        let layout = DayDialLayout(tasks: tasks)
+        let scale = layout.resting()
+        let pieces = Dictionary(layout.pieces(on: scale).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let long = pieces["long"], let a = pieces["a"], let b = pieces["b"], let c = pieces["c"], let d = pieces["d"] else {
+            Issue.record("a task is missing")
+            return
+        }
+
+        // The long task keeps the line; the two at 16:15 are outside and inside it, over the
+        // same stretch; the others follow outside, each where its own quarter of an hour is.
+        #expect(long.lane == DayDialLayout.line)
+        #expect(a.lane == DayDialLayout.outer && b.lane == DayDialLayout.inner)
+        #expect(c.lane == DayDialLayout.outer && d.lane == DayDialLayout.outer)
+        #expect(a.from == b.from && a.to == b.to)
+        #expect(abs(a.to - c.from) < 0.000_001 && abs(c.to - d.from) < 0.000_001)
+        // None runs past the task they are inside: the last ends half an hour before it does.
+        #expect(a.from > long.from && d.to < long.to)
+        // Each is a whole circle, and the same size as the others.
+        for piece in [a, b, c, d] {
+            #expect(piece.to - piece.from >= 10.5 - 0.001)
+            #expect(abs((piece.to - piece.from) - (a.to - a.from)) < 0.001)
+        }
+        let sharing = pieces.values.filter { $0.sharesLane }
+        #expect(sharing.isEmpty)
+    }
+
+    @Test func aFourthTaskAtTheSameTimeStandsBesideTheSecondAndAllAreDrawn() {
+        let tasks = (0..<6).map { Task(id: "t\($0)", start: 600, end: 630) }
+        let layout = DayDialLayout(tasks: tasks)
+        let scale = layout.resting()
+        let pieces = layout.pieces(on: scale)
+        #expect(pieces.count == 6)
+        #expect(pieces.filter { $0.lane == DayDialLayout.line }.count == 1)
+        #expect(pieces.filter { $0.lane == DayDialLayout.inner }.count == 1)
+        // Four share the outer lane: side by side, each a whole circle, in the half hour they cover.
+        let outer = pieces.filter { $0.lane == DayDialLayout.outer }.sorted { $0.from < $1.from }
+        let sharing = outer.filter { $0.sharesLane }
+        #expect(outer.count == 4 && sharing.count == 4)
+        for (earlier, later) in zip(outer, outer.dropFirst()) {
+            #expect(abs(earlier.to - later.from) < 0.000_001)
+        }
+        let whole = outer.filter { $0.to - $0.from >= 10.5 - 0.001 }
+        #expect(whole.count == 4)
+        #expect(abs((outer.first?.from ?? 0) - scale.angle(startingAt: 600)) < 0.000_001)
+        #expect(abs((outer.last?.to ?? 0) - scale.angle(at: 630)) < 0.000_001)
+    }
+
+    @Test func aDayWithNoSharedTimeUsesOnlyTheLine() {
+        let tasks = [Task(id: "a", start: 540, end: 600), Task(id: "b", start: 600, end: 630), Task(id: "c", start: 900, end: 905)]
+        let layout = DayDialLayout(tasks: tasks)
+        let offLine = layout.pieces(on: layout.resting()).filter { $0.lane != DayDialLayout.line }
+        #expect(offLine.isEmpty)
+        // And it is laid out exactly as the scale for such a day lays it.
+        let plain = DayDialScale.resting(tasks: tasks.map { (start: $0.start, end: $0.end) })
+        for minute in stride(from: 0.0, through: 1440, by: 15) {
+            #expect(abs(layout.resting().angle(at: minute) - plain.angle(at: minute)) < 0.000_001)
+        }
+    }
+
+    @Test func ofTasksThatStartTogetherTheLongestKeepsTheLine() {
+        let tasks = [Task(id: "brief", start: 0, end: 15), Task(id: "long", start: 0, end: 60), Task(id: "later", start: 10, end: 30)]
+        let layout = DayDialLayout(tasks: tasks)
+        #expect(layout.lanes["long"] == DayDialLayout.line)
+        #expect(layout.lanes["brief"] == DayDialLayout.outer)
+        #expect(layout.lanes["later"] == DayDialLayout.inner)
+    }
+
+    @Test func aTaskThatEndsWhenAnotherStartsDoesNotShareItsTime() {
+        let tasks = [Task(id: "a", start: 540, end: 600), Task(id: "b", start: 600, end: 660)]
+        let layout = DayDialLayout(tasks: tasks)
+        #expect(layout.lanes["a"] == 0 && layout.lanes["b"] == 0)
+    }
+}
+
+@MainActor
+@Test("Every task colour reads as text and under a white label, in light, dark and Increase Contrast")
+func paletteMeetsContrast() {
+    let light = UITraitCollection(userInterfaceStyle: .light)
+    let dark = UITraitCollection(userInterfaceStyle: .dark)
+    let high = UITraitCollection(accessibilityContrast: .high)
+    let cases: [(UITraitCollection, CGFloat)] = [
+        (light, 4.5), (dark, 4.5),
+        (UITraitCollection(traitsFrom: [light, high]), 7),
+        (UITraitCollection(traitsFrom: [dark, high]), 7),
+    ]
+    for (traits, floor) in cases {
+        let canvas = UIColor(PlannerTheme.paperCanvas).resolvedColor(with: traits)
+        #expect(UIColor(PlannerTheme.inkSecondary).resolvedColor(with: traits).contrastRatio(with: canvas) >= min(floor, 5))
+        for palette in TaskPaletteColor.allCases {
+            let color = TaskColorStyle(token: palette.rawValue).badgeColor
+            let text = UIColor(color.readable()).resolvedColor(with: traits)
+            let fill = UIColor(color.fillUnderWhite).resolvedColor(with: traits)
+            #expect(text.contrastRatio(with: canvas) >= floor - 0.01, "\(palette) as text")
+            #expect(fill.contrastRatio(with: .white) >= floor - 0.01, "\(palette) under white")
+        }
+    }
+}
+
+@Test("Lengths are written by the system, and dates show the year only when it is another year")
+func lengthsAndDatesReadPlainly() {
+    // Whatever the phone's language, the system's own words: never the app's "1h 30m".
+    let expected = Duration.seconds(90 * 60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+    #expect(DayKeyFormatter.formatDuration(minutes: 90) == expected)
+    #expect(DayKeyFormatter.formatDuration(minutes: 0) == Duration.seconds(60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))
+
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 12))!
+    let sameYear = calendar.date(from: DateComponents(year: 2026, month: 3, day: 4, hour: 12))!
+    let lastYear = calendar.date(from: DateComponents(year: 2025, month: 3, day: 4, hour: 12))!
+    #expect(!DayKeyFormatter.shortDate(sameYear, now: now, calendar: calendar).contains("2026"))
+    #expect(DayKeyFormatter.shortDate(lastYear, now: now, calendar: calendar).contains("2025"))
+}
+
+@Test("Line Up moves a calendar event like any task, since events are the user's to move once copied in")
+@MainActor
+func lineUpMovesCalendarEvents() throws {
+    let container = try ModelContainer(for: PlannerTask.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    let context = container.mainContext
+    let key = "2026-12-18"
+    let task = PlannerTask(title: "Write", dayKey: key, startMinuteOfDay: 540, durationMinutes: 60)
+    let event = PlannerTask(title: "Team call", dayKey: key, startMinuteOfDay: 570, durationMinutes: 30,
+                            externalSource: .appleCalendar, externalIdentifier: "cal-x-\(key)")
+    context.insert(task)
+    context.insert(event)
+    TaskQuickActions.lineUp([task, event], on: key, in: context)
+    #expect(task.startMinuteOfDay == 540)
+    #expect(event.startMinuteOfDay == 600)
+}
+
+@Test("The guide finds a time on its sample day's circle and back, so the + lands where it was let go")
+@MainActor func guideDialTimesRoundTrip() {
+    let pills = [GuideSample.breakfast(.dark), GuideSample.walk(.dark), GuideSample.reading(.dark)]
+    for minute in stride(from: 0.0, through: 1435.0, by: 35.0) {
+        let degrees = DayDialPill.degrees(atMinute: minute, among: pills)
+        #expect(degrees >= 0 && degrees <= 360)
+        #expect(abs(DayDialPill.minute(atDegrees: degrees, among: pills) - minute) < 1)
+    }
+    // The walk's middle is where the guide shows the glide from.
+    let walk = DayDialPill.degrees(of: "walk", among: pills)
+    #expect(walk.from < walk.middle && walk.middle < walk.to)
+    #expect(abs(DayDialPill.minute(atDegrees: walk.middle, among: pills) - 870) < 1)
+}
+
+@Test("The task sheet says its alerts in words and finds each web link in the notes once")
+@MainActor func taskSheetWords() {
+    #expect(TaskReadSheet.alertWords(offsets: [0], atEnd: false) == "At start")
+    #expect(TaskReadSheet.alertWords(offsets: [0], atEnd: true) == "At start, At end")
+    #expect(TaskReadSheet.alertWords(offsets: [], atEnd: false) == "None")
+    // The form stores alerts before the start as negative minutes.
+    let before = TaskReadSheet.alertWords(offsets: [0, -15, -5], atEnd: false)
+    #expect(before.hasSuffix("before, At start"))
+    #expect(!before.contains("-"))
+    #expect(before.hasPrefix("15"))
+    let links = TaskReadSheet.links(in: "See https://example.com/a and https://example.com/a again, then www.apple.com, not mailto:me@example.com")
+    #expect(links.map(\.absoluteString) == ["https://example.com/a", "http://www.apple.com"])
+}
+
+@Test("Repeats fall on chosen weekdays, every other week and once a year, an end date stops them, and the first day always counts")
+func repeatChoices() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.firstWeekday = 2
+    // Tuesday 8 December 2026.
+    let tuesday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 12))!
+    func day(_ offset: Int) -> Date { calendar.date(byAdding: .day, value: offset, to: tuesday)! }
+    let key = DayKeyFormatter.string(from: tuesday, calendar: calendar)
+
+    // Every week on Monday and Wednesday, starting on a Tuesday: the Tuesday counts, other Tuesdays do not.
+    let gym = PlannerTask(title: "Gym", dayKey: key, startMinuteOfDay: 1080, recurrence: .weekly)
+    gym.recurrenceWeekdays = [2, 4]
+    #expect(gym.occurs(on: day(0), calendar: calendar))
+    #expect(gym.occurs(on: day(1), calendar: calendar))
+    #expect(!gym.occurs(on: day(7), calendar: calendar))
+    #expect(gym.occurs(on: day(6), calendar: calendar))
+    #expect(gym.repeatWords(calendar: calendar).hasPrefix("Every Week on Mon, Wed"))
+
+    // Every 2 weeks on its own weekday: this week and the week after next, not next week.
+    let bins = PlannerTask(title: "Bins", dayKey: key, startMinuteOfDay: 420, recurrence: .everyTwoWeeks)
+    #expect(!bins.occurs(on: day(7), calendar: calendar))
+    #expect(bins.occurs(on: day(14), calendar: calendar))
+    #expect(!bins.occurs(on: day(21), calendar: calendar))
+    #expect(bins.occurs(on: day(28), calendar: calendar))
+
+    // Every year on the same date.
+    let birthday = PlannerTask(title: "Birthday", dayKey: key, isAllDay: true, recurrence: .yearly)
+    let nextYear = calendar.date(from: DateComponents(year: 2027, month: 12, day: 8, hour: 12))!
+    #expect(birthday.occurs(on: nextYear, calendar: calendar))
+    #expect(!birthday.occurs(on: day(30), calendar: calendar))
+
+    // An end date stops it after that day.
+    let daily = PlannerTask(title: "Stretch", dayKey: key, startMinuteOfDay: 480, recurrence: .daily)
+    daily.recurrenceEndDayKey = DayKeyFormatter.string(from: day(2), calendar: calendar)
+    #expect(daily.occurs(on: day(2), calendar: calendar))
+    #expect(!daily.occurs(on: day(3), calendar: calendar))
+}
+
+@Test("An all-day task alerts once a day at Wake Up, or at its own time, and not when it is done or switched off")
+@MainActor
+func allDayAlerts() {
+    let calendar = Calendar.current
+    let day = calendar.startOfDay(for: Date())
+    let key = DayKeyFormatter.string(from: day)
+    func at(_ minute: Int) -> Date { calendar.date(byAdding: .minute, value: minute, to: day)! }
+    let wake = PlannerTask(title: "Wake Up", dayKey: key, startMinuteOfDay: 420, durationMinutes: 30, isBookendAnchor: true, recurrence: .daily)
+    let plants = PlannerTask(title: "Water Plants", dayKey: key, isAllDay: true, recurrence: .daily)
+    plants.allDayAlertOn = true
+    let rent = PlannerTask(title: "Pay Rent", dayKey: key, isAllDay: true)
+    rent.allDayAlertOn = true
+    rent.allDayAlertMinute = 600
+    let quiet = PlannerTask(title: "Quiet", dayKey: key, isAllDay: true)
+
+    let alerts = NotificationScheduler.taskAlerts(for: [wake, plants, rent, quiet], now: at(360))
+    let today = alerts.filter { $0.id.contains(key) }
+    #expect(today.contains { $0.title == "Water Plants" && $0.when.hour == 7 && $0.when.minute == 0 })
+    #expect(today.contains { $0.title == "Pay Rent" && $0.when.hour == 10 })
+    #expect(!alerts.contains { $0.title == "Quiet" })
+    // Seven days of plants, one rent.
+    #expect(alerts.filter { $0.title == "Water Plants" }.count == 7)
+    #expect(alerts.filter { $0.title == "Pay Rent" }.count == 1)
+
+    // Done today: no alert today; past Wake Up: none today either.
+    plants.toggleCompleted(on: key)
+    #expect(!NotificationScheduler.taskAlerts(for: [wake, plants], now: at(360)).contains { $0.id.contains(key) })
+    plants.toggleCompleted(on: key)
+    #expect(!NotificationScheduler.taskAlerts(for: [wake, plants], now: at(480)).contains { $0.id.contains(key) })
+}
+
+@Test("Late tasks: one-off tasks left on earlier days, and a repeating task only when its last time was missed")
+func lateTasksFromEarlierDays() {
+    let calendar = Calendar(identifier: .gregorian)
+    // Friday 18 December 2026, midday.
+    let today = calendar.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 12))!
+    func key(_ offset: Int) -> String {
+        DayKeyFormatter.string(from: calendar.date(byAdding: .day, value: offset, to: today)!, calendar: calendar)
+    }
+
+    let report = PlannerTask(title: "Write report", dayKey: key(-1), startMinuteOfDay: 540, durationMinutes: 240)
+    let done = PlannerTask(title: "Emails", dayKey: key(-2), startMinuteOfDay: 540, durationMinutes: 30, isCompleted: true)
+    let todays = PlannerTask(title: "Walk", dayKey: key(0), startMinuteOfDay: 480, durationMinutes: 30)
+    let inbox = PlannerTask(title: "Someday", durationMinutes: 30)
+    let wake = PlannerTask(title: "Wake Up", dayKey: key(-10), startMinuteOfDay: 450, isBookendAnchor: true, recurrence: .daily)
+
+    // Every day since a week ago, missed yesterday: shown once, for yesterday.
+    let stretch = PlannerTask(title: "Stretch", dayKey: key(-7), startMinuteOfDay: 420, durationMinutes: 15, recurrence: .daily)
+    // Ticked yesterday, missed the day before: its last time was done, so it is not late.
+    let pills = PlannerTask(title: "Vitamins", dayKey: key(-7), startMinuteOfDay: 480, durationMinutes: 5, recurrence: .daily)
+    pills.toggleCompleted(on: key(-1))
+    // Yesterday was taken out of the series (moved or deleted on that day): not late either.
+    let journal = PlannerTask(title: "Journal", dayKey: key(-7), startMinuteOfDay: 1260, durationMinutes: 20, recurrence: .daily)
+    journal.excludedDayKeys.append(key(-1))
+    // Starts today: no earlier time to miss.
+    let fresh = PlannerTask(title: "Read", dayKey: key(0), startMinuteOfDay: 1200, recurrence: .daily)
+
+    let late = LateTasks.earlier(from: [report, done, todays, inbox, wake, stretch, pills, journal, fresh], before: today, calendar: calendar)
+    #expect(late.map(\.task.title) == ["Stretch", "Write report"])
+    #expect(late.allSatisfy { $0.dayKey == key(-1) })
+}
+
+@Test("Free time for a late task: the first gap that fits, from a given time, and none when the day is full")
+func lateTaskFreeTime() {
+    let busy: [(start: Int, end: Int)] = [(1260, 1290), (1350, 1380)]
+    // After 21:30 with 21:00–21:30 taken: 21:30 fits 30 minutes.
+    #expect(FreeTime.firstStart(length: 30, busy: busy, notBefore: 1290, notAfter: 1440) == 1290)
+    // From 18:00, the evening's first gap.
+    #expect(FreeTime.firstStart(length: 60, busy: busy, notBefore: 1080, notAfter: 1440) == 1080)
+    // Four hours from 21:30 do not fit before midnight.
+    #expect(FreeTime.firstStart(length: 240, busy: busy, notBefore: 1290, notAfter: 1440) == nil)
+}
+
+@Test("A category given another's colour swaps with it, and every task follows; the standard colours come back")
+@MainActor
+func categoryColorsSwap() throws {
+    CategoryStyle.reset()
+    defer { CategoryStyle.reset() }
+    let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+    let context = container.mainContext
+    let run = PlannerTask(title: "Run", category: .health)
+    let report = PlannerTask(title: "Write report", category: .productivity)
+    context.insert(run)
+    context.insert(report)
+
+    CategoryStyle.setColor(.sky, for: .health)
+    #expect(TaskCategory.health.palette == .sky)
+    #expect(TaskCategory.productivity.palette == .sage)
+    TaskCategorizing.assignMissing([run, report], in: context)
+    #expect(run.colorToken == TaskPaletteColor.sky.rawValue)
+    #expect(report.colorToken == TaskPaletteColor.sage.rawValue)
+
+    // Back to its own colour: the other gets its own back too.
+    CategoryStyle.setColor(.sage, for: .health)
+    #expect(!CategoryStyle.isChanged)
+
+    CategoryStyle.setSymbol("dumbbell.fill", for: .health)
+    #expect(TaskCategory.health.symbol == "dumbbell.fill")
+    CategoryStyle.reset()
+    #expect(TaskCategory.health.symbol == TaskCategory.health.standardSymbol)
+    #expect(TaskCategory.health.palette == .sage)
+}
+
+@Test("Delete Everything keeps Wake Up and Bedtime, saves a copy first, and the copy restores")
+@MainActor
+func deleteEverythingKeepsACopy() throws {
+    let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+    let context = container.mainContext
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    context.insert(PlannerTask(title: "Wake Up", dayKey: "2026-12-19", startMinuteOfDay: 450, isBookendAnchor: true, recurrence: .daily))
+    context.insert(PlannerTask(title: "Gym", dayKey: "2026-12-19", startMinuteOfDay: 1080, durationMinutes: 60))
+    context.insert(PlannerTask(title: "Someday", durationMinutes: 30))
+    try context.save()
+
+    let copy = try BackupExportService.deleteEverythingSafely(in: context, snapshotDirectory: directory)
+    let left = try context.fetch(FetchDescriptor<PlannerTask>())
+    #expect(left.map(\.title) == ["Wake Up"])
+    #expect(BackupExportService.displayName(for: copy).hasPrefix("Saved before Delete Everything"))
+
+    try BackupExportService.restoreBackup(from: copy, into: context)
+    let back = try context.fetch(FetchDescriptor<PlannerTask>()).map(\.title).sorted()
+    #expect(back.contains("Gym") && back.contains("Someday"))
+}
+
+@Test("Energy in words: tiring and restful hours, the longest tiring stretch, and the limit")
+func energyInWords() {
+    func block(_ title: String, _ start: Int, _ minutes: Int, _ impact: EnergyImpact, anchor: Bool = false) -> TimelineRenderBlock {
+        TimelineRenderBlock(
+            id: UUID(), taskID: UUID(), title: title, notes: "", iconName: "circle", colorToken: "sky",
+            startMinute: start, durationMinutes: minutes, isCompleted: false, isBookendAnchor: anchor,
+            isExternal: false, energyImpact: impact, subtaskCount: 0, completedSubtaskCount: 0, height: 0
+        )
+    }
+    // Light effort reads as neutral; the two heavier levels as tiring.
+    #expect(EnergyImpact.drainingLow.feel == .neutral)
+    #expect(EnergyImpact.drainingHigh.feel == .tiring)
+    #expect(EnergyImpact.rechargingHigh.feel == .restful)
+
+    let day = EnergyDay.make(blocks: [
+        block("Wake Up", 420, 30, .rechargingHigh, anchor: true),
+        block("Report", 840, 90, .drainingHigh),
+        block("Review", 940, 90, .drainingMedium),   // 10 minutes after: the same stretch
+        block("Walk", 1050, 30, .rechargingLow),
+        block("Chores", 1100, 60, .drainingLow),
+    ], limitHours: 2)
+    #expect(day.tiringMinutes == 180)
+    #expect(day.restfulMinutes == 30)
+    #expect(day.longestTiring == EnergyDay.Stretch(start: 840, minutes: 190))
+    #expect(day.plannedSentence == "3 hours tiring, ½ hour restful.")
+    #expect(day.isOver)
+    #expect(day.notice == "3 tiring hours, over your limit of 2")
+    #expect(day.stretchSentence == "3 tiring hours in a row from \(DayKeyFormatter.formatTime(minuteOfDay: 840)).")
+
+    let calm = EnergyDay.make(blocks: [block("Read", 1200, 45, .rechargingHigh)], limitHours: 4)
+    #expect(calm.notice == nil)
+    #expect(calm.plannedSentence == "Nothing tiring, 1 hour restful.")
+    #expect(EnergyDay.hours(150) == "2½ hours")
+
+    // A guess from the words, never from a type that covers both.
+    #expect(EnergyFeel.suggested(forTitle: "Gym") == .tiring)
+    #expect(EnergyFeel.suggested(forTitle: "Yoga class") == .restful)
+    #expect(EnergyFeel.suggested(forTitle: "Lunch walk") == .restful)
+    #expect(EnergyFeel.suggested(forTitle: "Buy milk") == nil)
 }

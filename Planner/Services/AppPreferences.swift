@@ -24,42 +24,40 @@ final class AppPreferences {
         didSet { defaults.set(hasCompletedOnboarding, forKey: "hasCompletedOnboarding") }
     }
 
-    var densityMode: TimelineDensityMode {
-        didSet { defaults.set(densityMode.rawValue, forKey: "densityMode") }
-    }
+    /// The app's own text: rounded. The choice left Settings (MED-12.3); the phone's own text
+    /// settings (Bold Text, Larger Text) are the way to change it.
+    let fontStyle: AppFontStyle = .rounded
 
-    var fontStyle: AppFontStyle {
-        didSet { defaults.set(fontStyle.rawValue, forKey: "fontStyle") }
-    }
-
-    /// The app colour: buttons, today, the + and selection. New tasks use it only when
-    /// `taskColorsByType` is off.
+    /// The app colour: buttons, today, the + and selection. Tasks take their category's colour.
     var defaultColorToken: String {
         didSet { defaults.set(defaultColorToken, forKey: "defaultColorToken") }
     }
 
-    /// New tasks take their type's colour ("gym" sage, "call mom" peach) instead of the app colour.
-    var taskColorsByType: Bool {
-        didSet { defaults.set(taskColorsByType, forKey: "taskColorsByType") }
-    }
 
     /// The colour a new task with this title starts with.
     /// An empty title keeps the app colour, so a new editor doesn't open grey.
     func colorToken(forNewTaskTitled title: String) -> String {
-        guard taskColorsByType, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return defaultColorToken
         }
-        return IconSuggestionEngine.suggestColorToken(for: title)
+        return TaskCategory.guess(title: title).colorToken
     }
 
-    /// The energy level a new task with this title starts with: its type's, while energy is on.
+    /// The energy level a new task starts with: neutral. A guess from the title is only offered,
+    /// never set without a tap (MED-10.2); see `suggestedFeel(forTitle:)`.
     func energyImpact(forNewTaskTitled title: String) -> EnergyImpact {
-        energyMonitorEnabled ? IconSuggestionEngine.suggestEnergyImpact(for: title) : .neutral
+        .neutral
     }
 
-    /// Set once the timeline has offered to recolour older tasks by type, whatever the answer.
-    var hasOfferedRecolor: Bool {
-        didSet { defaults.set(hasOfferedRecolor, forKey: "hasOfferedRecolor") }
+    /// What a title suggests a task feels like, when it suggests anything, while Energy is on.
+    func suggestedFeel(forTitle title: String) -> EnergyFeel? {
+        guard energyMonitorEnabled else { return nil }
+        return EnergyFeel.suggested(forTitle: title)
+    }
+
+    /// The day says so when its tiring hours go past this.
+    var tiringHoursLimit: Int {
+        didSet { defaults.set(tiringHoursLimit, forKey: "tiringHoursLimit") }
     }
 
     var energyMonitorEnabled: Bool {
@@ -97,17 +95,6 @@ final class AppPreferences {
         didSet { defaults.set(durationPresets, forKey: "durationPresets") }
     }
 
-    var savedCustomHexColors: [String] {
-        didSet {
-            let capped = Array(savedCustomHexColors.prefix(12))
-            if capped != savedCustomHexColors {
-                savedCustomHexColors = capped
-                return
-            }
-            defaults.set(capped, forKey: "savedCustomHexColors")
-        }
-    }
-
     var backupRetentionCount: Int {
         didSet {
             let clamped = max(1, min(30, backupRetentionCount))
@@ -117,6 +104,21 @@ final class AppPreferences {
             }
             defaults.set(clamped, forKey: "backupRetentionCount")
         }
+    }
+
+    /// How long a task added in the app or by Siri lasts, unless it says otherwise.
+    var defaultTaskMinutes: Int {
+        didSet { defaults.set(defaultTaskMinutes, forKey: "defaultTaskMinutes") }
+    }
+
+    /// When a new task alerts: minutes from its start (0 is at the start, -15 is 15 before).
+    var defaultAlertOffsets: [Int] {
+        didSet { defaults.set(defaultAlertOffsets, forKey: "defaultAlertOffsets") }
+    }
+
+    /// Whether a new task also alerts at its end.
+    var defaultAlertAtEnd: Bool {
+        didSet { defaults.set(defaultAlertAtEnd, forKey: "defaultAlertAtEnd") }
     }
 
     var wakeMinuteOfDay: Int {
@@ -129,12 +131,11 @@ final class AppPreferences {
 
     private init() {
         self.hasCompletedOnboarding = defaults.bool(forKey: "hasCompletedOnboarding")
-        self.densityMode = TimelineDensityMode(rawValue: defaults.string(forKey: "densityMode") ?? "") ?? .full
-        self.fontStyle = AppFontStyle(rawValue: defaults.string(forKey: "fontStyle") ?? "") ?? .rounded
         self.defaultColorToken = defaults.string(forKey: "defaultColorToken") ?? TaskPaletteColor.appDefault.rawValue
-        self.taskColorsByType = defaults.object(forKey: "taskColorsByType") as? Bool ?? true
-        self.hasOfferedRecolor = defaults.bool(forKey: "hasOfferedRecolor")
-        self.energyMonitorEnabled = defaults.object(forKey: "energyMonitorEnabled") as? Bool ?? true
+        // Off until switched on (MED-10.1).
+        self.energyMonitorEnabled = defaults.object(forKey: "energyMonitorEnabled") as? Bool ?? false
+        let storedTiring = defaults.integer(forKey: "tiringHoursLimit")
+        self.tiringHoursLimit = storedTiring > 0 ? storedTiring : 4
 
         let storedLimit = defaults.integer(forKey: "dailyEnergyLimit")
         self.dailyEnergyLimit = storedLimit > 0 ? storedLimit : 100
@@ -147,10 +148,13 @@ final class AppPreferences {
         let storedPresets = defaults.array(forKey: "durationPresets") as? [Int]
         self.durationPresets = (storedPresets?.isEmpty == false) ? storedPresets! : [15, 30, 45, 60, 90, 120]
 
-        self.savedCustomHexColors = defaults.stringArray(forKey: "savedCustomHexColors") ?? []
-
         let storedRetention = defaults.integer(forKey: "backupRetentionCount")
         self.backupRetentionCount = storedRetention > 0 ? storedRetention : 7
+
+        let storedLength = defaults.integer(forKey: "defaultTaskMinutes")
+        self.defaultTaskMinutes = storedLength > 0 ? storedLength : 15
+        self.defaultAlertOffsets = defaults.array(forKey: "defaultAlertOffsets") as? [Int] ?? [0]
+        self.defaultAlertAtEnd = defaults.bool(forKey: "defaultAlertAtEnd")
 
         self.wakeMinuteOfDay = defaults.object(forKey: "wakeMinuteOfDay") as? Int ?? 450
         self.sleepMinuteOfDay = defaults.object(forKey: "sleepMinuteOfDay") as? Int ?? 1380

@@ -1,6 +1,8 @@
 import SwiftData
 import SwiftUI
 
+/// A day's energy in words (7.10): what is planned, the longest tiring stretch, whether it is
+/// more than the person wants, and which tasks are tiring and which restful. No points.
 struct EnergySheet: View {
     let date: Date
 
@@ -17,61 +19,52 @@ struct EnergySheet: View {
     @State private var preferences = AppPreferences.shared
 
     var body: some View {
-        let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: date)
-        let summary = TimelineLayoutEngine.computeEnergySummary(
-            forTimedBlocks: blocks,
-            dailyLimit: preferences.dailyEnergyLimit
-        )
-        let draining = blocks.filter { $0.energyPoints > 0 }
-        let recharging = blocks.filter { $0.energyPoints < 0 }
+        let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: date).filter { !$0.isBookendAnchor }
+        let day = EnergyDay.make(blocks: blocks, limitHours: preferences.tiringHoursLimit)
+        let tiring = blocks.filter { $0.energyImpact.feel == .tiring }
+        let restful = blocks.filter { $0.energyImpact.feel == .restful }
 
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 18) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Gauge(value: min(Double(summary.dailyLimit), Double(summary.netUsedPoints)), in: 0...Double(summary.dailyLimit)) {
-                            Text("Energy Used Today")
-                                .plannerText(.headline, weight: .bold)
-                        } currentValueLabel: {
-                            Text("\(summary.netUsedPoints) of \(summary.dailyLimit)")
-                                .plannerText(.title3, weight: .bold, monospacedDigits: true)
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(day.plannedSentence)
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(PlannerTheme.inkPrimary)
+                        if let stretch = day.stretchSentence {
+                            Text(stretch)
+                                .foregroundStyle(PlannerTheme.inkPrimary)
                         }
-                        .gaugeStyle(.accessoryLinearCapacity)
-                        .tint(summary.isOverloaded ? PlannerTheme.destructiveRed : TaskPaletteColor.sage.baseColor)
-
-                        // How the number is reached, so "0 of 100" beside a recharge isn't a riddle.
-                        if summary.isOverloaded {
-                            Label("Today takes more than your daily limit. Add a break, or move a task to the Inbox.", systemImage: "exclamationmark.triangle.fill")
-                                .plannerText(.caption, weight: .medium)
-                                .foregroundStyle(PlannerTheme.destructiveRed)
-                        } else if draining.isEmpty && recharging.isEmpty {
-                            Text("No task today has an energy level. New tasks get one from their type, such as work or exercise; set it for any task under Energy.")
-                                .plannerText(.caption)
-                                .foregroundStyle(PlannerTheme.inkSecondary)
-                        } else {
-                            Text("Tasks that take effort use energy; breaks and rest give it back. Today's tasks use \(summary.drainedPoints) and give back \(summary.rechargedPoints), which leaves \(summary.netUsedPoints) of your \(summary.dailyLimit) used.")
-                                .plannerText(.caption, monospacedDigits: true)
-                                .foregroundStyle(PlannerTheme.inkSecondary)
+                        if day.isOver {
+                            Label("More than your \(day.limitHours) tiring hours. A restful task between them, or moving one to another day, would help.", systemImage: "exclamationmark.triangle.fill")
+                                .font(.subheadline)
+                                .foregroundStyle(PlannerTheme.destructiveRed.readable(against: PlannerTheme.elevatedSurface))
                         }
-
-                        Text("Your daily limit is set in Settings, under Day.")
-                            .plannerText(.caption)
-                            .foregroundStyle(PlannerTheme.inkTertiary)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(18)
-                    .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 20, style: .continuous))
-
-                    if !draining.isEmpty {
-                        energyBreakdownSection(title: "Uses Energy", blocks: draining, isRecharge: false)
-                    }
-
-                    if !recharging.isEmpty {
-                        energyBreakdownSection(title: "Gives Energy Back", blocks: recharging, isRecharge: true)
+                    .padding(.vertical, 6)
+                    .accessibilityElement(children: .combine)
+                } header: {
+                    Text(date.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                } footer: {
+                    if tiring.isEmpty && restful.isEmpty {
+                        Text("Mark a task Restful or Tiring under Energy in the task.")
+                    } else {
+                        Text("You are told when a day has more than \(day.limitHours) tiring hours; change that in Settings, under Energy.")
                     }
                 }
-                .padding(18)
+
+                if !tiring.isEmpty {
+                    Section("Tiring") {
+                        ForEach(tiring) { row($0) }
+                    }
+                }
+                if !restful.isEmpty {
+                    Section("Restful") {
+                        ForEach(restful) { row($0) }
+                    }
+                }
             }
+            .scrollContentBackground(.hidden)
             .background(PlannerTheme.paperCanvas.ignoresSafeArea())
             .navigationTitle("Energy")
             .navigationBarTitleDisplayMode(.inline)
@@ -83,40 +76,22 @@ struct EnergySheet: View {
         }
     }
 
-    private func energyBreakdownSection(title: String, blocks: [TimelineRenderBlock], isRecharge: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .plannerText(.subheadline, weight: .bold)
-                .foregroundStyle(PlannerTheme.inkSecondary)
-
-            ForEach(blocks) { block in
-                HStack(spacing: 12) {
-                    Capsule()
-                        .fill(TaskColorStyle(token: block.colorToken).badgeColor)
-                        .frame(width: 28, height: 36)
-                        .overlay {
-                            Image(systemName: block.iconName)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white)
-                        }
-
-                    Text(block.title)
-                        .plannerText(.subheadline, weight: .semibold)
-                        .foregroundStyle(PlannerTheme.inkPrimary)
-
-                    Spacer()
-
-                    HStack(spacing: 3) {
-                        Text(isRecharge ? "+\(abs(block.energyPoints))" : "-\(block.energyPoints)")
-                        Image(systemName: "bolt.fill")
-                            .imageScale(.small)
-                    }
-                    .plannerText(.subheadline, weight: .bold, monospacedDigits: true)
-                    .foregroundStyle(isRecharge ? PlannerTheme.energyRecharge : PlannerTheme.liveIndicator)
-                }
-                .padding(12)
-                .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: 16, style: .continuous))
+    private func row(_ block: TimelineRenderBlock) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: block.iconName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(TaskColorStyle(token: block.colorToken).badgeColor, in: .circle)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(block.title)
+                    .foregroundStyle(PlannerTheme.inkPrimary)
+                Text("\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute)) to \(DayKeyFormatter.formatTime(minuteOfDay: (block.startMinute + block.durationMinutes) % 1440))")
+                    .font(.subheadline)
+                    .foregroundStyle(PlannerTheme.inkSecondary)
             }
         }
+        .accessibilityElement(children: .combine)
     }
 }

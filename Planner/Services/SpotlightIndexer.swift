@@ -48,6 +48,10 @@ enum SpotlightIndexer {
         hasher.combine(task.startMinuteOfDay)
         hasher.combine(task.isAllDay)
         hasher.combine(task.durationMinutes)
+        hasher.combine(task.dayKey)
+        hasher.combine(task.recurrence)
+        // "Today" turns into "Yesterday" overnight.
+        hasher.combine(DayKeyFormatter.string(from: Date()))
         return hasher.finalize()
     }
 
@@ -56,18 +60,13 @@ enum SpotlightIndexer {
         let attrs = CSSearchableItemAttributeSet(contentType: .item)
         attrs.title = task.title
         var subtitleParts: [String] = []
-        if let start = task.startMinuteOfDay {
-            subtitleParts.append(DayKeyFormatter.formatTime(minuteOfDay: start))
-        } else if task.isAllDay {
-            subtitleParts.append("All-Day")
-        } else {
-            subtitleParts.append("Inbox")
-        }
+        // With its day: "Today, 20:00" (MIN-15.1).
+        subtitleParts.append(TaskWhen.describe(task))
         subtitleParts.append(DayKeyFormatter.formatDuration(minutes: task.durationMinutes))
         if !task.notes.isEmpty {
             subtitleParts.append(task.notes)
         }
-        attrs.contentDescription = subtitleParts.joined(separator: " · ")
+        attrs.contentDescription = subtitleParts.joined(separator: ", ")
 
         return CSSearchableItem(
             uniqueIdentifier: task.id.uuidString,

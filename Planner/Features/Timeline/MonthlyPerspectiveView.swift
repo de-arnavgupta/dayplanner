@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct MonthlyPerspectiveView: View {
+    /// The day circle, sized with the text so a large text size never cuts a date short.
+    @ScaledMetric(relativeTo: .subheadline) private var dayCircle: CGFloat = 28
     let anchorDate: Date
     let allTasks: [PlannerTask]
     let onSelectDay: (Date) -> Void
@@ -97,7 +99,12 @@ struct MonthlyPerspectiveView: View {
                                                 ? PlannerTheme.paperCanvas
                                                 : (isToday ? accent.readable() : PlannerTheme.inkPrimary)
                                         )
-                                        .frame(width: 28, height: 28)
+                                        // Two digits always fit: the circle grows with the text up to
+                                        // the column's width, then the digits shrink a little rather
+                                        // than lose one (B19).
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.6)
+                                        .frame(width: min(dayCircle, 42), height: min(dayCircle, 42))
                                         .background {
                                             if isSelected {
                                                 Circle().fill(PlannerTheme.inkPrimary)
@@ -123,6 +130,9 @@ struct MonthlyPerspectiveView: View {
                                 .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityShowsLargeContentViewer {
+                                Text(dayDate.formatted(.dateTime.day().month(.wide)))
+                            }
                             .accessibilityLabel(dayDate.formatted(.dateTime.weekday(.wide).day().month(.wide)))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
@@ -256,25 +266,47 @@ struct MonthlyPerspectiveView: View {
 struct MonthCalendarSheet: View {
     @Binding var selectedDate: Date
     let allTasks: [PlannerTask]
+    /// Called once the picked day is set, when it is opened.
+    var onOpenDay: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
+    /// The day picked in the sheet, shown with its plan beneath the month until it is opened.
+    @State private var picked: Date?
 
     var body: some View {
+        let shown = picked ?? selectedDate
         NavigationStack {
             VStack(spacing: 8) {
                 MonthlyPerspectiveView(
-                    anchorDate: selectedDate,
+                    anchorDate: shown,
                     allTasks: allTasks,
                     onSelectDay: { day in
+                        // A tap picks the day and shows its plan; a second tap, or Open Day, opens it.
                         AudioHapticEngine.shared.playSelectionTick()
-                        // The date changes; the view (day, week or month) stays as it was.
-                        selectedDate = day
+                        picked = Calendar.current.startOfDay(for: day)
+                    },
+                    // The sheet keeps the month: the arrows pick the same day a month over.
+                    onShiftMonth: { delta in
+                        picked = Calendar.current.date(byAdding: .month, value: delta, to: shown)
+                    },
+                    onOpenDay: { day in
+                        selectedDate = Calendar.current.startOfDay(for: day)
+                        onOpenDay()
                         dismiss()
                     }
                 )
             }
             .background(PlannerTheme.elevatedSurface.ignoresSafeArea())
             .toolbar {
+                if !Calendar.current.isDateInToday(shown) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Today") {
+                            AudioHapticEngine.shared.playSelectionTick()
+                            picked = Calendar.current.startOfDay(for: Date())
+                        }
+                        .tint(TaskColorStyle(token: AppPreferences.shared.defaultColorToken).badgeColor.readable())
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         dismiss()
@@ -286,7 +318,8 @@ struct MonthCalendarSheet: View {
                     .accessibilityLabel("Close")
                 }
             }
-            .navigationTitle("Go to Date")
+            // The month on screen is the title, as the grid leaves its own out.
+            .navigationTitle(shown.formatted(.dateTime.month(.wide).year()))
             .navigationBarTitleDisplayMode(.inline)
         }
     }
