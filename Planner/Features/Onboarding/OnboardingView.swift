@@ -1,10 +1,13 @@
 import SwiftData
 import SwiftUI
 
-/// The first launch. One sample day stays on screen from start to finish, drawn on the day dial,
-/// and answers each choice: the faint stretch of its line follows the wake-up and bedtime, and a
-/// calendar event joins it. The choices themselves are the same system rows Settings uses, so they
-/// are familiar when the person meets them again there.
+/// The first launch. One sample day stays on screen from start to finish, drawn on the day dial
+/// round the real time, and answers each choice: the sun and the moon follow the wake-up and
+/// bedtime, and a calendar event joins it. The choices themselves are the same system rows Settings
+/// uses, so they are familiar when the person meets them again there.
+///
+/// At the end the sample tasks leave the circle, the sun and the moon stay where they were set,
+/// and the day opens on that same circle (user's choice, 19 Dec 2026).
 struct OnboardingView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -24,7 +27,7 @@ struct OnboardingView: View {
             switch self {
             case .welcome: "The line is 24 hours, with midnight at the top. A task is a pill on it, gray until it happens and in color after. Hold one and glide it round the circle to move it."
             case .day: "The line is fainter between Bedtime and Wake Up."
-            case .connect: "Optional, and can be changed later in Settings."
+            case .connect: "Optional. Each can be turned on or off later in Settings."
             }
         }
 
@@ -41,8 +44,15 @@ struct OnboardingView: View {
     @State private var wakeDate: Date = Self.dateForMinute(AppPreferences.shared.wakeMinuteOfDay)
     @State private var sleepDate: Date = Self.dateForMinute(AppPreferences.shared.sleepMinuteOfDay)
     @State private var importsCalendar = false
-    /// The system said no: the switch goes back off and the footer says where to change that.
+    @State private var importsReminders = false
+    /// The system said no to Calendar or Reminders: its switch goes back off, and a row opens the
+    /// app's page in the Settings app, where access is given.
     @State private var calendarWasDenied = false
+    @State private var remindersWasDenied = false
+    /// The time setup opened: the sample day is laid round it.
+    @State private var nowMinute = DayKeyFormatter.minuteOfDay(from: Date())
+    /// Setup is ending: the sample tasks leave and the day opens on the circle that is left.
+    @State private var isFinishing = false
     /// How far the sample day has run: 0 in the morning, 1 at rest. It runs once, on arrival.
     @State private var dayElapsed: Double = 0
     /// How far down the page the welcome sits.
@@ -90,9 +100,11 @@ struct OnboardingView: View {
                         elapsed: dayElapsed,
                         wakeMinute: wakeMinute,
                         sleepMinute: sleepMinute,
-                        showsCalendarEvent: importsCalendar
+                        nowMinute: nowMinute,
+                        showsCalendarEvent: importsCalendar,
+                        showsSamples: !isFinishing
                     )
-                    .listRowInsets(EdgeInsets(top: step == .welcome ? welcomeInset : 4, leading: 0, bottom: 12, trailing: 0))
+                    .listRowInsets(EdgeInsets(top: step == .welcome || isFinishing ? welcomeInset : 4, leading: 0, bottom: 12, trailing: 0))
 
                     // The bottom inset keeps the last line clear of the section's rounded corner.
                     heading
@@ -101,10 +113,12 @@ struct OnboardingView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
 
-                switch step {
-                case .welcome: EmptyView()
-                case .day: daySection
-                case .connect: connectSections
+                if !isFinishing {
+                    switch step {
+                    case .welcome: EmptyView()
+                    case .day: daySection
+                    case .connect: connectSections
+                    }
                 }
             }
             .listSectionSpacing(18)
@@ -114,28 +128,11 @@ struct OnboardingView: View {
                 welcomeInset = max(0, height * 0.11)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Button {
-                    AudioHapticEngine.shared.playSelectionTick()
-                    if step == .connect {
-                        PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) { showsTour = true }
-                    } else {
-                        go(to: step.rawValue + 1)
-                    }
-                } label: {
-                    Text(step.actionTitle)
-                        .font(.headline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .contentTransition(.opacity)
-                }
-                .nativeProminentButton(tint: accent)
-                .controlSize(.large)
-                .padding(.horizontal, 24)
-                .padding(.top, 8)
-                .padding(.bottom, 12)
+                if !isFinishing { continueButton(accent: accent) }
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if step != .welcome {
+                if step != .welcome, !isFinishing {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
                             AudioHapticEngine.shared.playSelectionTick()
@@ -154,7 +151,7 @@ struct OnboardingView: View {
                     }
                 }
 
-                if step != .connect {
+                if step != .connect, !isFinishing {
                     ToolbarItem(placement: .topBarTrailing) {
                         // The defaults are a fair day; nobody has to answer anything to get in.
                         Button("Skip") { completeOnboarding() }
@@ -164,6 +161,27 @@ struct OnboardingView: View {
         }
         .tint(accent.readable())
         .onAppear(perform: runTheSampleDay)
+    }
+
+    private func continueButton(accent: Color) -> some View {
+                Button {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    if step == .connect {
+                        PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) { showsTour = true }
+                    } else {
+                        go(to: step.rawValue + 1)
+                    }
+                } label: {
+                    Text(step.actionTitle)
+                        .font(.headline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .contentTransition(.opacity)
+                }
+                .nativeProminentButton(tint: accent)
+                .controlSize(.large)
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+                .padding(.bottom, 12)
     }
 
     /// The one piece of motion nobody asked for: on arrival the sample day runs from the morning
@@ -179,18 +197,18 @@ struct OnboardingView: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(step.title)
+            Text(isFinishing ? "Your day is ready" : step.title)
                 .font(.title.bold())
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text(step.message)
+            Text(isFinishing ? "Wake Up and Bedtime are in place. The rest is yours to add." : step.message)
                 .font(.body)
                 .foregroundStyle(PlannerTheme.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .id(step)
+        .id(isFinishing ? -1 : step.rawValue)
         .transition(.opacity)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -214,23 +232,23 @@ struct OnboardingView: View {
         }
     }
 
+    /// Calendar and Reminders are asked for one at a time, each when its own switch is turned on
+    /// (MED-2.1), and say what they do. A refusal turns the switch back off and offers the app's
+    /// page in the Settings app (MIN-2.3).
     @ViewBuilder
     private var connectSections: some View {
         Section {
-            Toggle("Show Calendar and Reminders", isOn: $importsCalendar)
+            Toggle("Calendar", isOn: $importsCalendar)
                 .onChange(of: importsCalendar) { _, isOn in
                     guard isOn else {
                         preferences.importCalendarsEnabled = false
-                        preferences.importRemindersEnabled = false
                         return
                     }
                     calendarWasDenied = false
                     Task {
-                        let calendars = isRehearsal ? true : await EventKitImporter.shared.requestCalendarAccess()
-                        let reminders = isRehearsal ? true : await EventKitImporter.shared.requestRemindersAccess()
-                        preferences.importCalendarsEnabled = calendars
-                        preferences.importRemindersEnabled = reminders
-                        if calendars || reminders {
+                        let allowed = isRehearsal ? true : await EventKitImporter.shared.requestCalendarAccess()
+                        preferences.importCalendarsEnabled = allowed
+                        if allowed {
                             AudioHapticEngine.shared.playCompletionFeedback()
                         } else {
                             calendarWasDenied = true
@@ -238,10 +256,45 @@ struct OnboardingView: View {
                         }
                     }
                 }
+            if calendarWasDenied { openSettingsRow }
         } footer: {
             Text(calendarWasDenied
-                ? "Access is off. You can turn it on for this app in the Settings app."
-                : "Your events and reminders appear beside your tasks. They are only read; your calendars are never changed.")
+                ? "Calendar access is off for this app."
+                : "Your events appear on your day and stay in step both ways: moving, renaming or deleting one here changes it in Calendar too.")
+        }
+
+        Section {
+            Toggle("Reminders", isOn: $importsReminders)
+                .onChange(of: importsReminders) { _, isOn in
+                    guard isOn else {
+                        preferences.importRemindersEnabled = false
+                        return
+                    }
+                    remindersWasDenied = false
+                    Task {
+                        let allowed = isRehearsal ? true : await EventKitImporter.shared.requestRemindersAccess()
+                        preferences.importRemindersEnabled = allowed
+                        if allowed {
+                            AudioHapticEngine.shared.playCompletionFeedback()
+                        } else {
+                            remindersWasDenied = true
+                            importsReminders = false
+                        }
+                    }
+                }
+            if remindersWasDenied { openSettingsRow }
+        } footer: {
+            Text(remindersWasDenied
+                ? "Reminders access is off for this app."
+                : "Your reminders are copied in as tasks; ones without a date wait in the Inbox.")
+        }
+    }
+
+    private var openSettingsRow: some View {
+        Button("Open Settings") {
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
         }
     }
 
@@ -254,7 +307,21 @@ struct OnboardingView: View {
         }
     }
 
+    /// The sample tasks leave the circle and the heading says the day is ready; a moment later
+    /// the day opens on the same circle, with the sun and the moon where they were set.
     private func completeOnboarding() {
+        guard !isFinishing else { return }
+        PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+            showsTour = false
+            isFinishing = true
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(reduceMotion ? 0.8 : 1.6))
+            openTheDay()
+        }
+    }
+
+    private func openTheDay() {
         preferences.wakeMinuteOfDay = wakeMinute
         preferences.sleepMinuteOfDay = sleepMinute
 

@@ -24,6 +24,8 @@ struct DayDialDayView: View {
     var onOpenInbox: (() -> Void)? = nil
     /// Opens Energy, from the row that says the day has too many tiring hours.
     var onOpenEnergy: (() -> Void)? = nil
+    /// Opens a new task on this day, from the invitation on a day with nothing planned.
+    var onAddTask: (() -> Void)? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -144,7 +146,16 @@ struct DayDialDayView: View {
                     // Calendar events are moved like tasks, so their overlaps are marked too.
                     let overlaps = relation == .past ? [:] : Self.overlaps(in: blocks)
 
-                    if blocks.isEmpty {
+                    // A day with nothing planned but Wake Up and Bedtime says so under the circle
+                    // and offers the first step, as it does on the first day after setup.
+                    let invites = relation != .past && onAddTask != nil && !blocks.contains { !$0.isBookendAnchor }
+                    if invites, let onAddTask {
+                        Section {
+                            invitation(onAddTask)
+                        }
+                    }
+
+                    if blocks.isEmpty, !invites {
                         Section {
                             ContentUnavailableView(
                                 "Nothing Planned",
@@ -152,7 +163,7 @@ struct DayDialDayView: View {
                                 description: Text("Tap + to add a task.")
                             )
                         }
-                    } else {
+                    } else if !blocks.isEmpty {
                         ForEach(DayPart.allCases) { part in
                             let rows = blocks.filter { part.contains($0.startMinute) }
                             if !rows.isEmpty {
@@ -217,6 +228,26 @@ struct DayDialDayView: View {
             LatePickTimeSheet(late: late, allTasks: allTasks)
         }
         .calendarDeleteDialog(task: $deletingCalendarCopy)
+    }
+
+    /// What an empty day says, with the one thing to do about it. The first task ever made gets
+    /// its own words.
+    private func invitation(_ add: @escaping () -> Void) -> some View {
+        let isFirst = !allTasks.contains { !$0.isBookendAnchor }
+        return ContentUnavailableView {
+            Text("Nothing Planned Yet")
+                .font(.title3.bold())
+        } description: {
+            Text("Add a task and it takes its place on the circle.")
+        } actions: {
+            Button(isFirst ? "Add Your First Task" : "Add a Task") {
+                AudioHapticEngine.shared.playSelectionTick()
+                add()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+        }
+        .padding(.vertical, -8)
     }
 
     // MARK: The dial
@@ -333,7 +364,7 @@ struct DayDialDayView: View {
                     } else if next != nil {
                         Text("Next")
                     } else {
-                        Text(tasks.isEmpty ? "Free" : "\(done) of \(tasks.count) done")
+                        Text(tasks.isEmpty ? "Nothing planned" : "\(done) of \(tasks.count) done")
                     }
                 }
                 .font(.footnote.weight(.semibold))

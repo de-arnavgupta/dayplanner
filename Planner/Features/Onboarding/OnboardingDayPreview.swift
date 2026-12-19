@@ -1,9 +1,13 @@
 import SwiftUI
 
-/// A sample day on the day dial. `elapsed` runs it from the morning (0) to where it rests (1): the
-/// first pill takes its color as its task passes, and the second fills part of the way. That is
-/// how the dial is read, shown once. The faint stretch of the line follows the wake-up and bedtime,
-/// and a calendar event joins the day once the calendar is switched on.
+/// A sample day on the day dial, laid round the real time (user's choice, 19 Dec 2026): what it
+/// says is under way is under way now, whenever the app is first opened. `elapsed` runs it from a
+/// little before the first task (0) to now (1): the first pill takes its color as its task passes,
+/// and the one under way fills part of the way. That is how the dial is read, shown once.
+///
+/// Wake Up and Bedtime are the sun and the moon, as on Today, and move as they are changed. A
+/// calendar event joins the day once Calendar is switched on. When setup ends the sample tasks
+/// leave and the sun and the moon stay where they were set, which is how the day then opens.
 ///
 /// The sample tasks can be held and glided round the circle, so the one gesture the dial has can be
 /// tried before there is anything real to move.
@@ -11,10 +15,12 @@ struct OnboardingDayPreview: View, Animatable {
     var elapsed: Double
     var wakeMinute: Int
     var sleepMinute: Int
+    /// The time it is, in minutes after midnight, read once when setup opened.
+    var nowMinute: Int
     /// A calendar event appears inside the line once the calendar is switched on.
     var showsCalendarEvent = false
-    /// A bell sits beside the running task's end time once alerts are switched on.
-    var showsAlerts = false
+    /// The sample tasks, until setup ends.
+    var showsSamples = true
 
     var animatableData: Double {
         get { elapsed }
@@ -30,99 +36,128 @@ struct OnboardingDayPreview: View, Animatable {
         let id: String
         let title: String
         let symbol: String
-        let color: TaskPaletteColor
-        /// Minutes after wake-up.
-        let offset: Int
+        let category: TaskCategory
+        let start: Int
         let length: Int
     }
 
-    private static let samples = [
-        Sample(id: "walk", title: "Morning walk", symbol: "figure.walk", color: .sage, offset: 30, length: 45),
-        Sample(id: "work", title: "Deep work", symbol: "laptopcomputer", color: .sky, offset: 120, length: 120),
-        Sample(id: "lunch", title: "Lunch", symbol: "fork.knife", color: .peach, offset: 300, length: 60),
-        Sample(id: "call", title: "Call home", symbol: "phone.fill", color: .lavender, offset: 450, length: 15),
-        Sample(id: "gym", title: "Gym", symbol: "dumbbell.fill", color: .coral, offset: 630, length: 60)
-    ]
+    /// Placed round now: a walk that is over, work under way, then a meal, a call and the gym.
+    /// Anything that would fall off either end of the day is left out.
+    private var samples: [Sample] {
+        let now = nowMinute / 5 * 5
+        let meal = now + 100
+        let mealHour = (meal % 1440) / 60
+        let mealTitle = mealHour < 11 ? "Breakfast" : mealHour < 16 ? "Lunch" : "Dinner"
+        return [
+            Sample(id: "walk", title: "Walk", symbol: "figure.walk", category: .health, start: now - 170, length: 45),
+            Sample(id: "work", title: "Deep work", symbol: "laptopcomputer", category: .productivity, start: now - 50, length: 120),
+            Sample(id: "meal", title: mealTitle, symbol: "fork.knife", category: .social, start: meal, length: 60),
+            Sample(id: "call", title: "Call home", symbol: "phone.fill", category: .social, start: now + 220, length: 15),
+            Sample(id: "gym", title: "Gym", symbol: "dumbbell.fill", category: .health, start: now + 300, length: 60)
+        ]
+        .filter { $0.start >= 0 && $0.start + $0.length <= 1440 }
+    }
 
-    /// The day comes to rest part of the way through the second task.
-    private var nowMinute: Double {
-        let rest = Double(Self.samples[1].offset) + Double(Self.samples[1].length) * 0.45
-        return Double(wakeMinute) + rest * max(0, min(1, elapsed))
+    /// Where the day has got to: from just before the first sample task to now.
+    private var shownMinute: Double {
+        let from = Double(max(0, (samples.map(\.start).min() ?? nowMinute) - 10))
+        return from + (Double(nowMinute) - from) * max(0, min(1, elapsed))
     }
 
     private func start(of sample: Sample) -> Int {
-        movedStarts[sample.id] ?? wakeMinute + sample.offset
+        movedStarts[sample.id] ?? sample.start
     }
 
-    private var pills: [DayDialPill] {
-        Self.samples.map { sample in
+    private func state(start: Int, length: Int) -> DayDialPill.State {
+        shownMinute >= Double(start + length) ? .done
+            : shownMinute > Double(start) ? .running(fraction: (shownMinute - Double(start)) / Double(length))
+            : .upcoming
+    }
+
+    private var taskPills: [DayDialPill] {
+        guard showsSamples else { return [] }
+        return samples.map { sample in
             let start = start(of: sample)
-            let end = start + sample.length
-            let style = TaskColorStyle(token: sample.color.rawValue)
-            let state: DayDialPill.State =
-                nowMinute >= Double(end) ? .done
-                : nowMinute > Double(start) ? .running(fraction: (nowMinute - Double(start)) / Double(sample.length))
-                : .upcoming
+            let style = TaskColorStyle(token: sample.category.colorToken)
             return DayDialPill(
                 id: sample.id,
                 startMinute: start,
-                endMinute: end,
+                endMinute: start + sample.length,
                 color: style.badgeColor,
                 onColor: style.onBadgeColor(colorScheme: colorScheme),
                 symbol: sample.symbol,
-                state: state
+                state: state(start: start, length: sample.length)
             )
         }
     }
 
-    /// A calendar event, once the calendar is connected: a fixed pill like the real ones.
+    /// Wake Up and Bedtime, drawn as Today draws them: in the Routines color, there once their
+    /// time has come, never ticked. They follow the times being chosen and can't be glided here.
+    private var bookendPills: [DayDialPill] {
+        let style = TaskColorStyle(token: TaskCategory.routines.colorToken)
+        let bed = DayWindow.windDownStartMinute(wake: wakeMinute, sleep: sleepMinute)
+        return [("wake", wakeMinute, "sun.max.fill"), ("bed", bed, "moon.stars.fill")].map { id, start, symbol in
+            DayDialPill(
+                id: id,
+                startMinute: start,
+                endMinute: min(1440, start + 30),
+                color: style.badgeColor,
+                onColor: style.onBadgeColor(colorScheme: colorScheme),
+                symbol: symbol,
+                state: shownMinute >= Double(start) ? .passed : .upcoming,
+                isFixed: true
+            )
+        }
+    }
+
+    /// A calendar event, once the calendar is connected: a fixed pill like the real ones, in the
+    /// afternoon or evening after the sample call.
     private var event: [DayDialPill] {
-        guard showsCalendarEvent else { return [] }
-        let start = wakeMinute + 510
+        guard showsCalendarEvent, showsSamples else { return [] }
+        let start = min(1440 - 90, nowMinute / 5 * 5 + 140)
+        let style = TaskColorStyle(token: TaskCategory.productivity.colorToken)
         return [DayDialPill(
             id: "event", startMinute: start, endMinute: start + 90,
-            color: Color(.systemRed), symbol: "calendar",
-            state: nowMinute >= Double(start + 90) ? .done
-                : nowMinute > Double(start) ? .running(fraction: (nowMinute - Double(start)) / 90)
-                : .upcoming,
+            color: style.badgeColor, onColor: style.onBadgeColor(colorScheme: colorScheme),
+            symbol: "calendar",
+            state: state(start: start, length: 90),
             isFixed: true
         )]
     }
 
     var body: some View {
-        let byStart = Self.samples.sorted { start(of: $0) < start(of: $1) }
+        let shown = showsSamples ? samples : []
+        let byStart = shown.sorted { start(of: $0) < start(of: $1) }
         let running = byStart.first { sample in
-            nowMinute > Double(start(of: sample)) && nowMinute < Double(start(of: sample) + sample.length)
+            shownMinute > Double(start(of: sample)) && shownMinute < Double(start(of: sample) + sample.length)
         }
-        let next = byStart.first { Double(start(of: $0)) >= nowMinute }
+        let next = byStart.first { Double(start(of: $0)) >= shownMinute }
 
         DayDial(
-            pills: pills + event,
+            pills: bookendPills + taskPills + event,
             wakeMinute: wakeMinute,
             sleepMinute: sleepMinute,
             diameter: 320,
             onMove: { id, startMinute in movedStarts[id] = startMinute }
         ) { move in
-            let moving = move.flatMap { move in Self.samples.first { $0.id == move.id } }
+            let moving = move.flatMap { move in shown.first { $0.id == move.id } }
 
             VStack(spacing: 2) {
-                Text(moving != nil ? "Move to" : running == nil ? "Next" : "Now")
+                Text(moving != nil ? "Move to" : running != nil ? "Now" : next != nil ? "Next" : "Nothing planned")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(PlannerTheme.inkSecondary)
+                    .contentTransition(.opacity)
 
-                Text((moving ?? running ?? next)?.title ?? "")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .multilineTextAlignment(.center)
+                if let named = moving ?? running ?? next {
+                    Text(named.title)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .multilineTextAlignment(.center)
+                }
 
-                HStack(spacing: 4) {
-                    if showsAlerts, moving == nil {
-                        Image(systemName: "bell.fill")
-                            .font(.caption2)
-                            .transition(.scale.combined(with: .opacity))
-                    }
+                Group {
                     if let move, let moving {
                         Text(DayKeyFormatter.formatTimeRange(startMinute: move.startMinute, durationMinutes: moving.length))
                     } else if let running {
@@ -141,10 +176,18 @@ struct OnboardingDayPreview: View, Animatable {
         }
         .frame(maxWidth: .infinity)
         .animation(reduceMotion ? nil : .smooth, value: showsCalendarEvent)
-        .animation(reduceMotion ? nil : .smooth, value: showsAlerts)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.6), value: showsSamples)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            "A sample day on a 24-hour circle. Awake from \(DayKeyFormatter.formatTime(minuteOfDay: wakeMinute)) to \(DayKeyFormatter.formatTime(minuteOfDay: sleepMinute % 1440)). A morning walk is done, deep work is under way, and lunch, a call and the gym are still ahead\(showsCalendarEvent ? ", with a calendar event in the afternoon" : "")."
-        )
+        .accessibilityLabel(accessibilityWords(running: running, next: next))
+    }
+
+    private func accessibilityWords(running: Sample?, next: Sample?) -> String {
+        let awake = "Awake from \(DayKeyFormatter.formatTime(minuteOfDay: wakeMinute)) to \(DayKeyFormatter.formatTime(minuteOfDay: sleepMinute % 1440))."
+        guard showsSamples else { return "Your day on a 24-hour circle. \(awake) Nothing planned yet." }
+        var words = "A sample day on a 24-hour circle. \(awake)"
+        if let running { words += " \(running.title) is under way now." }
+        if let next { words += " \(next.title) is next." }
+        if showsCalendarEvent { words += " A calendar event is later on." }
+        return words
     }
 }

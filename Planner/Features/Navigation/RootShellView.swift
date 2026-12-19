@@ -779,7 +779,10 @@ struct RootShellView: View {
                             isCurrent: isCurrent,
                             onOpenUnfinished: { showCatchUpSheet = true },
                             onOpenInbox: { selectedTab = .inbox },
-                            onOpenEnergy: { showEnergySheet = true }
+                            onOpenEnergy: { showEnergySheet = true },
+                            onAddTask: {
+                                editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
+                            }
                         )
                     }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
