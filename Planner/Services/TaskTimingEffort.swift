@@ -192,10 +192,13 @@ nonisolated extension TaskTiming {
 
     /// A name as it is compared: lower case, letters and digits, single spaces.
     static func nameKey(_ title: String) -> String {
-        lowered(title)
+        let words = lowered(title)
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
+            // A piece with no letter or digit in it is a stray mark, as an emoji leaves behind.
+            .filter { $0.unicodeScalars.contains { $0.properties.isAlphabetic || $0.properties.numericType != nil } }
+        guard words.isEmpty else { return words.joined(separator: " ") }
+        // A name written only in pictures is still a name: the pictures are its key.
+        return String(String.UnicodeScalarView(title.unicodeScalars.filter { ($0.properties.isEmoji && $0.value > 0xFF) || $0.value == 0x200D }))
     }
 
     // MARK: The list of words

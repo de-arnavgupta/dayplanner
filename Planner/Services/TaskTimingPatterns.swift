@@ -379,6 +379,19 @@ nonisolated extension TaskTiming {
 
         var rungs: [Rung] { TaskTiming.rungs(name: name, shares: shares) }
         var start: Int { times.indices.contains(chosen) ? times[chosen].start : 0 }
+
+        /// It can be learned from: every list is as long as it should be and every figure is a
+        /// number. A record read from a damaged file may hold some that are not.
+        var isSound: Bool {
+            guard shares.count == Kind.allCases.count, shares.allSatisfy({ $0.isFinite && $0 >= 0 }), length > 0,
+                  !days.isEmpty, times.count > 1, times.indices.contains(chosen) else { return false }
+            return times.allSatisfy { time in
+                days.indices.contains(time.day) && (0..<1440).contains(time.start)
+                    && time.carried.count == Kind.allCases.count && time.carried.allSatisfy(\.isFinite)
+                    && time.one.isFinite && time.wait.isFinite && time.general.isFinite
+                    && (time.parts.map { $0.count == Rating.fitted.count && $0.allSatisfy(\.isFinite) } ?? true)
+            }
+        }
     }
 
     /// An episode as it is kept: the time the person chose among the times that were open on the
@@ -550,16 +563,18 @@ nonisolated extension TaskTiming {
         in episodes: [Episode], through week: Int,
         confirmed: [Pattern: Double] = [:], denied: Set<Pattern> = [], held: Set<Pattern> = [], limit: Int = Finding.limit
     ) -> Findings {
-        let record = episodes.filter { $0.week <= week && $0.times.count > 1 && $0.times.indices.contains($0.chosen) }
-        guard let first = record.map(\.week).min() else {
+        let record = episodes.filter { $0.week <= week && $0.isSound }
+        guard let first = record.map(\.week).min(), let last = record.map(\.week).max() else {
             return Findings(found: confirmed.keys.sorted(by: inOrder).map {
                 Found(pattern: $0, amount: confirmed[$0] ?? 0, gain: 0, open: 0, taken: 0, expected: 0, confirmed: true)
             })
         }
-        let span = max(1, week - first + 1)
+        // Age is counted back from the last week they gave a task a time, and the weeks are shared
+        // out over the weeks they used it: time away is not evidence that a habit has gone.
+        let span = max(1, last - first + 1)
         let fold = record.map { min(Finding.folds - 1, ($0.week - first) * Finding.folds / span) }
         let folds = Array(Set(fold)).sorted()
-        let weight = record.map { pow(0.5, Double(week - $0.week) / Finding.halfLifeWeeks) * $0.how.weight }
+        let weight = record.map { pow(0.5, Double(last - $0.week) / Finding.halfLifeWeeks) * $0.how.weight }
 
         // The general weights, held to the same check as a pattern: hidden weeks, or nothing.
         var weights = Person.startingWeights

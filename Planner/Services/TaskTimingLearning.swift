@@ -185,7 +185,7 @@ nonisolated extension TaskTiming {
             var instances: [Instance] = []
             // Only the weeks already learned from, so the list agrees with the count beside it.
             let through = learnedThrough ?? Int.max
-            for (index, episode) in episodes.enumerated().reversed() where episode.week <= through && episode.rungs.contains(pattern.rung) {
+            for (index, episode) in episodes.enumerated().reversed() where episode.week <= through && episode.isSound && episode.rungs.contains(pattern.rung) {
                 let prepared = episode.days.map(Prepared.init)
                 var open = 0
                 var taken = false
@@ -245,6 +245,7 @@ nonisolated extension TaskTiming {
 
         /// The person gave a task a time.
         mutating func record(_ episode: Episode) {
+            guard episode.isSound else { return }
             episodes.append(episode)
             if episodes.count > Limit.episodesKept {
                 episodes.removeFirst(episodes.count - Limit.episodesKept)
@@ -261,7 +262,7 @@ nonisolated extension TaskTiming {
             // Before learning from a week, the three-kind reading and the one-number reading each
             // predict its choices. The one that is ahead four weeks running is the one used.
             for current in from...week {
-                let these = episodes.filter { $0.week == current }
+                let these = episodes.filter { $0.week == current && $0.isSound }
                 guard !these.isEmpty else { continue }
                 let kinds = TaskTiming.likelihood(of: these)
                 let one = TaskTiming.likelihoodOne(of: these)
@@ -305,11 +306,25 @@ nonisolated extension TaskTiming {
 
         /// Learns from every week up to and including `week` that has not been learned from yet.
         mutating func learn(through week: Int) {
+            putClockRight(lastFinished: week)
             if let lesson = lesson(through: week) {
                 adopt(lesson)
             } else if episodes.isEmpty {
                 learnedThrough = max(learnedThrough ?? week, week)
             }
+        }
+
+        /// The clock was ahead for a while and has been put right: weeks were learned from that
+        /// have not come yet. Without this nothing more would be learned until they do. Times
+        /// recorded under the wrong date are counted as this week's, and the look starts again.
+        mutating func putClockRight(lastFinished week: Int) {
+            guard let done = learnedThrough, done > week else { return }
+            learnedThrough = nil
+            for index in episodes.indices where episodes[index].week > week + 1 { episodes[index].week = week + 1 }
+            since = since.mapValues { min($0, week) }
+            passedOver = passedOver.mapValues { min($0, week) }
+            lastQuestionWeek = lastQuestionWeek.map { min($0, week) }
+            if let asked = question, asked.week > week { question?.week = week }
         }
 
         /// The person answered the pattern question, or left it (`nil`).
