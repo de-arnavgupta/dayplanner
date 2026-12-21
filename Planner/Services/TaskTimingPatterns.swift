@@ -43,6 +43,21 @@ nonisolated extension TaskTiming {
         /// The pull of each general weight towards its start, and how far from it one may go.
         static let weightPull = 3.0
         static let weightLimit = 4.0
+        /// What a time counts that was chosen and then not kept, for a person who ticks all they plan.
+        static let notKept = 0.1
+        /// What came of their tasks is gone by once this many are known.
+        static let outcomesNeeded = 8
+        /// A task left unticked says as much as it can once they tick this share of what they plan.
+        static let ticksInFull = 0.5
+        /// The last weeks a pattern they were sure of is held against, and how often a time like
+        /// it must have been open in them.
+        static let recentWeeks = 3
+        static let recentOpen = 5
+        /// How much less likely those weeks' choices must be with the pattern than without it for
+        /// the habit to count as changed.
+        static let turned = 1.5
+        /// What a time chosen before a habit changed counts.
+        static let beforeTurn = 0.25
     }
 
     // MARK: Ladders
@@ -282,6 +297,10 @@ nonisolated extension TaskTiming {
         var taken: Int
         /// How many would have been expected without the pattern.
         var expected: Double
+        /// How many of the times it was open the task was then done at the time chosen, and how
+        /// many of those were times like this. Nil in a record from before that was kept.
+        var kept: Int? = nil
+        var keptHere: Int? = nil
         /// It passed the higher bar: it may be said, asked about and shown as learned.
         var reliable = false
         /// The person said yes to it.
@@ -298,6 +317,11 @@ nonisolated extension TaskTiming {
         var looked = 0
         /// The weights of the fitted general ratings: their start, unless a fit predicted hidden weeks better.
         var weights = Person.startingWeights
+        /// Where a habit they were sure of has changed: for each rung, the week from which the
+        /// record counts in full again.
+        var turns: [Rung: Int] = [:]
+        /// Patterns the person said yes to that the last weeks go against.
+        var doubted: [Pattern] = []
     }
 
     /// Adds what the patterns in use say of one time to its mark, and notes the ones sure enough
@@ -307,6 +331,7 @@ nonisolated extension TaskTiming {
         var total = 0.0
         for found in patterns where rungs.contains(found.pattern.rung) && here.contains(found.pattern.fact) {
             total += found.amount
+            if found.amount > Number.epsilon, found.pattern.fact.family == .during { time.learnedInside = true }
             guard found.maySay else { continue }
             if found.amount > (time.learnedFor?.amount ?? Number.epsilon) { time.learnedFor = found }
             if found.amount < (time.learnedAgainst?.amount ?? -Number.epsilon) { time.learnedAgainst = found }
@@ -363,8 +388,21 @@ nonisolated extension TaskTiming {
                 }
             }
         }
+        /// What became of the task afterwards, as far as the app can tell.
+        nonisolated enum Outcome: Int, Codable, Sendable {
+            /// Ticked where it was put.
+            case done
+            /// Moved and ticked there: the time chosen is now that one.
+            case doneElsewhere
+            /// Moved to a time this record does not hold, given a time again, or put back without one.
+            case moved
+            /// Its time passed and it was never ticked.
+            case undone
+
+            var wasKept: Bool { self == .done || self == .doneElsewhere }
+        }
         var week: Int
-        /// When, in seconds since the reference date. Only shown, never learned from.
+        /// When, in seconds since the reference date. Shown, and used to find the task again.
         var at = 0.0
         var name: String
         /// The task's share of each kind, as it was read then.
@@ -376,6 +414,19 @@ nonisolated extension TaskTiming {
         var how = How.byHand
         /// Which of the open times were shown as suggestions, in the order shown.
         var shown: [Int] = []
+        /// The task, so that what became of it can be looked up. Nil for a record from before.
+        var task: String? = nil
+        var outcome: Outcome? = nil
+
+        /// How much it counts. A time chosen and then not kept says less than one that was, the
+        /// more so the more this person ticks what they plan (`ticks`, from 0 to 1): in full once
+        /// they tick half of it. For someone who never ticks anything, a task left unticked says nothing.
+        func weight(ticks: Double) -> Double {
+            switch outcome {
+            case .moved, .undone: how.weight * (1 - min(1, ticks / Finding.ticksInFull) * (1 - Finding.notKept))
+            case .done, .doneElsewhere, nil: how.weight
+            }
+        }
 
         var rungs: [Rung] { TaskTiming.rungs(name: name, shares: shares) }
         var start: Int { times.indices.contains(chosen) ? times[chosen].start : 0 }
@@ -398,7 +449,7 @@ nonisolated extension TaskTiming {
     /// days looked at, every half hour. Nil when the chosen time is not near any that was open.
     static func episode(
         from rated: [Candidate], days: [Day], chosenDaysAway: Int, chosenStart: Int, task: TaskFacts,
-        shown: [Candidate], how: Episode.How, week: Int, at: Double = 0
+        shown: [Candidate], how: Episode.How, week: Int, at: Double = 0, taskID: String? = nil
     ) -> Episode? {
         let near = rated
             .filter { $0.daysAway == chosenDaysAway && abs($0.start - chosenStart) <= 30 }
@@ -439,7 +490,7 @@ nonisolated extension TaskTiming {
         return Episode(
             week: week, at: at, name: task.name, shares: task.profile.shares, length: task.length, days: shots.map(DayShot.init),
             times: times, chosen: chosen, how: how,
-            shown: shown.compactMap { one in open.firstIndex { $0.isSameTime(as: one) } }
+            shown: shown.compactMap { one in open.firstIndex { $0.isSameTime(as: one) } }, task: taskID
         )
     }
 
@@ -561,7 +612,8 @@ nonisolated extension TaskTiming {
     ///   - held: Patterns the person said not to use. They are not looked at.
     static func findPatterns(
         in episodes: [Episode], through week: Int,
-        confirmed: [Pattern: Double] = [:], denied: Set<Pattern> = [], held: Set<Pattern> = [], limit: Int = Finding.limit
+        confirmed: [Pattern: Double] = [:], denied: Set<Pattern> = [], held: Set<Pattern> = [], limit: Int = Finding.limit,
+        turns: [Rung: Int] = [:], stands: Set<Pattern> = [], checksRecent: Bool = true
     ) -> Findings {
         let record = episodes.filter { $0.week <= week && $0.isSound }
         guard let first = record.map(\.week).min(), let last = record.map(\.week).max() else {
@@ -574,7 +626,18 @@ nonisolated extension TaskTiming {
         let span = max(1, last - first + 1)
         let fold = record.map { min(Finding.folds - 1, ($0.week - first) * Finding.folds / span) }
         let folds = Array(Set(fold)).sorted()
-        let weight = record.map { pow(0.5, Double(last - $0.week) / Finding.halfLifeWeeks) * $0.how.weight }
+        // What came of their tasks is gone by once enough is known: the share they tick.
+        let settled = record.filter { $0.outcome != nil }
+        let ticks = settled.count >= Finding.outcomesNeeded
+            ? Double(settled.filter { $0.outcome?.wasKept == true }.count) / Double(settled.count) : 0
+        // A time chosen before a habit of theirs changed, for a task that habit was about, counts less.
+        func isBeforeATurn(_ episode: Episode) -> Bool {
+            !turns.isEmpty && episode.rungs.contains { (turns[$0] ?? Int.min) > episode.week }
+        }
+        let weight = record.map {
+            pow(0.5, Double(last - $0.week) / Finding.halfLifeWeeks) * $0.weight(ticks: ticks)
+                * (isBeforeATurn($0) ? Finding.beforeTurn : 1)
+        }
 
         // The general weights, held to the same check as a pattern: hidden weeks, or nothing.
         var weights = Person.startingWeights
@@ -645,10 +708,22 @@ nonisolated extension TaskTiming {
             }
         }
         func counted(_ pattern: Pattern, _ seen: [Seen], amount: Double, gain: Double) -> Found {
-            Found(
+            var found = Found(
                 pattern: pattern, amount: amount, gain: gain, open: seen.count, taken: Int(seen.reduce(0) { $0 + $1.taken }),
                 expected: (seen.reduce(0) { $0 + $1.chance } * 10).rounded() / 10
             )
+            // Of the tasks then done where they were put, how many were at a time like this.
+            if ticks > 0, let number = numbers[pattern] {
+                var kept = 0
+                var here = 0
+                for place in places[number] where record[place.episode].outcome?.wasKept == true {
+                    kept += 1
+                    if place.times.contains(record[place.episode].chosen) { here += 1 }
+                }
+                found.kept = kept
+                found.keptHere = here
+            }
+            return found
         }
 
         var found: [Found] = []
@@ -767,7 +842,48 @@ nonisolated extension TaskTiming {
                 found[index].amount = (amounts[index] * 1000).rounded() / 1000
             }
         }
-        return Findings(found: found, looked: looked, weights: weights.map { ($0 * 100).rounded() / 100 })
+
+        // A habit they were sure of, or said yes to, that the last weeks go against has changed.
+        // The times chosen before that, for the tasks it was about, then count for less, and the
+        // record is looked at once more: so the new habit is not held back by the old one.
+        if checksRecent, last - first + 1 > Finding.recentWeeks {
+            let from = last - Finding.recentWeeks + 1
+            var turnsNow = turns
+            var doubted: [Pattern] = []
+            for (column, number) in numbersInUse.enumerated() where found[column].maySay && !stands.contains(found[column].pattern) {
+                guard let number else { continue }
+                var observed: [Seen] = []
+                for place in places[number] where record[place.episode].week >= from {
+                    let episode = record[place.episode]
+                    // The chance times like it had in that episode without the pattern.
+                    var without = episode.times.indices.map { time in
+                        active[place.episode][time].reduce(base[place.episode][time]) { $0 + amounts[$1] }
+                    }
+                    for time in place.times { without[time] -= amounts[column] }
+                    let shares = chances(without)
+                    let chance = place.times.reduce(0) { $0 + shares[$1] }
+                    guard chance > 1e-6, chance < 1 - 1e-6 else { continue }
+                    observed.append(Seen(
+                        taken: place.times.contains(episode.chosen) ? 1 : 0, chance: chance,
+                        weight: episode.weight(ticks: ticks), fold: 0
+                    ))
+                }
+                guard observed.count >= Finding.recentOpen,
+                      likelihood(of: observed, amount: amounts[column]) < -Finding.turned else { continue }
+                let pattern = found[column].pattern
+                if found[column].confirmed { doubted.append(pattern) }
+                turnsNow[pattern.rung] = max(turnsNow[pattern.rung] ?? Int.min, from)
+            }
+            if turnsNow != turns {
+                var again = findPatterns(
+                    in: episodes, through: week, confirmed: confirmed.filter { !doubted.contains($0.key) },
+                    denied: denied, held: held, limit: limit, turns: turnsNow, checksRecent: false
+                )
+                again.doubted = doubted
+                return again
+            }
+        }
+        return Findings(found: found, looked: looked, weights: weights.map { ($0 * 100).rounded() / 100 }, turns: turns)
     }
 
     /// A fixed order for patterns, so that the same record always gives the same answer.

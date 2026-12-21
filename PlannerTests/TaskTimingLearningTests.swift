@@ -222,10 +222,15 @@ struct TaskTimingLearningTests {
 
     @Test("A fit that does not hold from one stretch of weeks to the next is not used: the starting weights stand")
     func weightGuarded() {
-        // Four weeks of the soonest time, then four of the latest. Whatever is fitted on some
-        // weeks predicts the others worse than the starting weights do.
-        let record = choosing(weeks: 100...103, at: 480, onDay: 0) + choosing(weeks: 104...107, at: 1290, onDay: 1)
+        // The soonest time one week and the latest the next. Whatever is fitted on some weeks
+        // predicts the others worse than the starting weights do.
+        let record = (100...107).flatMap { choosing(weeks: $0...$0, at: $0 % 2 == 0 ? 480 : 1290, onDay: $0 % 2) }
         #expect(T.findPatterns(in: record, through: 107).weights == T.Person.startingWeights)
+        // The same holds of four weeks one way and then four the other, taken as one record.
+        // (Looked at with the last weeks in mind, that is a habit that changed, and the later
+        // weeks are followed: see the edge cases of learning.)
+        let turned = choosing(weeks: 100...103, at: 480, onDay: 0) + choosing(weeks: 104...107, at: 1290, onDay: 1)
+        #expect(T.findPatterns(in: turned, through: 107, checksRecent: false).weights == T.Person.startingWeights)
         // One week is no test at all, and a record that kept no ratings has nothing to fit.
         #expect(T.findPatterns(in: choosing(weeks: 100...100, at: 1290, onDay: 1), through: 100).weights == T.Person.startingWeights)
         var bare = choosing(weeks: 100...107, at: 1290, onDay: 1)

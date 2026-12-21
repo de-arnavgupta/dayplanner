@@ -183,7 +183,10 @@ nonisolated extension TaskTiming {
     /// Every time on `day` that could hold `task`, each with its ratings' shares. A time is a
     /// quarter hour at which the task fits in a free stretch, or the earliest quarter hour inside
     /// a planned entry the person confirmed has room for it.
-    static func rate(task: TaskFacts, day: Day, load: DayLoad, now: Int, person: Person) -> [Candidate] {
+    ///
+    /// - Parameter theirOwn: A time the person set themselves, to be rated with the rest even
+    ///   when it is not open: inside an entry, or outside the waking day.
+    static func rate(task: TaskFacts, day: Day, load: DayLoad, now: Int, person: Person, theirOwn: Int? = nil) -> [Candidate] {
         let length = max(1, task.length)
         let from = day.daysAway == 0 ? roundUp(max(now, day.wake)) : day.wake
         let to = day.bedtime > day.wake ? day.bedtime : 1440
@@ -212,6 +215,34 @@ nonisolated extension TaskTiming {
                     found.append((time, host.start, host))
                 }
             }
+        }
+
+        // Times inside an entry they have put tasks inside before, where nothing else is planned.
+        if !person.inside.isEmpty {
+            for host in blocks where host.room == .none && person.inside.contains(nameKey(host.title)) && host.end - host.start >= length {
+                let others = spans.filter { $0.start != host.start || $0.end != host.end }
+                var start = roundUp(max(host.start, from))
+                while start + length <= min(host.end, to) {
+                    let end = start + length
+                    if !others.contains(where: { $0.start < end && $0.end > start }) {
+                        var time = Candidate(daysAway: day.daysAway, start: start, length: length, host: host.title, freeUntil: host.end)
+                        time.byUse = true
+                        found.append((time, host.start, host))
+                    }
+                    start += Number.step
+                }
+            }
+        }
+
+        // The time they set themselves, where it is not among those.
+        if let theirOwn, (0..<1440).contains(theirOwn), !found.contains(where: { $0.time.start == theirOwn }) {
+            let end = theirOwn + length
+            let host = blocks
+                .filter { $0.start < end && $0.end > theirOwn }
+                .max { min($0.end, end) - max($0.start, theirOwn) < min($1.end, end) - max($1.start, theirOwn) }
+            var time = Candidate(daysAway: day.daysAway, start: theirOwn, length: length, host: host?.title, freeUntil: host?.end ?? end)
+            time.theirOwn = true
+            found.append((time, host?.start ?? theirOwn, host))
         }
 
         // Nothing is offered after a deadline.
@@ -360,7 +391,7 @@ nonisolated extension TaskTiming {
             }
 
             // Inside a planned entry that has room for it.
-            if entry.host != nil {
+            if entry.host != nil, !time.byUse, !time.theirOwn {
                 time.shares[.alongside] = Rating.alongside.weight * (task.needWasRead ? Number.readNeedConfidence : 1)
             }
 

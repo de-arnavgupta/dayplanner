@@ -47,9 +47,13 @@ final class TaskTimingStore {
     /// Once a week, learns from the weeks that are over. Looking for patterns takes a moment, so
     /// the app's own store does it away from the screen: the suggestion being made now uses what
     /// was known before, and the next one uses what was found.
-    func learnIfDue(through week: Int) {
+    ///
+    /// - Parameter settling: Run first when a look is due: it notes what became of the tasks
+    ///   that were given a time, which only the caller can see.
+    func learnIfDue(through week: Int, settling: ((inout TaskTiming.Memory) -> Void)? = nil) {
         if let done = memory.learnedThrough, done > week { change { $0.putClockRight(lastFinished: week) } }
         guard !memory.episodes.isEmpty, (memory.learnedThrough ?? Int.min) < week, !isLearning else { return }
+        if let settling { change(settling) }
         guard learnsAway else {
             change { $0.learn(through: week) }
             return

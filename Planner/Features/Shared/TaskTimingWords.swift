@@ -389,12 +389,16 @@ nonisolated enum TaskTimingWords {
     /// The question: what was counted, and whether that sounds right. It never asks what they like.
     static func patternQuestion(_ question: TaskTiming.PatternQuestion, calendar: Calendar = .current) -> String {
         let examples = question.example.map { [$0] } ?? []
+        if question.again == true {
+            // They said yes to it once, and the last weeks have gone the other way.
+            return "\(counted(question.found, examples: examples, calendar: calendar)). Lately it has gone differently. Is that still how you do it?"
+        }
         return "\(counted(question.found, examples: examples, calendar: calendar)). Does that sound right?"
     }
 
     /// "Only Call mum", for the answer that moves a pattern down to one task.
     static func onlyThisOne(_ question: TaskTiming.PatternQuestion) -> String? {
-        guard question.found.pattern.rung.level != .name, let example = question.example else { return nil }
+        guard question.again != true, question.found.pattern.rung.level != .name, let example = question.example else { return nil }
         return "Only \(example)"
     }
 

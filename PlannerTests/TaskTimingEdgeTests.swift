@@ -228,7 +228,9 @@ struct TaskTimingEdgeTests {
         advisor.picked(day: today, minute: 720, in: answer)
         advisor.picked(day: calendar.date(byAdding: .day, value: 30, to: today)!, minute: 600, in: answer)
         advisor.picked(day: calendar.date(byAdding: .day, value: -3, to: today)!, minute: 600, in: answer)
-        #expect(store.memory.episodes.isEmpty)
+        // The time inside the shift is kept, with what it was inside. The days not looked at are not.
+        #expect(store.memory.episodes.count == 1)
+        #expect(store.memory.episodes.first.map { $0.times[$0.chosen].host } == "Shift")
     }
 
     @Test("Several tasks planned in one sitting are not all sent to the same time: each one planned is in the way of the next")
@@ -319,6 +321,115 @@ struct TaskTimingEdgeTests {
         #expect(store.memory.denied.contains(pattern))
         #expect(store.memory.found.first { $0.pattern == pattern }?.maySay != true)
     }
+
+    // MARK: What became of a task, and times inside something planned
+
+    /// A store holding one pick of `task`, made at 08:00 today for `minute` on the day `daysAway`.
+    private func storeWithPick(of task: PlannerTask, among tasks: [PlannerTask], daysAway: Int, minute: Int) -> TaskTimingStore {
+        let store = TaskTimingStore()
+        let answer = ask(task, among: tasks, now: 480, store: store)
+        let advisor = TaskTimingAdvisor(task: task, store: store, now: { self.at(480) }, everything: { tasks })
+        advisor.picked(day: calendar.date(byAdding: .day, value: daysAway, to: today)!, minute: minute, in: answer)
+        return store
+    }
+
+    @Test("What became of a task is noted: ticked where it was put, ticked somewhere else, left unticked, or still to come")
+    func whatBecameOfATask() throws {
+        func outcome(_ change: (PlannerTask) -> Void, later days: Int) throws -> (T.Episode.Outcome?, Int) {
+            let task = PlannerTask(title: "Stuff", durationMinutes: 30)
+            let store = storeWithPick(of: task, among: ends(), daysAway: 1, minute: 600)
+            let before = try #require(store.memory.episodes.first)
+            #expect(before.task == task.id.uuidString)
+            #expect(before.outcome == nil)
+            task.dayKey = key(1)
+            task.startMinuteOfDay = 600
+            change(task)
+            store.change { TaskTimingGatherer.settle(&$0, among: self.ends() + [task], now: self.at(480, daysAway: days)) }
+            let after = try #require(store.memory.episodes.first)
+            return (after.outcome, after.times[after.chosen].start)
+        }
+        // Ticked where it was put.
+        #expect(try outcome({ $0.isCompleted = true }, later: 2).0 == .done)
+        // Moved to 15:00 the same day and ticked there: the time chosen is now the open time
+        // kept in the record that is nearest to that.
+        let moved = try outcome({ $0.startMinuteOfDay = 900; $0.isCompleted = true }, later: 2)
+        #expect(moved.0 == .doneElsewhere)
+        #expect(abs(moved.1 - 900) <= 30)
+        // Left unticked: nothing is said until a day after its time, then it was not kept.
+        #expect(try outcome({ _ in }, later: 1).0 == nil)
+        #expect(try outcome({ _ in }, later: 3).0 == .undone)
+        // Put back in the Inbox.
+        #expect(try outcome({ $0.dayKey = nil; $0.startMinuteOfDay = nil }, later: 3).0 == .moved)
+        // Moved to a day the record does not hold, and done there.
+        #expect(try outcome({ $0.dayKey = self.key(20); $0.isCompleted = true }, later: 21).0 == .moved)
+    }
+
+    @Test("A task that was deleted leaves its pick as it was, and one given a time twice counts the first as not kept")
+    func deletedOrPlannedAgain() throws {
+        let task = PlannerTask(title: "Stuff", durationMinutes: 30)
+        let store = storeWithPick(of: task, among: ends(), daysAway: 1, minute: 600)
+        store.change { TaskTimingGatherer.settle(&$0, among: self.ends(), now: self.at(480, daysAway: 9)) }
+        #expect(store.memory.episodes.first?.outcome == nil)
+        // Given a time again.
+        let answer = ask(task, among: ends(), now: 480, store: store)
+        TaskTimingAdvisor(task: task, store: store, now: { self.at(480) }, everything: { self.ends() })
+            .picked(day: calendar.date(byAdding: .day, value: 2, to: today)!, minute: 900, in: answer)
+        store.change { TaskTimingGatherer.settle(&$0, among: self.ends(), now: self.at(480, daysAway: 9)) }
+        #expect(store.memory.episodes.count == 2)
+        #expect(store.memory.episodes.first?.outcome == .moved)
+        #expect(store.memory.episodes.last?.outcome == nil)
+    }
+
+    @Test("A task put inside something planned is kept in the record with what it was inside, and after two such picks times inside that entry are looked at but not suggested on that alone")
+    func insideSomethingPlanned() throws {
+        let store = TaskTimingStore()
+        let tasks = ends() + (0..<7).map { planned("Shift", $0, 540, 480) }
+        for number in 0..<2 {
+            let task = PlannerTask(title: "Ring the dentist \(number)", durationMinutes: 15)
+            let answer = ask(task, among: tasks, now: 480, store: store)
+            #expect(answer.rated.allSatisfy { $0.host == nil })
+            TaskTimingAdvisor(task: task, store: store, now: { self.at(480) }, everything: { tasks })
+                .picked(day: today, minute: 720 + 30 * number, in: answer)
+        }
+        #expect(store.memory.episodes.count == 2)
+        let kept = try #require(store.memory.episodes.first)
+        #expect(kept.times[kept.chosen].host == "Shift")
+        #expect(kept.times[kept.chosen].start == 720)
+        #expect(store.memory.usedInside == [T.nameKey("Shift")])
+
+        let next = PlannerTask(title: "Ring the plumber", durationMinutes: 15)
+        let answer = ask(next, among: tasks, now: 480, store: store)
+        let inside = answer.rated.filter { $0.host == "Shift" }
+        #expect(!inside.isEmpty)
+        #expect(inside.allSatisfy { $0.byUse && $0.start >= 540 && $0.end <= 1020 })
+        // Nothing learned speaks for them yet, so none is shown.
+        #expect(answer.options.allSatisfy { $0.time.host == nil })
+        #expect(answer.first?.host == nil)
+    }
+
+    @Test("Once a pattern speaks for a time inside an entry they use, that time can be suggested")
+    func insideWithAPatternForIt() throws {
+        let tasks = ends() + (0..<7).map { planned("Shift", $0, 540, 480) }
+        var memory = T.Memory()
+        let shift = T.nameKey("Shift")
+        // Their word is the quickest way to a pattern: tasks, during Shift.
+        let pattern = T.Pattern(rung: .any, fact: T.Fact(family: .during, entry: T.Rung(level: .name, value: shift)))
+        memory.confirmed[pattern] = 2
+        memory.found = [T.Found(pattern: pattern, amount: 2, gain: 0, open: 0, taken: 0, expected: 0, confirmed: true)]
+        let store = TaskTimingStore(memory: memory)
+        for number in 0..<2 {
+            let task = PlannerTask(title: "Ring the dentist \(number)", durationMinutes: 15)
+            let answer = ask(task, among: tasks, now: 480, store: store)
+            TaskTimingAdvisor(task: task, store: store, now: { self.at(480) }, everything: { tasks })
+                .picked(day: today, minute: 720, in: answer)
+        }
+        let next = PlannerTask(title: "Ring the plumber", durationMinutes: 15)
+        let answer = ask(next, among: tasks, now: 480, store: store)
+        let first = try #require(answer.options.first)
+        #expect(first.time.host == "Shift")
+        #expect(first.label == .suggested)
+    }
+
 }
 
 /// What is learned, at the edges. These need no screen and no saved task.
@@ -493,7 +604,7 @@ struct TaskTimingLearningEdgeTests {
             if followed == nil, firstTime(for: memory) < 720 { followed = week - 107 }
         }
         Trial.note("changeOfHabit: after 8 weeks of evening calls, morning calls were put first after \(followed.map(String.init) ?? "more than 16") weeks; evening still listed as sure: \(memory.found.filter { $0.reliable && $0.amount > 0 }.count) patterns in favour at the end")
-        #expect((followed ?? 99) <= 6)
+        #expect((followed ?? 99) <= 3)
     }
 
     @Test("When a habit the person said yes to changes, what is suggested follows what they do, or they are asked again")
@@ -537,4 +648,99 @@ struct TaskTimingLearningEdgeTests {
         #expect(memory.learnedThrough == 124)
         #expect(took < .seconds(300))
     }
+
+    // MARK: What came of a task
+
+    @Test("A time chosen and then not kept counts less, the more they usually tick what they plan; for someone who never ticks, it counts as before")
+    func notKeptCountsLess() {
+        var episode = TimingRecord.episode(week: 100, name: "Call mum", at: 540)
+        #expect(episode.weight(ticks: 1) == 1)
+        episode.outcome = .done
+        #expect(episode.weight(ticks: 1) == 1)
+        episode.outcome = .undone
+        #expect(abs(episode.weight(ticks: 1) - T.Finding.notKept) < 1e-9)
+        #expect(abs(episode.weight(ticks: T.Finding.ticksInFull) - T.Finding.notKept) < 1e-9)
+        #expect(episode.weight(ticks: 0) == 1)
+        #expect(episode.weight(ticks: 0.25) > T.Finding.notKept && episode.weight(ticks: 0.25) < 1)
+    }
+
+    /// Eight weeks of someone who plans three calls a week for the morning and two for the
+    /// evening. With `outcomes`, the morning ones were never made and the evening ones were.
+    private func falsePicks(outcomes: Bool) -> T.Memory {
+        var memory = T.Memory()
+        for week in 100...107 {
+            for var episode in morningCalls(weeks: week...week) {
+                if outcomes { episode.outcome = .undone }
+                memory.record(episode)
+            }
+            for var episode in TimingRecord.eveningCalls(weeks: week...week).prefix(2) {
+                if outcomes { episode.outcome = .done }
+                memory.record(episode)
+            }
+        }
+        memory.learn(through: 107)
+        return memory
+    }
+
+    @Test("Someone who keeps planning calls for the morning and only makes the ones planned for the evening is offered the evening, once what came of them is known")
+    func learnsFromWhatCameOfIt() {
+        // By where they put them alone, the morning has it.
+        #expect(firstTime(for: falsePicks(outcomes: false)) < 720)
+        // By what came of them, the evening.
+        #expect(firstTime(for: falsePicks(outcomes: true)) >= 1080)
+    }
+
+    @Test("A habit they said yes to that the last weeks go against is asked about again: yes keeps it and it is not doubted again for a season, no lets it go")
+    func stillTrue() throws {
+        func changed() throws -> (T.Memory, T.Pattern) {
+            var memory = T.Memory()
+            for episode in TimingRecord.eveningCalls(weeks: 100...107) { memory.record(episode) }
+            memory.learn(through: 107)
+            let evening = try #require(memory.found.filter(\.reliable).max { $0.gain < $1.gain })
+            memory.answer(.yes, to: evening.pattern, week: 108)
+            for week in 108...113 {
+                for episode in morningCalls(weeks: week...week) { memory.record(episode) }
+                memory.learn(through: week)
+            }
+            return (memory, evening.pattern)
+        }
+        var (memory, evening) = try changed()
+        #expect(memory.doubted?.contains(evening) == true)
+        let question = try #require(memory.question)
+        #expect(question.found.pattern == evening)
+        #expect(question.again == true)
+        #expect(TaskTimingWords.patternQuestion(question).contains("still"))
+        // While in doubt it is not given as a reason.
+        #expect(!memory.found.contains { $0.pattern == evening && $0.maySay })
+
+        // No: it goes, and nothing is held against it.
+        memory.answer(.no, to: evening, week: 114)
+        #expect(memory.confirmed[evening] == nil)
+        #expect(!memory.denied.contains(evening))
+        #expect(memory.doubted?.contains(evening) != true)
+        #expect(memory.question == nil)
+
+        // Yes: their word stands, and the same weeks do not put it in doubt again.
+        (memory, evening) = try changed()
+        memory.answer(.yes, to: evening, week: 114)
+        #expect(memory.confirmed[evening] != nil)
+        #expect(memory.found.contains { $0.pattern == evening && $0.confirmed })
+        for episode in morningCalls(weeks: 114...114) { memory.record(episode) }
+        memory.learn(through: 114)
+        #expect(memory.doubted?.contains(evening) != true)
+        #expect(memory.found.contains { $0.pattern == evening && $0.confirmed })
+    }
+
+    @Test("A steady habit is not counted as changed: eight weeks of evening calls and then eight more turn nothing")
+    func steadyHabitDoesNotTurn() {
+        var memory = T.Memory()
+        for week in 100...115 {
+            for episode in TimingRecord.eveningCalls(weeks: week...week) { memory.record(episode) }
+            memory.learn(through: week)
+        }
+        #expect((memory.turns ?? [:]).isEmpty)
+        #expect(memory.found.contains { $0.reliable })
+        #expect(firstTime(for: memory) >= 1080)
+    }
+
 }

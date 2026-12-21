@@ -109,6 +109,61 @@ enum TaskTimingGatherer {
         )
     }
 
+    /// Notes what became of each task that was given a time, as far as can be told now: ticked
+    /// where it was put, ticked somewhere else, moved, or left unticked a day after its time.
+    /// A task that cannot be found, or whose time has not come, is left open.
+    static func settle(_ memory: inout TaskTiming.Memory, among tasks: [PlannerTask], now: Date, calendar: Calendar = .current) {
+        var latest: [String: Int] = [:]
+        for index in memory.episodes.indices {
+            if let id = memory.episodes[index].task { latest[id] = index }
+        }
+        let open = memory.episodes.indices.filter { memory.episodes[$0].outcome == nil && memory.episodes[$0].task != nil }
+        guard !open.isEmpty else { return }
+        var byID: [String: PlannerTask] = [:]
+        for task in tasks where task.recurrence == .none { byID[task.id.uuidString] = task }
+
+        for index in open {
+            let episode = memory.episodes[index]
+            guard let id = episode.task, episode.at > 0, episode.times.indices.contains(episode.chosen) else { continue }
+            // It was given a time again since: this one was not kept.
+            if latest[id] != index {
+                memory.episodes[index].outcome = .moved
+                continue
+            }
+            guard let task = byID[id] else { continue }
+            guard let key = task.dayKey, let start = task.startMinuteOfDay else {
+                // Back without a time.
+                memory.episodes[index].outcome = .moved
+                continue
+            }
+            let madeOn = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: episode.at))
+            let keys = episode.days.map { day in
+                DayKeyFormatter.string(from: calendar.date(byAdding: .day, value: day.ahead, to: madeOn) ?? madeOn, calendar: calendar)
+            }
+            let chosen = episode.times[episode.chosen]
+            let isThere = keys.indices.contains(chosen.day) && keys[chosen.day] == key && abs(chosen.start - start) <= 30
+            if task.isCompleted {
+                if isThere {
+                    memory.episodes[index].outcome = .done
+                } else if let other = episode.times.indices
+                    .filter({ keys.indices.contains(episode.times[$0].day) && keys[episode.times[$0].day] == key && abs(episode.times[$0].start - start) <= 30 })
+                    .min(by: { abs(episode.times[$0].start - start) < abs(episode.times[$1].start - start) }) {
+                    // Done at another time that was open then: that is the time they chose in the end.
+                    memory.episodes[index].chosen = other
+                    memory.episodes[index].outcome = .doneElsewhere
+                } else {
+                    memory.episodes[index].outcome = .moved
+                }
+            } else if let day = DayKeyFormatter.date(from: key, calendar: calendar) {
+                // Unticked a day after its time was over.
+                let ends = calendar.startOfDay(for: day).addingTimeInterval(Double(start + max(1, task.durationMinutes)) * 60)
+                if now.timeIntervalSince(ends) > 86_400 {
+                    memory.episodes[index].outcome = isThere ? .undone : .moved
+                }
+            }
+        }
+    }
+
     /// The times to show for `task`.
     ///
     /// With no `chosenDay` the app picks the day, from today and the six days after. With one, the
@@ -158,8 +213,11 @@ enum TaskTimingGatherer {
             )
         }
 
-        // Once a week, learn from the weeks that are over.
-        store.learnIfDue(through: TaskTiming.week(of: now) - 1)
+        // Once a week, learn from the weeks that are over: first what became of the tasks that
+        // were given a time, then the times themselves.
+        store.learnIfDue(through: TaskTiming.week(of: now) - 1) { memory in
+            Self.settle(&memory, among: tasks, now: now, calendar: calendar)
+        }
         let memory = store.memory
         // The person's own past days: what "a lot" is to them.
         let history = (1...TaskTiming.Number.historyDays).map { picture(-$0, memory: memory) }
@@ -312,9 +370,29 @@ final class TaskTimingAdvisor {
         let listed = answer.options.firstIndex { $0.time.daysAway == daysAway && $0.time.start == minute }
         let how: TaskTiming.Episode.How = listed == nil ? .byHand : (listed == 0 ? .firstSuggestion : .otherSuggestion)
         let moment = now()
+        var rated = answer.rated
+        // A time of their own that was not among the open ones, inside something planned or
+        // outside the waking day, is rated as the others were, so that it can be learned from.
+        if !rated.contains(where: { $0.daysAway == daysAway && abs($0.start - minute) <= 30 }),
+           let day = answer.days.first(where: { $0.daysAway == daysAway }),
+           let load = TaskTiming.dayLoads(for: answer.days, dayBefore: answer.dayBefore)[daysAway] {
+            var own = TaskTiming.rate(
+                task: answer.facts, day: day, load: load, now: DayKeyFormatter.minuteOfDay(from: moment, calendar: calendar),
+                person: answer.person, theirOwn: minute
+            ).filter(\.theirOwn)
+            let origin = rated.map { $0.daysAway * 1440 + $0.start }.min() ?? daysAway * 1440 + minute
+            for index in own.indices {
+                let wait = max(0, Double(own[index].daysAway * 1440 + own[index].start - origin) / 60)
+                own[index].waitHours = wait
+                own[index].shares[.sooner] = -TaskTiming.Number.waitCost * wait
+            }
+            TaskTiming.weigh(&own, by: answer.person.weights)
+            rated += own
+        }
         let episode = TaskTiming.episode(
-            from: answer.rated, days: answer.days, chosenDaysAway: daysAway, chosenStart: minute, task: answer.facts,
-            shown: answer.options.map(\.time), how: how, week: TaskTiming.week(of: moment), at: moment.timeIntervalSinceReferenceDate
+            from: rated, days: answer.days, chosenDaysAway: daysAway, chosenStart: minute, task: answer.facts,
+            shown: answer.options.map(\.time), how: how, week: TaskTiming.week(of: moment), at: moment.timeIntervalSinceReferenceDate,
+            taskID: task.id.uuidString
         )
         guard let episode else { return }
         store.change { $0.record(episode) }

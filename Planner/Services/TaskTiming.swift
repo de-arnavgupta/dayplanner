@@ -67,6 +67,9 @@ nonisolated enum TaskTiming {
         /// A pattern the person said yes to may be said as a caution when times of its sort are
         /// taken less than half as often as others: an amount at or under minus the log of 2.
         static let cautionAmount = -0.693
+        /// A pattern is given as the reason for a time only when times like it were taken at
+        /// least this many times as often as chance would have had it.
+        static let clearlyMore = 1.5
     }
 
     // MARK: Effort
@@ -235,6 +238,9 @@ nonisolated enum TaskTiming {
         var patterns: [Found] = []
         /// How much each of the fitted general ratings counts for them, against the start.
         var weights = Person.startingWeights
+        /// Planned entries they have put tasks inside by hand, by name. Times inside these are
+        /// looked at, and one is suggested only when a pattern says tasks like this go inside it.
+        var inside: Set<String> = []
 
         static let startingWeights = [Double](repeating: 1, count: Rating.fitted.count)
 
@@ -309,6 +315,14 @@ nonisolated enum TaskTiming {
         let length: Int
         /// The planned entry this time is inside, when it is a shared time and not a free one.
         let host: String?
+        /// It is inside an entry only because the person has put tasks inside that entry before:
+        /// nobody said the entry has room. It is suggested only when a pattern in use says that
+        /// tasks like this one go inside an entry like that one.
+        var byUse = false
+        var learnedInside = false
+        /// It is a time the person set themselves that was not among the open ones. It is kept
+        /// for the record and never suggested.
+        var theirOwn = false
         /// Where its free stretch ends, or its host.
         let freeUntil: Int
         var shares: [Rating: Double] = [:]
@@ -346,6 +360,11 @@ nonisolated enum TaskTiming {
         /// The mark without the shape of the day.
         var personal: Double {
             Rating.allCases.reduce(0) { $1.isShape ? $0 : $0 + share($1) }
+        }
+
+        /// It may be shown as a suggestion.
+        var maySuggest: Bool {
+            !theirOwn && (!byUse || learnedInside)
         }
 
         func isSameTime(as other: Candidate) -> Bool {
@@ -423,8 +442,9 @@ nonisolated enum TaskTiming {
         setWaits(&rated)
         weigh(&rated, by: person.weights)
         relaxCautions(&rated, task: task)
-        guard let best = Self.best(of: rated) else {
-            return Suggestion(options: [], lead: 0, first: nil, rated: [])
+        // A time inside an entry they have used before is a candidate only with something learned for it.
+        guard let best = Self.best(of: rated.filter(\.maySuggest)) else {
+            return Suggestion(options: [], lead: 0, first: nil, rated: rated)
         }
         var first = rated
             .filter { $0.host == nil }
@@ -439,7 +459,7 @@ nonisolated enum TaskTiming {
             } else {
                 shown = [(.suggested, best), (.nextFreeTime, nextFree)]
                 if days.count > 1 {
-                    let elsewhere = rated.filter { $0.daysAway != best.daysAway && $0.daysAway != nextFree.daysAway }
+                    let elsewhere = rated.filter { $0.maySuggest && $0.daysAway != best.daysAway && $0.daysAway != nextFree.daysAway }
                     if let other = Self.best(of: elsewhere), best.mark - other.mark <= Number.range + Number.epsilon {
                         shown.append((.otherDay, other))
                     }
@@ -464,7 +484,7 @@ nonisolated enum TaskTiming {
                 beyond[index].shares[.sooner] = -Number.waitCost * wait
             }
             weigh(&beyond, by: person.weights)
-            if let other = Self.best(of: beyond.filter { $0.caution == nil }) {
+            if let other = Self.best(of: beyond.filter { $0.caution == nil && $0.maySuggest }) {
                 shown.append((.anotherDay, other))
             }
         }
@@ -548,8 +568,13 @@ nonisolated enum TaskTiming {
             // Being less strained than the next free time is a reason. Not being strained,
             // measured against nothing, is not.
             if measuredAgainst == nil, rating == .strain || rating == .forward || rating == .dayLoad { continue }
-            // A pattern is given as a reason only when one sure enough to be said is behind it.
-            if rating == .learned, time.learnedFor == nil, measuredAgainst?.learnedAgainst == nil { continue }
+            // A pattern is given as a reason only when one sure enough to be said speaks for
+            // this very time, and its record is clear or the person said yes to it. That
+            // something speaks against the next free time is not a reason for this one.
+            if rating == .learned {
+                guard let said = time.learnedFor,
+                      said.confirmed || Double(said.taken) >= Number.clearlyMore * said.expected else { continue }
+            }
             let lead = time.share(rating) - (measuredAgainst?.share(rating) ?? 0)
             if lead > Number.epsilon, lead > (strongest?.lead ?? 0) + Number.epsilon {
                 strongest = (rating, lead)

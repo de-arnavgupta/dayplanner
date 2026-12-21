@@ -19,6 +19,9 @@ nonisolated extension TaskTiming {
         /// A task of theirs on the pattern's rung, as they wrote it.
         var example: String?
         var week: Int
+        /// They said yes to it once, and the last weeks go against it: the question is whether
+        /// it still holds.
+        var again: Bool? = nil
     }
 
     /// One time a pattern was open: for the list a person can open behind anything said.
@@ -132,6 +135,14 @@ nonisolated extension TaskTiming {
         /// Tasks already asked about, by name, and how many such questions were waved away in a row.
         var askedTasks: Set<String> = []
         var wavedAway = 0
+        /// Where a habit they were sure of changed: for each rung, the week from which the record
+        /// counts in full again.
+        var turns: [Rung: Int]? = nil
+        /// Patterns they said yes to that the last weeks go against. Their word is set aside
+        /// until they are asked again.
+        var doubted: Set<Pattern>? = nil
+        /// Patterns they said still hold, with the week they said so. They are not doubted again for a season.
+        var stands: [Pattern: Int]? = nil
 
         nonisolated enum Limit {
             static let episodesKept = 300
@@ -143,6 +154,8 @@ nonisolated extension TaskTiming {
             static let weeksBeforeAskingAgain = 13
             /// One reading must be ahead this many weeks running to be the one used.
             static let weeksAhead = 4
+            /// Tasks put inside a planned entry by hand this many times: times inside it are looked at.
+            static let timesInside = 2
         }
 
         // MARK: What the person is, as the engine uses it
@@ -153,6 +166,7 @@ nonisolated extension TaskTiming {
             person.usesOneNumber = usesOneNumber
             person.patterns = found
             person.weights = weights ?? Person.startingWeights
+            person.inside = usedInside
             if let spread = TaskTiming.spread(of: history) {
                 person.high = spread.high
                 person.highOne = spread.highOne
@@ -238,6 +252,22 @@ nonisolated extension TaskTiming {
 
         // MARK: Events
 
+        /// Planned entries they have put tasks inside by hand, by name: at least twice, and not
+        /// ones they were asked about. Times inside those are looked at from then on.
+        var usedInside: Set<String> {
+            var times: [String: Int] = [:]
+            for episode in episodes where episode.how == .byHand && episode.times.indices.contains(episode.chosen) {
+                if let host = episode.times[episode.chosen].host { times[TaskTiming.nameKey(host), default: 0] += 1 }
+            }
+            return Set(times.filter { $0.value >= Limit.timesInside && rooms[$0.key] == nil }.keys)
+        }
+
+        /// What they said yes to, less what the last weeks have put in doubt.
+        var trusted: [Pattern: Double] {
+            guard let doubted, !doubted.isEmpty else { return confirmed }
+            return confirmed.filter { !doubted.contains($0.key) }
+        }
+
         /// The person set what an activity takes.
         mutating func correct(_ levels: [Int], for facts: ActivityFacts) {
             corrections.set(levels, for: facts)
@@ -276,7 +306,11 @@ nonisolated extension TaskTiming {
                 if lesson.numberAheadWeeks >= Limit.weeksAhead { lesson.usesOneNumber = true }
                 if lesson.kindsAheadWeeks >= Limit.weeksAhead { lesson.usesOneNumber = false }
             }
-            lesson.findings = TaskTiming.findPatterns(in: episodes, through: week, confirmed: confirmed, denied: denied, held: held)
+            // What they said still holds is not held against the last weeks again for a season.
+            let standing = Set((stands ?? [:]).filter { week - $0.value < Limit.weeksBeforeAskingAgain }.keys)
+            lesson.findings = TaskTiming.findPatterns(
+                in: episodes, through: week, confirmed: trusted, denied: denied, held: held, turns: turns ?? [:], stands: standing
+            )
             return lesson
         }
 
@@ -289,12 +323,17 @@ nonisolated extension TaskTiming {
             looked = lesson.findings.looked
             weights = lesson.findings.weights == Person.startingWeights ? nil : lesson.findings.weights
             found = lesson.findings.found.filter { !held.contains($0.pattern) }
+            if !lesson.findings.turns.isEmpty { turns = lesson.findings.turns }
+            for pattern in lesson.findings.doubted where confirmed[pattern] != nil {
+                doubted = (doubted ?? []).union([pattern])
+            }
+            let trusted = trusted
             for index in found.indices {
                 if denied.contains(found[index].pattern) { found[index].reliable = false }
-                found[index].confirmed = confirmed[found[index].pattern] != nil
+                found[index].confirmed = trusted[found[index].pattern] != nil
             }
             // What they said yes to while the look was under way stays in use.
-            for (pattern, amount) in confirmed where !found.contains(where: { $0.pattern == pattern }) {
+            for (pattern, amount) in trusted where !found.contains(where: { $0.pattern == pattern }) {
                 found.insert(Found(pattern: pattern, amount: amount, gain: 0, open: 0, taken: 0, expected: 0, confirmed: true), at: 0)
             }
             let reliable = Set(found.filter(\.reliable).map(\.pattern))
@@ -322,6 +361,8 @@ nonisolated extension TaskTiming {
             learnedThrough = nil
             for index in episodes.indices where episodes[index].week > week + 1 { episodes[index].week = week + 1 }
             since = since.mapValues { min($0, week) }
+            turns = turns?.mapValues { min($0, week) }
+            stands = stands?.mapValues { min($0, week) }
             passedOver = passedOver.mapValues { min($0, week) }
             lastQuestionWeek = lastQuestionWeek.map { min($0, week) }
             if let asked = question, asked.week > week { question?.week = week }
@@ -330,6 +371,24 @@ nonisolated extension TaskTiming {
         /// The person answered the pattern question, or left it (`nil`).
         mutating func answer(_ answer: PatternAnswer?, to pattern: Pattern, week: Int) {
             if question?.found.pattern == pattern { question = nil }
+            if doubted?.contains(pattern) == true {
+                // The question was whether it still holds.
+                switch answer {
+                case .yes:
+                    // Their word stands again, and the last weeks are not held against it for a season.
+                    doubted?.remove(pattern)
+                    stands = (stands ?? [:]).merging([pattern: week]) { _, new in new }
+                    say(pattern, amount: confirmed[pattern] ?? 0)
+                case .no:
+                    // It was true and is not now. Nothing is held against it: what they do next decides.
+                    doubted?.remove(pattern)
+                    confirmed[pattern] = nil
+                    if let index = found.firstIndex(where: { $0.pattern == pattern }) { found[index].confirmed = false }
+                case nil:
+                    passedOver[pattern] = week
+                }
+                return
+            }
             switch answer {
             case .yes:
                 // It may be given as a reason, and it stays in use at about the amount it has.
@@ -443,6 +502,18 @@ nonisolated extension TaskTiming {
         private mutating func raiseQuestion(in week: Int) {
             guard question == nil else { return }
             if let last = lastQuestionWeek, week - last < Limit.weeksBetweenQuestions { return }
+            // First, whether something they said yes to still holds.
+            let inDoubt = (doubted ?? []).filter { pattern in
+                guard confirmed[pattern] != nil else { return false }
+                if let passed = passedOver[pattern], week - passed < Limit.weeksBeforeAskingAgain { return false }
+                return true
+            }
+            if let pattern = inDoubt.sorted(by: TaskTiming.inOrder).first {
+                let said = Found(pattern: pattern, amount: confirmed[pattern] ?? 0, gain: 0, open: 0, taken: 0, expected: 0, confirmed: true)
+                question = PatternQuestion(found: said, example: examples(on: pattern.rung, limit: 1).first, week: week, again: true)
+                lastQuestionWeek = week
+                return
+            }
             let open = found.filter { one in
                 guard one.reliable, !one.confirmed, confirmed[one.pattern] == nil, !denied.contains(one.pattern) else { return false }
                 guard let first = since[one.pattern], week - first >= Limit.weeksReliable else { return false }
