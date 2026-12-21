@@ -2,567 +2,522 @@ import Foundation
 import Testing
 @testable import Planner
 
-/// The worked cases of the design note (design-audit/scheduling/task-timing-algorithm.md, 6.8),
-/// with their figures, and the rules that must hold on any day.
-@Suite("Task timing: suggested times")
+/// The timing engine by itself: plain values in, a short list out.
+@Suite("Task timing: the engine")
 struct TaskTimingTests {
     typealias T = TaskTiming
 
-    // MARK: The two made-up days
+    // MARK: Helpers
 
-    private func block(_ title: String, _ start: Int, _ end: Int, _ feel: EnergyFeel = .neutral, room: T.Room = .none) -> T.Block {
-        T.Block(title: title, start: start, end: end, feel: feel, room: room)
+    private func profile(_ body: Int, _ mind: Int, _ people: Int, sure confidence: Double = 1) -> T.Profile {
+        T.Profile(levels: [body, mind, people], confidence: confidence, source: confidence >= 0.9 ? .thisActivity : .words)
     }
 
-    /// Example 1. Wake Up 07:00, Bedtime 23:00, Gym marked Tiring.
-    private var ordinary: T.Day {
-        T.Day(daysAway: 0, wake: 420, bedtime: 1380, blocks: [
-            block("Lecture", 600, 660), block("Lunch", 780, 810), block("Lab", 840, 930), block("Gym", 1080, 1140, .tiring),
-        ])
+    private func block(_ title: String, _ start: Int, _ end: Int, _ profile: T.Profile = T.Profile(), room: T.Room = .none) -> T.Block {
+        T.Block(title: title, start: start, end: end, profile: profile, room: room)
     }
 
-    /// Example 2. Six and a half tiring hours, and a commute with room for calls.
-    private var heavy: T.Day {
-        T.Day(daysAway: 0, wake: 420, bedtime: 1380, blocks: [
-            block("Study", 540, 720, .tiring), block("Commute", 780, 840, room: .callsAndListening),
-            block("Lab", 870, 1080, .tiring), block("Dinner", 1200, 1260),
-        ])
+    private func day(_ daysAway: Int, _ blocks: [T.Block] = []) -> T.Day {
+        T.Day(daysAway: daysAway, wake: 420, bedtime: 1380, blocks: blocks)
     }
 
-    private var tomorrow: T.Day {
-        T.Day(daysAway: 1, wake: 420, bedtime: 1380, blocks: [block("Breakfast", 420, 450), block("Lecture", 600, 720)])
+    private func week(_ first: [T.Block] = []) -> [T.Day] {
+        [day(0, first)] + (1..<7).map { day($0) }
     }
 
-    /// A day with no room at all, so a week can be looked at without it offering anything.
-    private func full(_ daysAway: Int) -> T.Day {
-        T.Day(daysAway: daysAway, wake: 420, bedtime: 1380, blocks: [block("Away", 420, 1380)])
+    /// Someone whose own days are known: "a lot" is theirs, so a caution may be said.
+    private var known: T.Person {
+        var person = T.Person()
+        person.high = [1.0, 1.7, 1.7]
+        person.highIsOwn = true
+        return person
     }
 
-    /// Today, tomorrow, and five days with no room: what the Inbox's Plan looks at.
-    private func week(_ today: T.Day) -> [T.Day] {
-        [today, tomorrow] + (2...6).map(full)
-    }
+    private var cricket: T.Block { block("Cricket", 840, 1020, profile(3, 0, 1)) }
 
-    private let energyOn = T.Told(energyOn: true, limitHours: 4)
-    private let plainHour = T.TaskFacts(length: 60)
-    private let tiringHour = T.TaskFacts(length: 60, feel: .tiring)
+    // MARK: Nothing known
 
-    private func near(_ value: Double, _ expected: Double) -> Bool {
-        abs(value - expected) < 0.0006
-    }
-
-    private func time(_ suggestion: T.Suggestion, _ start: Int, day: Int = 0, hosted: Bool = false) throws -> T.Candidate {
-        try #require(suggestion.rated.first { $0.start == start && $0.daysAway == day && ($0.host != nil) == hosted })
-    }
-
-    // MARK: Example 1, an ordinary day
-
-    @Test("Case A: with nothing told and nothing seen, the one option is the next free time")
+    @Test("With nothing known the one option is the next free time, with nothing said about it")
     func nothingKnown() throws {
-        let result = T.suggest(task: plainHour, allowed: [ordinary], personChoseDay: true, now: 580)
-        #expect(result.rated.count == 25)
-        #expect(result.options.map(\.label) == [.asNow])
-        #expect(result.options.first?.time.start == 660)
-        #expect(result.options.first?.reason == nil)
-        try #expect(near(time(result, 660).mark, 1.500))
-        try #expect(near(time(result, 720).mark, 1.417))
-        try #expect(near(time(result, 930).mark, 1.125))
-        try #expect(near(time(result, 1140).mark, 0.708))
-        try #expect(near(time(result, 1170).mark, 0.604))
-
-        // A due date three days off changes nothing: every time ends with room to spare.
-        let dated = T.suggest(
-            task: T.TaskFacts(length: 60, due: T.Due(daysAway: 3, minute: 1380)),
-            allowed: [ordinary], personChoseDay: true, now: 580
-        )
-        #expect(dated.options.map(\.time.start) == [660])
-        #expect(dated.options.first?.reason == nil)
-        #expect(dated.rated.allSatisfy { $0.share(.dueRoom) == 0 && $0.minutesLate == nil })
-        #expect(zip(dated.rated, result.rated).allSatisfy { near($0.mark, $1.mark) })
+        let days = week([block("Lecture", 540, 720), block("Lab", 780, 900)])
+        let suggestion = T.suggest(task: T.TaskFacts(length: 60), allowed: days, personChoseDay: false, now: 500)
+        #expect(suggestion.options.count == 1)
+        let option = try #require(suggestion.options.first)
+        #expect(option.label == .asNow)
+        #expect(option.time.daysAway == 0)
+        #expect(option.time.start == 720)
+        #expect(option.reason == nil)
     }
 
-    @Test("Case B: a Packed morning gives the next free time its reason, and a tiring hour beside Gym is marked down")
-    func packedMorning() throws {
-        let told = T.Told(energyOn: true, limitHours: 4, pace: [.morning: .packed])
-        let result = T.suggest(task: tiringHour, allowed: [ordinary], personChoseDay: true, now: 580, told: told)
-        #expect(result.options.map(\.label) == [.asNow])
-        #expect(result.options.first?.time.start == 660)
-        #expect(result.options.first?.reason == .favours(.partPace))
-        try #expect(near(time(result, 660).mark, 3.500))
-        try #expect(near(time(result, 1020).share(.tiringRun), -1.5))
-        try #expect(near(time(result, 1140).share(.tiringRun), -1.5))
-        try #expect(time(result, 1170).share(.tiringRun) == 0)
-    }
-
-    @Test("Case C: a Packed evening puts 19:30 first, half an hour clear of Gym, with the next free time second")
-    func packedEvening() throws {
-        let told = T.Told(energyOn: true, limitHours: 4, pace: [.evening: .packed])
-        let result = T.suggest(task: tiringHour, allowed: [ordinary], personChoseDay: true, now: 580, told: told)
-        #expect(result.options.map(\.label) == [.suggested, .nextFreeTime])
-        #expect(result.options.map(\.time.start) == [1170, 660])
-        #expect(result.options.map(\.reason) == [.favours(.partPace), nil])
-        #expect(near(result.lead, 2.0))
-        try #expect(near(time(result, 660).mark, 1.500))
-        try #expect(near(time(result, 1020).mark, 1.500))
-        try #expect(near(time(result, 1140).mark, 1.208))
-        try #expect(near(time(result, 1170).mark, 2.604))
-        try #expect(near(time(result, 1200).mark, 2.562))
-        // Gym leaves one tiring hour carried: under half the limit, so it says nothing.
-        try #expect(near(time(result, 1140).carriedHours, 1.0))
-        try #expect(time(result, 1140).share(.tiredByThen) == 0)
-    }
-
-    @Test("Cases D and E: ten tasks seen around 16:00 are enough to suggest it, and five are not")
-    func usualHour() throws {
-        let ten = T.UsualTime.make(starts: [930, 930, 960, 960, 960, 990, 990, 1200, 1200, 1230], wake: 420, bedtime: 1380)
-        let result = T.suggest(task: plainHour, allowed: [ordinary], personChoseDay: true, now: 580, seen: T.Seen(usualTime: ten))
-        #expect(result.options.map(\.label) == [.suggested, .nextFreeTime])
-        #expect(result.options.map(\.time.start) == [960, 660])
-        #expect(result.options.first?.reason == .favours(.usualTime))
-        #expect(near(result.lead, 1.053))
-        try #expect(near(time(result, 660).share(.usualTime), -0.219))
-        try #expect(near(time(result, 930).share(.usualTime), 0.570))
-        try #expect(near(time(result, 960).share(.usualTime), 0.833))
-        try #expect(near(time(result, 1200).share(.usualTime), 0.307))
-        try #expect(near(time(result, 960).mark, 1.917))
-        try #expect(near(time(result, 660).mark, 1.281))
-
-        let five = T.UsualTime.make(starts: [930, 960, 960, 990, 1200], wake: 420, bedtime: 1380)
-        let unsure = T.suggest(task: plainHour, allowed: [ordinary], personChoseDay: true, now: 580, seen: T.Seen(usualTime: five))
-        #expect(unsure.options.map(\.label) == [.asNow])
-        #expect(unsure.options.first?.time.start == 660)
-        #expect(near(unsure.lead, 0.702))
-        try #expect(near(time(unsure, 960).mark, 1.660))
-        try #expect(near(time(unsure, 660).mark, 1.375))
-
-        // Four are under the least that counts at all.
-        let four = T.UsualTime.make(starts: [960, 960, 960, 960], wake: 420, bedtime: 1380)
-        let silent = T.suggest(task: plainHour, allowed: [ordinary], personChoseDay: true, now: 580, seen: T.Seen(usualTime: four))
-        #expect(silent.rated.allSatisfy { $0.share(.usualTime) == 0 })
-        // An hour never used is marked down by half at most.
-        #expect(ten.valueByHour.values.allSatisfy { $0 >= -0.5 && $0 <= 1 })
-    }
-
-    private let packedMorningRelaxedEvening = T.Told(energyOn: true, limitHours: 4, pace: [.morning: .packed, .evening: .relaxed])
-
-    @Test("Case F: with a Relaxed evening every evening time for a tiring task is against the grain, and none is shown")
-    func relaxedEveningInTheMorning() throws {
-        let result = T.suggest(task: tiringHour, allowed: [ordinary], personChoseDay: true, now: 580, told: packedMorningRelaxedEvening)
-        #expect(result.options.map(\.label) == [.asNow])
-        #expect(result.options.first?.time.start == 660)
-        try #expect(near(time(result, 660).mark, 3.500))
-        try #expect(near(time(result, 720).mark, 1.417))
-        try #expect(near(time(result, 1020).mark, -2.500))
-        try #expect(near(time(result, 1170).mark, -1.396))
-        #expect(result.rated.filter { $0.start >= 1020 }.allSatisfy { $0.isAgainstTheGrain })
-        // A time that ends by 17:00 is not. One that runs on into the evening can be: 16:45 is.
-        #expect(result.rated.filter { $0.end <= 1020 }.allSatisfy { !$0.isAgainstTheGrain })
-        try #expect(time(result, 1005).isAgainstTheGrain)
-    }
-
-    @Test("Case G: at 17:45 the free evening is no longer recommended for a tiring task, and is still there to take")
-    func relaxedEveningAtNight() throws {
-        let result = T.suggest(task: tiringHour, allowed: week(ordinary), personChoseDay: false, now: 1065, told: packedMorningRelaxedEvening)
-        #expect(result.options.map(\.label) == [.suggested, .nextFreeTime])
-        #expect(result.options.map(\.time.daysAway) == [1, 0])
-        #expect(result.options.map(\.time.start) == [450, 1140])
-        #expect(result.options.map(\.reason) == [.favours(.partPace), .caution(.partPace)])
-        #expect(near(result.lead, 5.5))
-        try #expect(near(time(result, 1140).mark, -2.125))
-        try #expect(near(time(result, 1170).mark, -0.812))
-        try #expect(near(time(result, 450, day: 1).mark, 3.500))
-        try #expect(near(time(result, 720, day: 1).mark, 1.164))
-        try #expect(near(time(result, 450, day: 1).dayPull, 1.0 / 7))
-
-        // The person chose today themself: their day stays first, and another day goes last.
-        let chosen = T.suggest(
-            task: tiringHour, allowed: [ordinary], personChoseDay: true, further: [tomorrow],
-            now: 1065, told: packedMorningRelaxedEvening
-        )
-        #expect(chosen.options.map(\.label) == [.suggested, .nextFreeTime, .anotherDay])
-        #expect(chosen.options.map(\.time.daysAway) == [0, 0, 1])
-        #expect(chosen.options.map(\.time.start) == [1170, 1140, 450])
-        #expect(chosen.options.map(\.reason) == [.caution(.partPace), .caution(.partPace), .favours(.partPace)])
-    }
-
-    @Test("Where the app picks the day, the best time on a third day is shown when it is close to the best")
-    func thirdDay() {
-        let open = T.Day(daysAway: 2, wake: 420, bedtime: 1380, blocks: [])
-        let days = [ordinary, tomorrow, open] + (3...6).map(full)
-        let result = T.suggest(task: tiringHour, allowed: days, personChoseDay: false, now: 1065, told: packedMorningRelaxedEvening)
-        #expect(result.options.map(\.label) == [.suggested, .nextFreeTime, .otherDay])
-        #expect(result.options.map(\.time.daysAway) == [1, 0, 2])
-        #expect(result.options.last?.time.start == 420)
-    }
-
-    @Test("Case H: with no pace set, where tiring tasks were put is counted against where there was room")
-    func seenHabit() throws {
-        let seen = T.Seen(partHabit: [
-            .morning: T.PartHabit(picked: 8, expected: 3, timesWithRoom: 9),
-            .afternoon: T.PartHabit(picked: 4, expected: 4.5, timesWithRoom: 12),
-            .evening: T.PartHabit(picked: 0, expected: 4.5, timesWithRoom: 12),
-        ])
-        let morning = T.suggest(task: tiringHour, allowed: [ordinary], personChoseDay: true, now: 580, told: energyOn, seen: seen)
-        #expect(morning.options.map(\.label) == [.asNow])
-        #expect(morning.options.first?.reason == .favours(.partHabit))
-        try #expect(near(time(morning, 660).share(.partHabit), 0.794))
-        try #expect(near(time(morning, 720).share(.partHabit), -0.100))
-        try #expect(near(time(morning, 1170).share(.partHabit), -0.900))
-        try #expect(near(time(morning, 660).mark, 2.294))
-        // One seen thing alone never raises a caution.
-        try #expect(!time(morning, 1170).isAgainstTheGrain)
-
-        let evening = T.suggest(task: tiringHour, allowed: week(ordinary), personChoseDay: false, now: 1065, told: energyOn, seen: seen)
-        #expect(evening.options.map(\.label) == [.suggested, .nextFreeTime])
-        #expect(evening.options.map(\.time.start) == [450, 1140])
-        #expect(evening.options.map(\.reason) == [.favours(.partHabit), .caution(.tiringRun)])
-        #expect(near(evening.lead, 3.194))
-        try #expect(near(time(evening, 1140).mark, -1.025))
-        try #expect(near(time(evening, 450, day: 1).mark, 2.294))
-
-        // A pace that was told switches the seen one off.
-        let told = T.suggest(task: tiringHour, allowed: [ordinary], personChoseDay: true, now: 580, told: packedMorningRelaxedEvening, seen: seen)
-        #expect(told.rated.allSatisfy { $0.share(.partHabit) == 0 })
-        // Fewer than five times with room says nothing.
-        let thin = T.Seen(partHabit: [.evening: T.PartHabit(picked: 0, expected: 2, timesWithRoom: 4)])
-        let quiet = T.suggest(task: tiringHour, allowed: [ordinary], personChoseDay: true, now: 580, told: energyOn, seen: thin)
-        #expect(quiet.rated.allSatisfy { $0.share(.partHabit) == 0 })
-    }
-
-    @Test("Case I: with Energy off a pace counts by half, and the tiredness ratings not at all")
-    func energyOff() throws {
-        let told = T.Told(pace: [.morning: .packed, .evening: .relaxed])
-        let morning = T.suggest(task: tiringHour, allowed: [ordinary], personChoseDay: true, now: 580, told: told)
-        #expect(morning.options.map(\.label) == [.asNow])
-        #expect(morning.options.first?.reason == .favours(.partPace))
-        try #expect(near(time(morning, 660).mark, 2.500))
-        #expect(morning.rated.allSatisfy { $0.share(.tiringLimit) == 0 && $0.share(.tiringRun) == 0 && $0.share(.tiredByThen) == 0 })
-
-        let evening = T.suggest(task: plainHour, allowed: week(ordinary), personChoseDay: false, now: 1065, told: told)
-        #expect(evening.options.map(\.label) == [.suggested, .nextFreeTime])
-        #expect(evening.options.map(\.time.start) == [450, 1140])
-        #expect(evening.options.map(\.reason) == [.favours(.partPace), nil])
-        #expect(near(evening.lead, 2.0))
-        try #expect(near(time(evening, 1140).mark, 0.375))
-        try #expect(near(time(evening, 450, day: 1).mark, 2.500))
-        try #expect(!time(evening, 1140).isAgainstTheGrain)
-    }
-
-    // MARK: Example 2, a heavy day
-
-    @Test("Tiring hours are carried through the day: they build in tiring tasks and ease slowly in free time")
-    func carriedTiredness() {
-        let expected: [(minute: Int, hours: Double)] = [
-            (540, 0), (720, 3.0), (780, 2.5), (840, 2.5), (870, 2.25), (1080, 5.75), (1140, 5.25), (1260, 4.75), (1320, 4.25),
-        ]
-        for point in expected {
-            #expect(near(T.carried(on: heavy, at: point.minute), point.hours), "at \(point.minute)")
+    @Test("On any day, with nothing known, the one option is the earliest time the task fits")
+    func dayOneEqualsEarliest() {
+        var generator = SystemRandomNumberGenerator()
+        for _ in 0..<60 {
+            var blocks: [T.Block] = []
+            var cursor = 420
+            while cursor < 1300 {
+                let gap = Int.random(in: 0...6, using: &generator) * 15
+                let length = Int.random(in: 1...8, using: &generator) * 15
+                let start = cursor + gap
+                guard start + length <= 1380 else { break }
+                blocks.append(block("Entry \(blocks.count)", start, start + length))
+                cursor = start + length
+            }
+            let length = Int.random(in: 1...6, using: &generator) * 15
+            let now = Int.random(in: 400...1200, using: &generator)
+            let days = week(blocks)
+            let suggestion = T.suggest(task: T.TaskFacts(length: length), allowed: days, personChoseDay: false, now: now)
+            let earliest = suggestion.rated.min { ($0.daysAway, $0.start) < ($1.daysAway, $1.start) }
+            #expect(suggestion.options.count == 1)
+            #expect(suggestion.options.first?.time.start == earliest?.start)
+            #expect(suggestion.options.first?.time.daysAway == earliest?.daysAway)
+            #expect(suggestion.options.first?.reason == nil)
         }
-        // A restful hour takes an hour away, and it never goes below zero.
-        let day = T.Day(daysAway: 0, wake: 420, bedtime: 1380, blocks: [block("Run", 480, 540, .tiring), block("Nap", 540, 660, .restful)])
-        #expect(near(T.carried(on: day, at: 540), 1.0))
-        #expect(near(T.carried(on: day, at: 600), 0))
-        #expect(T.carriedLevels(blocks: day.blocks, wake: 420, until: 1380).allSatisfy { $0 >= 0 })
-        #expect(T.carriedLevels(blocks: heavy.blocks, wake: 420, until: 1380).first == 0)
     }
 
-    @Test("Case J: after six and a half tiring hours a tiring task goes to tomorrow first, and tonight carries a caution")
-    func heavyEvening() throws {
-        let result = T.suggest(task: tiringHour, allowed: week(heavy), personChoseDay: false, now: 1070, told: energyOn)
-        #expect(result.options.map(\.label) == [.suggested, .nextFreeTime])
-        #expect(result.options.map(\.time.daysAway) == [1, 0])
-        #expect(result.options.map(\.time.start) == [450, 1080])
-        #expect(result.options.map(\.reason) == [.favours(.tiringLimit), .caution(.tiredByThen)])
-        #expect(near(result.lead, 5.5))
-        let six = try time(result, 1080)
-        #expect(near(six.share(.tiringLimit), -2.0))
-        #expect(near(six.share(.tiringRun), -1.5))
-        #expect(near(six.share(.tiredByThen), -2.0))
-        #expect(near(six.carriedHours, 5.75))
-        #expect(near(six.mark, -4.000))
-        try #expect(near(time(result, 1110).mark, -2.600))
-        try #expect(near(time(result, 1260).mark, -3.100))
-        try #expect(near(time(result, 450, day: 1).mark, 1.500))
+    // MARK: Load carried
 
-        // The person chose today themself.
-        let chosen = T.suggest(task: tiringHour, allowed: [heavy], personChoseDay: true, further: [tomorrow], now: 1070, told: energyOn)
-        #expect(chosen.options.map(\.label) == [.suggested, .nextFreeTime, .anotherDay])
-        #expect(chosen.options.map(\.time.start) == [1110, 1080, 450])
-        #expect(chosen.options.map(\.reason) == [.caution(.tiredByThen), .caution(.tiredByThen), .favours(.tiringLimit)])
-
-        // The day's limit marks every time alike; the hour's tiredness grows through the day.
-        let early = T.suggest(task: tiringHour, allowed: [heavy], personChoseDay: true, now: 480, told: energyOn)
-        #expect(early.rated.allSatisfy { near($0.share(.tiringLimit), -2.0) })
-        try #expect(time(early, 480).share(.tiredByThen) == 0)
-        try #expect(near(time(early, 720).share(.tiredByThen), -1.0))
-        try #expect(near(time(early, 1080).share(.tiredByThen), -2.0))
-
-        // A task not marked Tiring: nothing is known against 18:00, and nothing is said.
-        let plain = T.suggest(task: plainHour, allowed: week(heavy), personChoseDay: false, now: 1070, told: energyOn)
-        #expect(plain.options.map(\.label) == [.asNow])
-        #expect(plain.options.first?.time.start == 1080)
-        #expect(plain.options.first?.reason == nil)
+    @Test("An hour at heavy adds about one, it fades to about a third over its fading time, and other kinds are untouched")
+    func carriedLoad() {
+        let load = T.dayLoad(day(0, [block("Run", 600, 660, profile(3, 0, 0))]))
+        let body = load.kinds[T.Kind.body.rawValue]
+        #expect(body[600] == 0)
+        #expect(abs(body[660] - 0.921) < 0.01)
+        // Six hours later about a third of it is left.
+        #expect(abs(body[1020] / body[660] - exp(-1)) < 0.01)
+        #expect(load.kinds[T.Kind.mind.rawValue].allSatisfy { $0 == 0 })
+        #expect(abs(load.totals[T.Kind.body.rawValue] - 1) < 1e-9)
+        // Mind fades twice as fast.
+        let study = T.dayLoad(day(0, [block("Study", 600, 660, profile(0, 3, 0))]))
+        let mind = study.kinds[T.Kind.mind.rawValue]
+        #expect(abs(mind[840] / mind[660] - exp(-1)) < 0.01)
     }
 
-    @Test("The hour counts by itself: under the day's limit, a tiring task straight after Lab is still against the grain")
-    func tiredHourUnderTheLimit() throws {
-        var lighter = heavy
-        lighter.blocks.removeAll { $0.title == "Study" }
-        let halfHour = T.TaskFacts(length: 30, feel: .tiring)
-        let result = T.suggest(task: halfHour, allowed: [lighter], personChoseDay: true, now: 1070, told: energyOn)
-        let six = try time(result, 1080)
-        #expect(six.share(.tiringLimit) == 0)
-        #expect(near(six.share(.tiringRun), -1.5))
-        #expect(near(six.share(.tiredByThen), -1.5))
-        #expect(near(six.personal, -3.0))
-        #expect(six.isAgainstTheGrain)
-        try #expect(near(time(result, 1110).personal, -1.25))
-        let ten = try time(result, 1320)
-        #expect(near(ten.carriedHours, 2.0))
-        #expect(ten.personal == 0)
+    @Test("Unknown is not none: an entry nothing is known of adds no load, and a moderate one adds two thirds")
+    func unknownAddsNothing() {
+        let load = T.dayLoad(day(0, [block("Stuff", 600, 720), block("Cricket", 780, 840, profile(2, 0, 0))]))
+        #expect(load.kinds.allSatisfy { $0[720] == 0 })
+        #expect(abs(load.totals[T.Kind.body.rawValue] - 2.0 / 3) < 1e-9)
     }
 
-    private let call = T.TaskFacts(length: 30, need: .voiceAndEars)
-
-    @Test("Case K: a call is suggested during a commute the person marked as having room for calls")
-    func callOnTheCommute() throws {
-        let result = T.suggest(task: call, allowed: [heavy], personChoseDay: true, now: 480, told: energyOn)
-        #expect(result.rated.count == 22)
-        #expect(result.rated.filter { $0.host != nil }.count == 1)
-        #expect(result.options.map(\.label) == [.suggested, .nextFreeTime])
-        #expect(result.options.map(\.time.start) == [780, 480])
-        #expect(result.options.map(\.time.host) == ["Commute", nil])
-        #expect(result.options.map(\.reason) == [.favours(.alongside), nil])
-        #expect(near(result.lead, 1.5))
-        try #expect(near(time(result, 480).mark, 1.500))
-        try #expect(near(time(result, 720).mark, 1.233))
-        try #expect(near(time(result, 780, hosted: true).mark, 2.667))
-        try #expect(near(time(result, 1080).mark, 0.833))
-
-        // What the call needs was only read from its title: it counts for less, and still leads.
-        var read = call
-        read.needWasRead = true
-        let fromTitle = T.suggest(task: read, allowed: [heavy], personChoseDay: true, now: 480, told: energyOn)
-        #expect(fromTitle.options.map(\.time.start) == [780, 480])
-        #expect(near(fromTitle.lead, 0.9))
-        try #expect(near(time(fromTitle, 780, hosted: true).mark, 2.067))
-
-        // At 12:50 the shared time is the sooner one.
-        let later = T.suggest(task: call, allowed: [heavy], personChoseDay: true, now: 770, told: energyOn)
-        #expect(later.options.map(\.time.start) == [780, 840])
-        try #expect(near(time(later, 780, hosted: true).mark, 3.000))
-        try #expect(near(time(later, 840).mark, 1.400))
+    @Test("A quarter of what the body carries at the day's end goes into the next day, and nothing of the mind")
+    func overnight() throws {
+        let heavy = profile(3, 3, 0)
+        let loads = T.dayLoads(for: [day(0, [block("Shift", 1200, 1380, heavy)]), day(1)])
+        let first = try #require(loads[0])
+        let second = try #require(loads[1])
+        #expect(abs(second.kinds[0][0] - first.kinds[0][1440] * 0.25) < 1e-9)
+        #expect(second.kinds[1][0] == 0)
+        // A day that does not follow the one before starts from nothing.
+        let apart = T.dayLoads(for: [day(0, [block("Shift", 1200, 1380, heavy)]), day(2)])
+        #expect(apart[2]?.kinds[0][0] == 0)
     }
 
-    @Test("Nothing is suggested inside a planned task unless the person said it has room, and room enough")
-    func noRoomUnlessSaid() {
-        var unmarked = heavy
-        unmarked.blocks = unmarked.blocks.map { T.Block(title: $0.title, start: $0.start, end: $0.end, feel: $0.feel, room: .none) }
-        let result = T.suggest(task: call, allowed: [unmarked], personChoseDay: true, now: 480, told: energyOn)
-        #expect(result.options.map(\.label) == [.asNow])
-        #expect(result.options.first?.time.start == 480)
-        #expect(result.rated.allSatisfy { $0.host == nil })
-
-        // A task that needs a little attention does not fit a commute that has room only for calls.
-        let reading = T.TaskFacts(length: 30, need: .aLittleAttention)
-        #expect(T.suggest(task: reading, allowed: [heavy], personChoseDay: true, now: 480).rated.allSatisfy { $0.host == nil })
-        // A task with nothing said about what it needs is never shared.
-        #expect(T.suggest(task: T.TaskFacts(length: 30), allowed: [heavy], personChoseDay: true, now: 480).rated.allSatisfy { $0.host == nil })
-        // The planned task has to be longer than the one that goes inside it.
-        let hourCall = T.TaskFacts(length: 60, need: .voiceAndEars)
-        #expect(T.suggest(task: hourCall, allowed: [heavy], personChoseDay: true, now: 480).rated.allSatisfy { $0.host == nil })
+    @Test("The stand-in for \"a lot\" is two and a half hours of unbroken heavy effort")
+    func startingHigh() {
+        let body = T.startingHigh(fadingHours: 6)
+        #expect(abs(body - 2.045) < 0.01)
+        let load = T.dayLoad(day(0, [block("Heavy", 600, 750, profile(3, 0, 0))]))
+        #expect(abs(load.kinds[0][750] - body) < 0.01)
+        #expect(T.Person().high[0] == body)
+        #expect(T.Person().highIsOwn == false)
     }
 
-    @Test("Case L: a due date is a target, so tomorrow can go first and says it is late; a deadline ends the days")
+    @Test("How sure the method is of what is carried follows how sure it is of what built it")
+    func carriedConfidence() {
+        let load = T.dayLoad(day(0, [block("Gym", 600, 660, profile(3, 0, 0, sure: 0.4))]))
+        #expect(abs(load.confidence(.body, at: 700) - 0.4) < 1e-6)
+        #expect(load.confidence(.mind, at: 700) == 1)
+    }
+
+    // MARK: Strain
+
+    @Test("Strain under a half counts for nothing, and from a half to one the value falls evenly to minus one")
+    func strainValue() {
+        #expect(T.strainValue(0.3) == 0)
+        #expect(T.strainValue(0.5) == 0)
+        #expect(abs(T.strainValue(0.75) + 0.5) < 1e-9)
+        #expect(T.strainValue(1) == -1)
+        #expect(T.strainValue(4) == -1)
+    }
+
+    @Test("Strain is the task's own level times what is carried against it, for the kind strained most")
+    func strain() {
+        // Body carried at its high counts fully against a heavy physical task, and a third as much against a light one.
+        let heavy = T.strain(shares: [1, 0, 0], carried: [1, 0, 0], table: T.Table.start)
+        #expect(abs(heavy.strain - 1) < 1e-9)
+        #expect(heavy.by == T.Cell(carried: .body, task: .body))
+        let light = T.strain(shares: [1.0 / 3, 0, 0], carried: [1, 0, 0], table: T.Table.start)
+        #expect(abs(light.strain - 1.0 / 3) < 1e-9)
+        // The same load counts for a tenth against a task that takes thought.
+        let other = T.strain(shares: [0, 1, 0], carried: [1, 0, 0], table: T.Table.start)
+        #expect(abs(other.strain - 0.1) < 1e-9)
+        // A task that draws on nothing known is strained by nothing.
+        #expect(T.strain(shares: [0, 0, 0], carried: [3, 3, 3], table: T.Table.start).strain == 0)
+    }
+
+    // MARK: The same kind needs rest
+
+    @Test("Straight after three hours of Cricket a workout goes to tomorrow morning, and tonight says what it follows")
+    func sameKindNeedsRest() throws {
+        let task = T.TaskFacts(length: 45, profile: profile(3, 0, 0))
+        let suggestion = T.suggest(task: task, allowed: week([cricket]), personChoseDay: false, now: 1020, person: known)
+        #expect(suggestion.options.count >= 2)
+        let best = try #require(suggestion.options.first)
+        #expect(best.label == .suggested)
+        #expect(best.time.daysAway == 1)
+        #expect(best.time.start == 420)
+        #expect(best.reason == .favours(.strain))
+        let first = suggestion.options[1]
+        #expect(first.label == .nextFreeTime)
+        #expect(first.time.daysAway == 0)
+        #expect(first.time.start == 1020)
+        #expect(first.reason == .caution(.strain))
+        let cause = try #require(first.time.cause)
+        #expect(cause.title == "Cricket")
+        #expect(cause.minutes == 180)
+        #expect(cause.endedBefore == 0)
+        #expect(cause.carried == .body)
+        #expect(cause.isGuessed == false)
+        // The next free time knows what it follows, so the better time can say what it leaves room after.
+        #expect(suggestion.first?.cause?.title == "Cricket")
+    }
+
+    @Test("After Cricket a task that takes thought is offered at once: tiredness has kinds")
+    func kindsDiffer() throws {
+        let task = T.TaskFacts(length: 60, profile: profile(0, 3, 0))
+        let suggestion = T.suggest(task: task, allowed: week([cricket]), personChoseDay: false, now: 1020, person: known)
+        #expect(suggestion.options.count == 1)
+        let option = try #require(suggestion.options.first)
+        #expect(option.label == .asNow)
+        #expect(option.time.start == 1020)
+        #expect(option.reason == nil)
+    }
+
+    @Test("A weak guess reorders and does not warn: with words only and no days of their own, no caution is said")
+    func weakGuess() throws {
+        let guessed = block("Cricket", 840, 1020, profile(3, 0, 0, sure: 0.4))
+        let task = T.TaskFacts(length: 45, profile: profile(3, 0, 0, sure: 0.4))
+        let suggestion = T.suggest(task: task, allowed: week([guessed]), personChoseDay: false, now: 1020)
+        #expect(suggestion.options.allSatisfy { $0.time.caution == nil })
+        let best = try #require(suggestion.options.first)
+        #expect(best.label == .suggested)
+        #expect(best.reason == .favours(.strain))
+        #expect(best.time.daysAway > 0 || best.time.start > 1020)
+        // What the reason rests on is a guess, and is marked as one.
+        #expect(suggestion.first?.cause?.isGuessed == true)
+    }
+
+    @Test("With their own days known but the entry only guessed, the time is reordered and still no caution is said")
+    func guessedEntryDoesNotWarn() {
+        let guessed = block("Cricket", 840, 1020, profile(3, 0, 0, sure: 0.4))
+        let task = T.TaskFacts(length: 45, profile: profile(3, 0, 0))
+        let suggestion = T.suggest(task: task, allowed: week([guessed]), personChoseDay: false, now: 1020, person: known)
+        #expect(suggestion.options.first?.label == .suggested)
+        #expect(suggestion.options.allSatisfy { $0.time.caution == nil })
+    }
+
+    // MARK: What follows what
+
+    @Test("The table of what follows what decides which load counts against a task, and how much")
+    func tableAcrossKinds() throws {
+        let task = T.TaskFacts(length: 30, profile: profile(0, 0, 3))
+        // A match with no company in it, so only the body is carried.
+        let cricket = block("Cricket", 840, 1020, profile(3, 0, 0))
+        // At the start, Body carried counts a tenth against company: nothing is said.
+        let start = T.suggest(task: task, allowed: week([cricket]), personChoseDay: false, now: 1020, person: known)
+        #expect(start.options.count == 1)
+        #expect(start.options.first?.reason == nil)
+
+        var learned = known
+        learned.table[T.Kind.body.rawValue][T.Kind.people.rawValue] = 1
+        let warned = T.suggest(task: task, allowed: week([cricket]), personChoseDay: false, now: 1020, person: learned)
+        #expect(warned.options.first?.label == .suggested)
+        let first = try #require(warned.options.first { $0.label == .nextFreeTime })
+        #expect(first.reason == .caution(.strain))
+        #expect(first.time.cause?.carried == .body)
+        #expect(first.time.cause?.task == .people)
+    }
+
+    @Test("A light call is strained less than a heavy conversation at the same moment")
+    func lightTaskStrainedLess() {
+        var learned = known
+        learned.table[T.Kind.body.rawValue][T.Kind.people.rawValue] = 1
+        let light = T.suggest(task: T.TaskFacts(length: 30, profile: profile(0, 0, 1)), allowed: week([cricket]), personChoseDay: false, now: 1020, person: learned)
+        let heavy = T.suggest(task: T.TaskFacts(length: 30, profile: profile(0, 0, 3)), allowed: week([cricket]), personChoseDay: false, now: 1020, person: learned)
+        let lightShare = light.first?.share(.strain) ?? 0
+        let heavyShare = heavy.first?.share(.strain) ?? 0
+        #expect(heavyShare < lightShare)
+        #expect(heavy.first?.caution == .strain)
+    }
+
+    // MARK: Forward
+
+    @Test("A workout placed just before Cricket strains the Cricket: a later day is put first, and says why")
+    func forward() throws {
+        let task = T.TaskFacts(length: 45, profile: profile(3, 0, 0))
+        let suggestion = T.suggest(task: task, allowed: week([cricket]), personChoseDay: false, now: 780, person: known)
+        let first = try #require(suggestion.first)
+        #expect(first.start == 780)
+        #expect(first.share(.forward) < 0)
+        #expect(first.strains == "Cricket")
+        let best = try #require(suggestion.options.first)
+        #expect(best.label == .suggested)
+        #expect(best.time.daysAway == 1)
+        #expect(best.reason == .favours(.forward))
+        // A longer one, ending as Cricket starts, is strong enough to be said as a caution.
+        let long = T.TaskFacts(length: 90, profile: profile(3, 0, 0))
+        let warned = T.suggest(task: long, allowed: week([cricket]), personChoseDay: false, now: 750, person: known)
+        #expect(warned.first?.caution == .forward)
+    }
+
+    // MARK: The day as a whole
+
+    @Test("A day already heavy by the person's own spread sends a demanding task to a lighter day")
+    func heavyDay() throws {
+        var person = known
+        person.high = [5, 5, 5]
+        person.heavyDay = [T.HeavyDay(from: 2, to: 3), T.HeavyDay(from: 2, to: 3), T.HeavyDay(from: 2, to: 3)]
+        let study = block("Study", 540, 780, profile(0, 3, 0))
+        let task = T.TaskFacts(length: 60, profile: profile(0, 3, 0))
+        let suggestion = T.suggest(task: task, allowed: week([study]), personChoseDay: false, now: 780, person: person)
+        let best = try #require(suggestion.options.first)
+        #expect(best.label == .suggested)
+        #expect(best.time.daysAway == 1)
+        #expect(best.reason == .favours(.dayLoad))
+        #expect(suggestion.options[1].reason == .caution(.dayLoad))
+        // Without their own spread of days there is no measure of a heavy day, and nothing is said.
+        person.heavyDay = nil
+        let unknown = T.suggest(task: task, allowed: week([study]), personChoseDay: false, now: 780, person: person)
+        #expect(unknown.options.count == 1)
+    }
+
+    @Test("A day the person chose is never overruled: its time stays first with its caution, and one time on another day is added")
+    func chosenDay() throws {
+        let task = T.TaskFacts(length: 45, profile: profile(3, 0, 0))
+        let days = week([cricket])
+        let suggestion = T.suggest(
+            task: task, allowed: [days[0]], personChoseDay: true, further: Array(days.dropFirst()), now: 1020, person: known
+        )
+        #expect(suggestion.options.allSatisfy { $0.label == .anotherDay || $0.time.daysAway == 0 })
+        #expect(suggestion.options.first?.time.daysAway == 0)
+        #expect(suggestion.options.first?.reason == .caution(.strain))
+        let other = try #require(suggestion.options.last)
+        #expect(other.label == .anotherDay)
+        #expect(other.time.daysAway == 1)
+        #expect(other.time.caution == nil)
+    }
+
+    // MARK: Shared times
+
+    @Test("A call is suggested during a ride the person said has room for calls, and not during one they were not asked about")
+    func callOnTheRide() throws {
+        let call = T.TaskFacts(length: 20, profile: profile(0, 0, 1, sure: 0.4), need: .voiceAndEars, needWasRead: true)
+        let confirmed = week([block("Train to work", 500, 540, room: .callsAndListening)])
+        let suggestion = T.suggest(task: call, allowed: confirmed, personChoseDay: false, now: 480)
+        let best = try #require(suggestion.options.first)
+        #expect(best.label == .suggested)
+        #expect(best.time.host == "Train to work")
+        #expect(best.time.start == 510)
+        #expect(best.reason == .favours(.alongside))
+        #expect(suggestion.options[1].label == .nextFreeTime)
+
+        var ride = block("Train to work", 500, 540)
+        ride.mayHaveRoom = true
+        let unasked = T.suggest(task: call, allowed: week([ride]), personChoseDay: false, now: 480)
+        #expect(unasked.options.count == 1)
+        #expect(unasked.options.first?.time.host == nil)
+
+        // A task that needs full attention never rides along.
+        let essay = T.TaskFacts(length: 20, need: .fullAttention)
+        let none = T.suggest(task: essay, allowed: confirmed, personChoseDay: false, now: 480)
+        #expect(none.rated.allSatisfy { $0.host == nil })
+    }
+
+    @Test("On a day with no free time, a shared time is all there is, and it is shown")
+    func noFreeTime() throws {
+        let call = T.TaskFacts(length: 20, need: .voiceAndEars)
+        let full = T.Day(daysAway: 0, wake: 420, bedtime: 1380, blocks: [
+            block("Train to work", 420, 480, room: .callsAndListening), block("Work", 480, 1380),
+        ])
+        let suggestion = T.suggest(task: call, allowed: [full], personChoseDay: true, now: 400)
+        #expect(suggestion.options.count == 1)
+        #expect(suggestion.options.first?.time.host == "Train to work")
+        #expect(suggestion.first == nil)
+    }
+
+    // MARK: Dates
+
+    @Test("A due date is a target, so a later time is offered and says it is late; a deadline removes what is after it")
     func dueAndDeadline() throws {
-        // L1. Due today, a target.
-        let target = T.TaskFacts(length: 60, feel: .tiring, due: T.Due(daysAway: 0, minute: 1380))
-        let result = T.suggest(task: target, allowed: week(heavy), personChoseDay: false, now: 1070, told: energyOn)
-        #expect(result.options.map(\.label) == [.suggested, .nextFreeTime])
-        #expect(result.options.map(\.time.daysAway) == [1, 0])
-        #expect(result.options.map(\.time.start) == [450, 1080])
-        #expect(result.options.map(\.reason) == [.late(minutes: 570), .caution(.tiredByThen)])
-        #expect(near(result.lead, 4.104))
-        try #expect(time(result, 1080).share(.dueRoom) == 0)
-        try #expect(near(time(result, 1320).share(.dueRoom), -1.000))
-        try #expect(near(time(result, 1320).mark, -4.300))
-        try #expect(near(time(result, 450, day: 1).share(.dueRoom), -1.396))
-        try #expect(near(time(result, 450, day: 1).mark, 0.104))
+        let busy = [block("Work", 420, 1350)]
+        let due = T.Due(daysAway: 0, minute: 1200)
+        let target = T.suggest(task: T.TaskFacts(length: 30, due: due), allowed: week(busy), personChoseDay: false, now: 600)
+        let first = try #require(target.options.first)
+        #expect(first.time.start == 1350)
+        #expect(first.reason == .late(minutes: 180))
 
-        // L2. The same date, and it cannot be late: no other day is looked at.
-        let deadline = T.TaskFacts(length: 60, feel: .tiring, due: T.Due(daysAway: 0, minute: 1380, cannotBeLate: true))
-        let hard = T.suggest(task: deadline, allowed: week(heavy), personChoseDay: false, now: 1070, told: energyOn)
-        #expect(hard.rated.allSatisfy { $0.daysAway == 0 && $0.end <= 1380 })
-        #expect(hard.options.map(\.label) == [.suggested, .nextFreeTime])
-        #expect(hard.options.map(\.time.start) == [1110, 1080])
-        #expect(hard.options.map(\.reason) == [.caution(.tiredByThen), .caution(.tiredByThen)])
-        // Even where the person chose the day, nothing past the deadline is added.
-        let chosen = T.suggest(task: deadline, allowed: [heavy], personChoseDay: true, further: [tomorrow], now: 1070, told: energyOn)
-        #expect(chosen.options.allSatisfy { $0.time.daysAway == 0 })
+        let hard = T.Due(daysAway: 0, minute: 1200, cannotBeLate: true)
+        let deadline = T.suggest(task: T.TaskFacts(length: 30, due: hard), allowed: week(busy), personChoseDay: false, now: 600)
+        #expect(deadline.options.isEmpty)
 
-        // L3. Due in five days: every figure is as with no date at all.
-        let far = T.TaskFacts(length: 60, feel: .tiring, due: T.Due(daysAway: 5, minute: 1380))
-        let dated = T.suggest(task: far, allowed: week(heavy), personChoseDay: false, now: 1070, told: energyOn)
-        let undated = T.suggest(task: tiringHour, allowed: week(heavy), personChoseDay: false, now: 1070, told: energyOn)
-        #expect(dated.options.map(\.label) == undated.options.map(\.label))
-        #expect(dated.options.map(\.time.start) == undated.options.map(\.time.start))
-        #expect(dated.options.map(\.reason) == undated.options.map(\.reason))
-        #expect(zip(dated.rated, undated.rated).allSatisfy { near($0.mark, $1.mark) })
+        // A deadline overrules every caution: with no time before it free of one, none is said.
+        let tonight = T.Due(daysAway: 0, minute: 1380, cannotBeLate: true)
+        let workout = T.TaskFacts(length: 45, profile: profile(3, 0, 0), due: tonight)
+        let forced = T.suggest(task: workout, allowed: week([cricket]), personChoseDay: false, now: 1020, person: known)
+        #expect(!forced.options.isEmpty)
+        #expect(forced.rated.allSatisfy { $0.caution == nil && $0.daysAway == 0 })
     }
 
     @Test("Room before a due date: nothing with room to spare, half at the due moment, all of it a day after")
     func dueValue() {
-        let due = 1380
-        let ends = [1200, 1320, 1350, 1380, 1380 + 720, 1380 + 1440, 1380 + 2880]
-        let expected = [0, 0, -0.25, -0.5, -0.75, -1, -1]
-        for (end, value) in zip(ends, expected) {
-            #expect(near(T.dueValue(endsAt: end, dueAt: due, room: 60), value), "ending at \(end)")
-        }
+        #expect(T.dueValue(endsAt: 500, dueAt: 600, room: 60) == 0)
+        #expect(abs(T.dueValue(endsAt: 570, dueAt: 600, room: 60) + 0.25) < 1e-9)
+        #expect(abs(T.dueValue(endsAt: 600, dueAt: 600, room: 60) + 0.5) < 1e-9)
+        #expect(abs(T.dueValue(endsAt: 600 + 720, dueAt: 600, room: 60) + 0.75) < 1e-9)
+        #expect(T.dueValue(endsAt: 600 + 2880, dueAt: 600, room: 60) == -1)
     }
 
-    // MARK: Rules that hold on any day
+    // MARK: Asking about a task
 
-    /// A small repeatable source of made-up days.
-    private struct Dice {
-        var state: UInt64
-
-        mutating func roll(_ sides: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int((state >> 33) % UInt64(max(1, sides)))
-        }
+    @Test("The method asks what a task takes only when the answer would change the time put first")
+    func shouldAsk() {
+        let unknown = T.TaskFacts(length: 45)
+        // After Cricket, a task that might be physical would go elsewhere: worth asking.
+        #expect(T.shouldAsk(task: unknown, allowed: week([cricket]), personChoseDay: false, now: 1020, person: known))
+        // On an empty week the same time wins whatever the answer.
+        #expect(!T.shouldAsk(task: unknown, allowed: week(), personChoseDay: false, now: 1020, person: known))
+        // A task the person described is never asked about.
+        let described = T.TaskFacts(length: 45, profile: profile(0, 2, 0))
+        #expect(!T.shouldAsk(task: described, allowed: week([cricket]), personChoseDay: false, now: 1020, person: known))
     }
 
-    private func madeUpDay(_ dice: inout Dice, daysAway: Int) -> T.Day {
-        let feels: [EnergyFeel] = [.neutral, .tiring, .restful]
-        let rooms: [T.Room] = [.none, .callsAndListening, .lightTasks, .anything]
-        let blocks = (0..<dice.roll(7)).map { index in
-            let start = 300 + 5 * dice.roll(210)
-            let end = min(1440, start + 5 * (1 + dice.roll(36)))
-            return T.Block(title: "Block \(daysAway)-\(index)", start: start, end: end, feel: feels[dice.roll(3)], room: rooms[dice.roll(4)])
-        }
-        return T.Day(daysAway: daysAway, wake: 360 + 15 * dice.roll(13), bedtime: 1260 + 15 * dice.roll(11), blocks: blocks)
+    // MARK: Describing
+
+    @Test("A list of words gives a level to the kinds it speaks to, none to the others, and nothing to a name it does not know")
+    func words() {
+        let gym = T.describe(T.ActivityFacts(title: "Gym 6am", minutes: 60))
+        #expect(gym.body.level == 3)
+        #expect(gym.body.confidence == 0.4)
+        #expect(gym.mind.level == 0)
+        #expect(gym.mind.confidence == 0.3)
+        #expect(gym.mind.isKnown)
+        let call = T.describe(T.ActivityFacts(title: "Call mum", minutes: 20))
+        #expect(call.people.level == 1)
+        #expect(T.need(forTitle: "Call mum") == .voiceAndEars)
+        let stuff = T.describe(T.ActivityFacts(title: "Stuff", minutes: 30))
+        #expect(stuff.isAllUnknown)
+        #expect(T.describe(T.ActivityFacts(title: "Thesis chapter 3", minutes: 120)).mind.level == 3)
+        #expect(T.looksLikeARide("Train to work"))
+        #expect(!T.looksLikeARide("Training"))
     }
 
-    private let lengths = [5, 15, 30, 45, 60, 90, 120]
+    @Test("The person's own word comes first: on this activity, then on its name, then on its sort, each a little less sure")
+    func corrections() {
+        var said = T.Corrections()
+        let match = T.ActivityFacts(id: "a", title: "Cricket", minutes: 180)
+        said.set([3, 0, 1], for: match)
+        let same = T.describe(match, corrections: said)
+        #expect(same.levels == [3, 0, 1])
+        #expect(same.body.confidence == 1)
+        #expect(same.body.source == .thisActivity)
+        let named = T.describe(T.ActivityFacts(id: "b", title: "cricket", minutes: 120), corrections: said)
+        #expect(named.levels == [3, 0, 1])
+        #expect(named.body.confidence == 0.9)
 
-    @Test("On any day, with nothing told and nothing seen, the one option is exactly the time the app gives now")
-    func dayOneEqualsToday() {
-        var dice = Dice(state: 2026)
-        for round in 0..<400 {
-            let today = madeUpDay(&dice, daysAway: 0)
-            let next = madeUpDay(&dice, daysAway: 1)
-            let now = dice.roll(1440)
-            let length = lengths[dice.roll(lengths.count)]
-
-            func busy(_ day: T.Day) -> [(start: Int, end: Int)] { day.blocks.map { (start: $0.start, end: $0.end) } }
-            let onToday = FreeTime.firstStart(length: length, busy: busy(today), notBefore: max(now, today.wake), notAfter: today.bedtime)
-            let onNext = FreeTime.firstStart(length: length, busy: busy(next), notBefore: next.wake, notAfter: next.bedtime)
-
-            let result = T.suggest(task: T.TaskFacts(length: length), allowed: [today, next], personChoseDay: false, now: now)
-            if let start = onToday {
-                #expect(result.options.map(\.label) == [.asNow], "round \(round)")
-                #expect(result.options.first?.time.daysAway == 0, "round \(round)")
-                #expect(result.options.first?.time.start == start, "round \(round)")
-            } else if let start = onNext {
-                #expect(result.options.map(\.label) == [.asNow], "round \(round)")
-                #expect(result.options.first?.time.daysAway == 1, "round \(round)")
-                #expect(result.options.first?.time.start == start, "round \(round)")
-            } else {
-                #expect(result.options.isEmpty, "round \(round)")
-            }
-            #expect(result.options.allSatisfy { $0.reason == nil }, "round \(round)")
+        // Three differently named activities of one sort, each set to light on the body.
+        var sort = T.Corrections()
+        for name in ["Football", "Rugby", "Hockey"] {
+            sort.set([1, 0, 0], for: T.ActivityFacts(title: name, minutes: 60))
         }
+        let netball = T.describe(T.ActivityFacts(title: "Netball", minutes: 60), corrections: sort)
+        #expect(netball.body.level == 1)
+        #expect(netball.body.source == .sameSort)
+        #expect(abs(netball.body.confidence - 3.0 / 7) < 1e-9)
+        // Two are not often enough.
+        var two = T.Corrections()
+        for name in ["Football", "Rugby"] {
+            two.set([1, 0, 0], for: T.ActivityFacts(title: name, minutes: 60))
+        }
+        #expect(T.describe(T.ActivityFacts(title: "Netball", minutes: 60), corrections: two).body.source == .words)
+
+        // Taking it back.
+        said.remove(for: match)
+        #expect(T.describe(match, corrections: said).body.source == .words)
     }
 
-    @Test("On any day, whatever is told: free or inside a task with room, never past a deadline, three options at most, cautions said")
-    func rulesOnAnyDay() {
-        var dice = Dice(state: 19_122_026)
-        let feels: [EnergyFeel?] = [nil, .tiring, .restful, .neutral]
-        let needs: [T.Need?] = [nil, .voiceAndEars, .aLittleAttention, .fullAttention]
-        let paces: [T.Pace?] = [nil, .packed, .relaxed]
-        var shared = 0
-        var cautioned = 0
+    @Test("People is learned for each person: what was said of a call to mum carries to lunch with mum, for People only")
+    func people() {
+        var said = T.Corrections()
+        said.set([0, 0, 0], for: T.ActivityFacts(title: "Call mum", minutes: 20))
+        let lunch = T.describe(T.ActivityFacts(title: "Lunch with mum", minutes: 60), corrections: said)
+        #expect(lunch.people.level == 0)
+        #expect(lunch.people.source == .samePerson)
+        #expect(abs(lunch.people.confidence - 0.2) < 1e-9)
+        // Someone else is read as before.
+        let raj = T.describe(T.ActivityFacts(title: "Lunch with Raj", minutes: 60), corrections: said)
+        #expect(raj.people.level == 2)
+        #expect(raj.people.source == .words)
+        #expect(T.person(inTitle: "Call mum") == "mum")
+        #expect(T.person(inTitle: "Catch up") == nil)
+    }
 
-        for round in 0..<400 {
-            let today = madeUpDay(&dice, daysAway: 0)
-            let next = madeUpDay(&dice, daysAway: 1)
-            let now = dice.roll(1440)
+    @Test("Facts on the entry: a calendar entry has people in it, a long stay in one place is not rest for the body, and a mark counts")
+    func factsOnTheEntry() {
+        let entry = T.describe(T.ActivityFacts(title: "Quarterly numbers", minutes: 60, isCalendarEntry: true))
+        #expect(entry.people.level == 1)
+        #expect(entry.people.confidence == 0.5)
+        #expect(entry.people.source == .fact)
 
-            var task = T.TaskFacts(length: lengths[dice.roll(lengths.count)], feel: feels[dice.roll(4)], need: needs[dice.roll(4)])
-            task.needWasRead = dice.roll(2) == 0
-            let dueKind = dice.roll(3)
-            if dueKind > 0 {
-                task.due = T.Due(daysAway: dice.roll(3), minute: 600 + dice.roll(780), cannotBeLate: dueKind == 2)
-            }
-            var told = T.Told(energyOn: dice.roll(4) > 0, limitHours: 1 + dice.roll(6))
-            for part in T.DayPart.allCases {
-                told.pace[part] = paces[dice.roll(3)]
-            }
-            var seen = T.Seen()
-            if dice.roll(2) == 0 {
-                for part in T.DayPart.allCases {
-                    seen.partHabit[part] = T.PartHabit(picked: Double(dice.roll(10)), expected: 1 + Double(dice.roll(6)), timesWithRoom: Double(dice.roll(20)))
-                }
-            }
-            let chose = dice.roll(2) == 0
-            let allowed = chose ? [today] : [today, next]
-            let further = chose ? [next] : []
+        let flight = T.describe(T.ActivityFacts(title: "Flight to Delhi", minutes: 180))
+        #expect(flight.body.level == 1)
+        #expect(flight.body.confidence == 0.3)
+        let hop = T.describe(T.ActivityFacts(title: "Flight to Delhi", minutes: 60))
+        #expect(hop.body.level == 0)
+        // Two hours at one's own desk is not such an occasion.
+        #expect(T.describe(T.ActivityFacts(title: "Problem set", minutes: 120)).body.level == 0)
 
-            let result = T.suggest(task: task, allowed: allowed, personChoseDay: chose, further: further, now: now, told: told, seen: seen)
-            let again = T.suggest(task: task, allowed: allowed, personChoseDay: chose, further: further, now: now, told: told, seen: seen)
-            #expect(result == again, "round \(round): the same inputs give the same options")
-            #expect(result.options.count <= 3, "round \(round)")
-            // The next free time is always among them, whatever it is labelled.
-            let nextFree = result.rated.filter { $0.host == nil }.min { ($0.daysAway, $0.start) < ($1.daysAway, $1.start) }
-            if let nextFree, !result.options.isEmpty {
-                #expect(result.options.contains { $0.time.isSameTime(as: nextFree) && ($0.label == .nextFreeTime || $0.label == .asNow) }, "round \(round)")
-            }
-            let dueAt = task.due.map { $0.daysAway * 1440 + $0.minute }
+        let marked = T.describe(T.ActivityFacts(title: "Cricket", minutes: 180, marked: .tiring))
+        #expect(marked.body.level == 2)
+        #expect(marked.body.confidence == 0.8)
+        let restful = T.describe(T.ActivityFacts(title: "Yoga", minutes: 60, marked: .restful))
+        #expect(restful.body.level == 1)
+        let tiringStuff = T.describe(T.ActivityFacts(title: "Stuff", minutes: 60, marked: .tiring))
+        #expect(tiringStuff.levels == [2, 2, 2])
+        #expect(tiringStuff.leastSure == 0.3)
+    }
 
-            for option in result.options {
-                let time = option.time
-                let day = time.daysAway == 0 ? today : next
-                #expect(time.start >= (time.daysAway == 0 ? max(now, day.wake) : day.wake), "round \(round): not in the past, not before Wake Up")
-                #expect(time.end <= day.bedtime, "round \(round): not after Bedtime")
-                #expect(time.start % 15 == 0, "round \(round)")
-
-                if let hostTitle = time.host {
-                    shared += 1
-                    let host = day.blocks.first { $0.title == hostTitle }
-                    #expect(host != nil, "round \(round)")
-                    if let host, let need = task.need {
-                        #expect(host.start <= time.start && time.end <= host.end, "round \(round): wholly inside its host")
-                        #expect(host.end - host.start > time.length, "round \(round): the host is longer")
-                        #expect(need.rawValue <= host.room.rawValue, "round \(round): the host has room for it")
-                    } else {
-                        Issue.record("round \(round): a shared time for a task with nothing said about what it needs")
-                    }
-                } else {
-                    #expect(!day.blocks.contains { $0.start < time.end && time.start < $0.end }, "round \(round): a free time is clear of everything")
-                }
-
-                if let due = task.due, let dueAt, due.cannotBeLate {
-                    #expect(time.daysAway * 1440 + time.end <= dueAt, "round \(round): nothing after a deadline")
-                }
-                if let dueAt, time.daysAway * 1440 + time.end > dueAt {
-                    #expect(option.reason == .late(minutes: time.daysAway * 1440 + time.end - dueAt), "round \(round): a late time says so")
-                } else if time.isAgainstTheGrain {
-                    cautioned += 1
-                    if case .caution = option.reason {} else {
-                        Issue.record("round \(round): a time against the grain was shown without its caution")
-                    }
-                }
-                if option.label == .anotherDay {
-                    #expect(!time.isAgainstTheGrain, "round \(round)")
-                    #expect(time.daysAway == 1, "round \(round)")
-                }
-            }
-            if !told.energyOn {
-                #expect(result.rated.allSatisfy { $0.share(.tiringLimit) == 0 && $0.share(.tiringRun) == 0 && $0.share(.tiredByThen) == 0 }, "round \(round)")
-            }
+    @Test("A reader that understands the words is used over the list of words, where there is one")
+    func reader() {
+        let reader: T.Reader = { title, _ in
+            title == "Sprint planning" ? T.Profile(levels: [0, 2, 2], confidence: 0.5, source: .reader) : nil
         }
-        // The made-up days did reach the cases these rules are about.
-        #expect(shared > 0)
-        #expect(cautioned > 0)
+        // The list reads it as a run.
+        #expect(T.describe(T.ActivityFacts(title: "Sprint planning", minutes: 60)).body.level == 3)
+        let read = T.describe(T.ActivityFacts(title: "Sprint planning", minutes: 60), reader: reader)
+        #expect(read.levels == [0, 2, 2])
+        #expect(read.mind.source == .reader)
+    }
+
+    // MARK: The person's own spread
+
+    @Test("\"A lot\" is read from the person's own days once there are ten, and never from fewer")
+    func spread() throws {
+        let gym = block("Gym", 1080, 1140, profile(3, 0, 0))
+        let few = (1...9).map { day(-$0, [gym]) }
+        #expect(T.spread(of: few) == nil)
+        // Twenty days: a workout on most, three hours of Cricket on five.
+        let days = (1...20).map { day(-$0, [$0 % 4 == 0 ? block("Cricket", 840, 1020, profile(3, 0, 0)) : gym]) }
+        let spread = try #require(T.spread(of: days))
+        // Four in five of their days stay under the Cricket days' peak.
+        #expect(spread.high[0] > 1)
+        #expect(spread.high[0] < 3)
+        // Nothing of the mind on record: the high is held at half the stand-in, not at nothing.
+        #expect(abs(spread.high[1] - 0.5 * T.startingHigh(fadingHours: 3)) < 1e-9)
+        #expect(spread.heavyDay[0].to >= spread.heavyDay[0].from)
+        let person = T.Memory().person(history: days)
+        #expect(person.highIsOwn)
+        #expect(person.high == spread.high)
+        #expect(T.Memory().person(history: few).highIsOwn == false)
     }
 }

@@ -1,131 +1,159 @@
 import Foundation
 
-/// Suggested times for a task. Every time that could hold it gets a mark: the sum of small
-/// ratings, each from what the person told the app, what the app has seen them do, or the shape
-/// of the day. A rating with nothing behind it counts for nothing, so with nothing told and
-/// nothing seen the answer is the time `FreeTime` gives now.
+/// Suggested times for a task.
 ///
-/// Plain values in, a short list out. It knows nothing of screens, the store or the clock, and
-/// no screen uses it yet. The ratings themselves are in TaskTimingRatings.swift.
+/// Six parts, one after the other. DESCRIBE guesses what an activity takes of the body, the mind
+/// and company (TaskTimingEffort.swift). KNOW THE PERSON reads what "a lot" is from their own days
+/// (TaskTimingLoad.swift). THE STATE AT A MOMENT is the load still carried of each kind, and
+/// the strain it puts on the task (TaskTimingLoad.swift). CANDIDATES are the free times and the
+/// shared ones. RATE AND CHOOSE is here. LEARN finds patterns in the times the person gives
+/// tasks (TaskTimingPatterns.swift) and keeps them (TaskTimingLearning.swift).
+///
+/// Every time that could hold the task gets a mark: the general ratings, which are the same for
+/// everyone (weight × confidence × value), plus what each pattern found in this person's own
+/// record adds for the times it applies to. A rating with nothing behind it counts for nothing,
+/// so with nothing known the answer is the time `FreeTime` gives now.
+///
+/// Plain values in, a short list out. It knows nothing of screens, the store or the clock.
 nonisolated enum TaskTiming {
 
     // MARK: Numbers
 
-    /// Every number the method uses, in one place. All are starting values, to be tuned.
+    /// Every number the method uses, in one place. All are starting values, to be fitted.
     nonisolated enum Number {
         /// The grid of candidate times, in minutes: the step `FreeTime` uses.
         static let step = 15
         /// The lead a time needs over the next free time before it is put first.
-        static let margin = 0.75
+        static let margin = 0.5
         /// How close another day's best must be to the best to be shown as well.
         static let range = 1.0
-        /// At or under this, counting told and seen ratings only, a time is against the grain.
-        static let floor = -1.5
-        /// How much must be seen before it is half believed.
-        static let standIn = 8.0
-        /// How many days a suggestion looks at when looking past the day the person chose.
+        /// How many days a suggestion looks at.
         static let daysAhead = 7
-        /// How much a shared time counts when what the task needs was only read from its title.
-        static let readNeedConfidence = 0.6
-        /// Tasks of a kind placed by hand before their usual time counts.
-        static let usualTimeMinimum = 5.0
-        /// Times a part of the day had room before a habit there counts.
-        static let partHabitMinimum = 5.0
-        /// Tiring tasks this close together, in minutes, are one run, as in `EnergyDay`.
-        static let runJoin = 15
         /// Comparing sums of fractions.
         static let epsilon = 1e-9
+
+        /// How long a load takes to fall to about a third, in hours: Body, Mind, People.
+        static let fadingHours: [Double] = [6, 3, 3]
+        /// The same, for the reading that treats effort as one number.
+        static let fadingHoursOne = 4.0
+        /// The share of the day's last load carried into the next day.
+        static let keptOvernight: [Double] = [0.25, 0, 0]
+        /// With no days of the person's own, "a lot" is this many hours of unbroken heavy effort.
+        static let startingHighHours = 2.5
+        static let startingHighConfidence = 0.3
+        /// Days with something on them before the person's own spread is used.
+        static let daysForOwnSpread = 10
+        /// How many past days are read for the spread.
+        static let historyDays = 28
+        /// The carried level this share of their days stay under is their "high".
+        static let highShare = 0.8
+        /// A day's load starts to count against a time here in their spread, and counts fully here.
+        static let heavyDayFrom = 0.75
+        static let heavyDayTo = 0.95
+
+        /// Strain under this counts for nothing. At 1 it counts fully.
+        static let strainStarts = 0.5
+        /// A value at or under this, on strong evidence, is said as a caution.
+        static let cautionValue = -0.5
+        /// What counts as strong evidence: the person's own word, or a sure reading.
+        static let cautionEvidence = 0.65
+        /// What an hour of waiting costs. It is not fitted to the person: a pattern on how far
+        /// ahead they plan does that, and has to pass the same checks as any other.
+        static let waitCost = 0.03
+        /// A profile under this may be asked about.
+        static let askUnder = 0.5
+        /// A shared time counts by this much when what the task needs was only read from its name.
+        static let readNeedConfidence = 0.6
+        /// A pattern the person said yes to may be said as a caution when times of its sort are
+        /// taken less than half as often as others: an amount at or under minus the log of 2.
+        static let cautionAmount = -0.693
     }
 
-    // MARK: What a rating is
+    // MARK: Effort
 
-    nonisolated enum Source: Sendable {
-        /// The geometry of the day. It settles ties and never starts a suggestion or a caution.
-        case shape
-        /// Settings, and the task's own fields.
-        case told
-        /// The person's own record.
-        case seen
+    /// The three kinds of effort. What tires the legs does not tire the tongue.
+    nonisolated enum Kind: Int, CaseIterable, Codable, Sendable {
+        case body, mind, people
     }
 
-    /// One row of the method: a factor that raises or lowers a time's mark.
-    nonisolated enum Rating: String, CaseIterable, Sendable {
-        case sooner, keepsLongStretch, noSliver
-        case partPace, tiringLimit, tiringRun, tiredByThen, alongside, dueRoom
-        case usualTime, partHabit
+    /// Where a level came from, weakest first.
+    nonisolated enum EffortSource: Int, Codable, Sendable {
+        case nothing, words, reader, fact, sameSort, samePerson, sameName, thisActivity
 
-        var weight: Double {
-            switch self {
-            case .sooner: 1.0
-            case .keepsLongStretch, .noSliver: 0.5
-            case .partPace, .tiringLimit, .tiredByThen, .dueRoom: 2.0
-            case .tiringRun, .alongside, .usualTime, .partHabit: 1.5
+        /// The person's own word, here or on something like it.
+        var isThePersonsWord: Bool { rawValue >= EffortSource.sameSort.rawValue }
+    }
+
+    /// One kind of an activity: a level from 0 (none) to 3 (heavy), and how sure the method is.
+    /// Confidence 0 is unknown, which is not the same as none: it neither adds load nor counts as rest.
+    nonisolated struct Effort: Equatable, Codable, Sendable {
+        var level = 0
+        var confidence = 0.0
+        var source = EffortSource.nothing
+
+        var isKnown: Bool { confidence > 0 }
+        /// 0, ⅓, ⅔ or 1.
+        var share: Double { isKnown ? Double(level) / 3 : 0 }
+
+        static let unknown = Effort()
+    }
+
+    /// What an activity takes: one `Effort` for each kind.
+    nonisolated struct Profile: Equatable, Codable, Sendable {
+        var body = Effort.unknown
+        var mind = Effort.unknown
+        var people = Effort.unknown
+
+        init() {}
+
+        /// A profile the person set: all three kinds, at full confidence.
+        init(levels: [Int], confidence: Double = 1, source: EffortSource = .thisActivity) {
+            for kind in Kind.allCases {
+                self[kind] = Effort(level: min(3, max(0, levels[kind.rawValue])), confidence: confidence, source: source)
             }
         }
 
-        var source: Source {
-            switch self {
-            case .sooner, .keepsLongStretch, .noSliver: .shape
-            case .partPace, .tiringLimit, .tiringRun, .tiredByThen, .alongside, .dueRoom: .told
-            case .usualTime, .partHabit: .seen
+        subscript(kind: Kind) -> Effort {
+            get {
+                switch kind {
+                case .body: body
+                case .mind: mind
+                case .people: people
+                }
+            }
+            set {
+                switch kind {
+                case .body: body = newValue
+                case .mind: mind = newValue
+                case .people: people = newValue
+                }
             }
         }
 
-        /// About the whole day and not the hour. When two ratings count the same, the one about
-        /// the hour is the one that is said.
-        var isAboutTheDay: Bool { self == .tiringLimit }
-
-        /// Whether it has words in favour of a time.
-        var canSpeakFor: Bool {
-            switch self {
-            case .partPace, .tiringLimit, .tiringRun, .alongside, .dueRoom, .usualTime, .partHabit: true
-            case .sooner, .keepsLongStretch, .noSliver, .tiredByThen: false
-            }
+        /// The three shares, unknown counting as 0.
+        var shares: [Double] { Kind.allCases.map { self[$0].share } }
+        var levels: [Int] { Kind.allCases.map { self[$0].level } }
+        /// The highest share, for the reading that treats effort as one number.
+        var top: Double { shares.max() ?? 0 }
+        /// The kind it draws on most, and nil when it draws on none that is known.
+        var topKind: Kind? {
+            let best = Kind.allCases.max { self[$0].share < self[$1].share }
+            return best.flatMap { self[$0].share > 0 ? $0 : nil }
         }
-
-        /// Whether it has words against a time.
-        var canSpeakAgainst: Bool {
-            switch self {
-            case .partPace, .tiringLimit, .tiringRun, .tiredByThen, .dueRoom, .partHabit: true
-            case .sooner, .keepsLongStretch, .noSliver, .alongside, .usualTime: false
-            }
-        }
-
-        /// The order ratings are asked in when one has to be said: the hour before the day.
-        static let spokenOrder: [Rating] = allCases.filter { !$0.isAboutTheDay } + allCases.filter(\.isAboutTheDay)
+        /// The lowest confidence among the three.
+        var leastSure: Double { Kind.allCases.map { self[$0].confidence }.min() ?? 0 }
+        var isAllUnknown: Bool { Kind.allCases.allSatisfy { !self[$0].isKnown } }
     }
 
     // MARK: What goes in
 
-    /// The parts of a day, by the clock, as the day's list has them.
-    nonisolated enum DayPart: CaseIterable, Sendable {
-        case morning, afternoon, evening
-
-        var minutes: Range<Int> {
-            switch self {
-            case .morning: 0..<720
-            case .afternoon: 720..<1020
-            case .evening: 1020..<1440
-            }
-        }
-
-        static func of(_ minute: Int) -> DayPart {
-            minute < 720 ? .morning : (minute < 1020 ? .afternoon : .evening)
-        }
-    }
-
-    /// What the person said a part of the day is for. Nothing said is no preference.
-    nonisolated enum Pace: Sendable {
-        case packed, relaxed
-    }
-
     /// How much of the person a task needs.
-    nonisolated enum Need: Int, Sendable {
+    nonisolated enum Need: Int, Codable, Sendable {
         case voiceAndEars = 1, aLittleAttention, fullAttention
     }
 
-    /// What a planned task has room for while it runs. Only the person can say so.
-    nonisolated enum Room: Int, Sendable {
+    /// What a planned entry has room for while it runs. Counted only once the person confirmed it.
+    nonisolated enum Room: Int, Codable, Sendable {
         case none = 0, callsAndListening, lightTasks, anything
     }
 
@@ -134,16 +162,21 @@ nonisolated enum TaskTiming {
         var title: String
         var start: Int
         var end: Int
-        var feel: EnergyFeel = .neutral
+        var profile = Profile()
+        /// Room the person confirmed.
         var room: Room = .none
+        /// Looks like a ride or a wait, and the person has not been asked about it yet.
+        var mayHaveRoom = false
     }
 
     nonisolated struct Day: Equatable, Sendable {
-        /// 0 for today, 1 for tomorrow.
+        /// 0 for today, 1 for tomorrow, −1 for yesterday.
         var daysAway: Int
         var wake: Int
         var bedtime: Int
         var blocks: [Block]
+        /// The day of the week as the calendar counts it, 1 for Sunday. 0 when not known.
+        var weekday = 0
     }
 
     /// When the task should be finished by. A target unless it cannot be late.
@@ -155,87 +188,152 @@ nonisolated enum TaskTiming {
     }
 
     nonisolated struct TaskFacts: Equatable, Sendable {
+        /// The name as written. Patterns are about tasks like this one, and "like" starts from the name.
+        var name = ""
         var length: Int
-        /// How the person marked it. Counted only when Energy is on.
-        var feel: EnergyFeel? = nil
+        var profile = Profile()
         var need: Need? = nil
-        /// The need was read from the title and not set by the person.
+        /// The need was read from the name and not set by the person.
         var needWasRead = false
         var due: Due? = nil
     }
 
-    nonisolated struct Told: Equatable, Sendable {
-        var energyOn = false
-        var limitHours = 4
-        var pace: [DayPart: Pace] = [:]
+    /// The table of what follows what: `[carried kind][the kind the task draws on]`.
+    nonisolated enum Table {
+        /// The same kind needs rest after heavy use. Mind counts a little against Body. A small
+        /// share of any load counts against everything.
+        /// It is the same for everyone. What one person does differently is found as a pattern.
+        static let start: [[Double]] = [[1.0, 0.1, 0.1], [0.2, 1.0, 0.1], [0.1, 0.1, 1.0]]
     }
 
-    /// How tasks of this kind have been spread over the hours when placed by hand.
-    nonisolated struct UsualTime: Equatable, Sendable {
-        /// From +1 at the favourite hour down to −½ at an hour never used.
-        var valueByHour: [Int: Double]
-        var count: Double
+    /// Load of one kind counting against a task that draws on a kind: what strained a time.
+    nonisolated struct Cell: Hashable, Codable, Sendable {
+        var carried: Kind
+        var task: Kind
+    }
 
-        /// Each start counts for its own hour and half as much for the hour either side. An
-        /// hour's value is its share against an even spread over the waking day.
-        static func make(starts: [Int], wake: Int, bedtime: Int) -> UsualTime {
-            var raw: [Int: Double] = [:]
-            for start in starts {
-                let hour = start / 60
-                raw[hour, default: 0] += 1
-                raw[hour - 1, default: 0] += 0.5
-                raw[hour + 1, default: 0] += 0.5
+    /// A day's load at which it starts to be heavy for this person, and at which it is as heavy as they go.
+    nonisolated struct HeavyDay: Equatable, Sendable {
+        var from: Double
+        var to: Double
+    }
+
+    /// What is known of the person. With nothing known, the starting values.
+    nonisolated struct Person: Equatable, Sendable {
+        /// The table of what follows what.
+        var table = Table.start
+        /// The carried level that is a lot for them, for each kind, and for effort as one number.
+        var high: [Double] = Number.fadingHours.map { TaskTiming.startingHigh(fadingHours: $0) }
+        var highOne = TaskTiming.startingHigh(fadingHours: Number.fadingHoursOne)
+        /// The highs are from their own days and not the stand-in.
+        var highIsOwn = false
+        /// For each kind, where a day's load gets heavy in their own spread. Nil until there are days to go on.
+        var heavyDay: [HeavyDay]? = nil
+        /// One number has predicted their picks better than three kinds, four weeks running.
+        var usesOneNumber = false
+        /// The patterns found in their own record that are in use, each with what it adds.
+        var patterns: [Found] = []
+        /// How much each of the fitted general ratings counts for them, against the start.
+        var weights = Person.startingWeights
+
+        static let startingWeights = [Double](repeating: 1, count: Rating.fitted.count)
+
+        var highConfidence: Double { highIsOwn ? 1 : Number.startingHighConfidence }
+    }
+
+    // MARK: What a rating is
+
+    /// One row of the method: a factor that raises or lowers a time's mark.
+    nonisolated enum Rating: String, CaseIterable, Sendable {
+        /// The shape of the day. These settle ties and never start a suggestion or a caution.
+        case sooner, keepsLongStretch, noSliver
+        /// The effort the task needs is still heavily carried then.
+        case strain
+        /// Placing it here strains something fixed that follows.
+        case forward
+        /// It makes the day heavy by this person's own measure.
+        case dayLoad
+        /// It rides along inside something with attention to spare.
+        case alongside
+        /// It ends with room before a date that matters.
+        case dueRoom
+        /// What the patterns found in this person's own record add for a time like this. The
+        /// amounts are fitted, so its weight is 1.
+        case learned
+
+        var weight: Double {
+            switch self {
+            case .sooner: 1.0
+            case .keepsLongStretch, .noSliver: 0.1
+            case .strain, .forward: 3.0
+            case .dayLoad, .dueRoom: 2.0
+            case .alongside: 1.5
+            case .learned: 1.0
             }
-            let hours = Array((wake / 60)..<max(wake / 60 + 1, bedtime / 60))
-            let total = raw.values.reduce(0, +)
-            guard total > 0 else { return UsualTime(valueByHour: [:], count: 0) }
-            let even = 1 / Double(hours.count)
-            let top = (raw.values.max() ?? 0) / total
-            guard top - even > Number.epsilon else { return UsualTime(valueByHour: [:], count: Double(starts.count)) }
-            var values: [Int: Double] = [:]
-            for hour in hours {
-                let share = (raw[hour] ?? 0) / total
-                values[hour] = min(1, max(-0.5, (share - even) / (top - even)))
+        }
+
+        /// The general ratings whose weight may be fitted to a person's own choices: waiting,
+        /// tiredness carried into the task, tiredness left for what follows, and riding along.
+        /// A heavy day and room before a date stay as they are: those are not for learning away.
+        static let fitted: [Rating] = [.sooner, .strain, .forward, .alongside]
+
+        var isShape: Bool {
+            switch self {
+            case .sooner, .keepsLongStretch, .noSliver: true
+            default: false
             }
-            return UsualTime(valueByHour: values, count: Double(starts.count))
         }
-    }
 
-    /// How often a part of the day was picked for tasks of this feel, against how often an even
-    /// hand would have picked it among the parts that had room.
-    nonisolated struct PartHabit: Equatable, Sendable {
-        var picked: Double
-        var expected: Double
-        var timesWithRoom: Double
-
-        var value: Double {
-            expected > 0 ? min(1, max(-1, (picked - expected) / expected)) : 0
-        }
-    }
-
-    nonisolated struct Seen: Equatable, Sendable {
-        var usualTime: UsualTime? = nil
-        var partHabit: [DayPart: PartHabit] = [:]
+        var canSpeakFor: Bool { !isShape }
     }
 
     // MARK: What comes out
+
+    /// What built the strain on a time, for the words: "After 3 hours of Cricket".
+    nonisolated struct Cause: Equatable, Sendable {
+        /// The entry that put most of the load there.
+        var title: String
+        var minutes: Int
+        /// How long before the time it ended.
+        var endedBefore: Int
+        var carried: Kind
+        var task: Kind
+        /// The entry's level of that kind is a guess, so the words say what it rests on.
+        var isGuessed: Bool
+    }
 
     /// One time that could hold the task, with each rating's share of its mark.
     nonisolated struct Candidate: Equatable, Sendable {
         let daysAway: Int
         let start: Int
         let length: Int
-        /// The planned task this time is inside, when it is a shared time and not a free one.
+        /// The planned entry this time is inside, when it is a shared time and not a free one.
         let host: String?
         /// Where its free stretch ends, or its host.
         let freeUntil: Int
         var shares: [Rating: Double] = [:]
-        /// Tiring hours still being carried at its start. Worked out only for a tiring task.
-        var carriedHours = 0.0
+        /// The load carried at its start, of each kind, against the person's high. For learning.
+        var carried: [Double] = [0, 0, 0]
+        /// The same for effort as one number.
+        var carriedOne = 0.0
+        /// Hours after the earliest time that could hold the task.
+        var waitHours = 0.0
+        /// Which carried kind counts most against which kind of the task, where any does.
+        var strainedBy: Cell? = nil
+        /// A caution may be said of this time, and what it is about.
+        var caution: Rating? = nil
+        /// What built the strain, worked out for the times that are shown.
+        var cause: Cause? = nil
+        /// The fixed entry after it that it would strain.
+        var strains: String? = nil
         /// How many minutes after it is due this time would end, when it would.
         var minutesLate: Int? = nil
-        /// What the day costs for being later than the first one allowed.
-        var dayPull = 0.0
+        /// The pattern that speaks most for this time, and the one that speaks most against it,
+        /// among those sure enough to be said.
+        var learnedFor: Found? = nil
+        var learnedAgainst: Found? = nil
+        /// What the fitted ratings gave it before the person's own weights, where those differ.
+        var plain: [Double]? = nil
 
         var end: Int { start + length }
 
@@ -245,15 +343,10 @@ nonisolated enum TaskTiming {
             Rating.allCases.reduce(0) { $0 + share($1) }
         }
 
-        /// The mark counting only what was told or seen.
+        /// The mark without the shape of the day.
         var personal: Double {
-            Rating.allCases.reduce(0) { $1.source == .shape ? $0 : $0 + share($1) }
+            Rating.allCases.reduce(0) { $1.isShape ? $0 : $0 + share($1) }
         }
-
-        var dayMark: Double { mark - dayPull }
-
-        /// The person's own settings and habits speak against this time.
-        var isAgainstTheGrain: Bool { personal <= Number.floor + Number.epsilon }
 
         func isSameTime(as other: Candidate) -> Bool {
             daysAway == other.daysAway && start == other.start && host == other.host
@@ -267,7 +360,7 @@ nonisolated enum TaskTiming {
         case nextFreeTime
         /// The best time on a day neither of the others is on.
         case otherDay
-        /// A time past the day the person chose, because that day's best is against the grain.
+        /// A time past the day the person chose, because that day's best carries a caution.
         case anotherDay
     }
 
@@ -287,9 +380,11 @@ nonisolated enum TaskTiming {
     nonisolated struct Suggestion: Equatable, Sendable {
         /// Three at most. Empty when nothing fits, and the caller falls back to `FreeTime`.
         var options: [Option]
-        /// How far the best is ahead of the next free time, counting told and seen ratings only.
+        /// How far the best is ahead of the next free time, without the shape of the day.
         var lead: Double
-        /// Every candidate on the allowed days, for checking.
+        /// The next free time, shown or not.
+        var first: Candidate?
+        /// Every candidate on the allowed days, for learning and for checking.
         var rated: [Candidate]
     }
 
@@ -301,85 +396,133 @@ nonisolated enum TaskTiming {
     ///   - allowed: The days that may be offered, with what is planned on each.
     ///   - personChoseDay: Whether the person picked the day, or the app is picking among several.
     ///   - further: Days after the allowed ones. They are looked at only when the person chose the
-    ///     day and its best time is against the grain.
+    ///     day and its best time carries a caution.
+    ///   - dayBefore: The day before the first allowed one, for what the body carries overnight.
     ///   - now: The minute of today. Nothing earlier is offered on the day that is today.
     static func suggest(
         task: TaskFacts,
         allowed: [Day],
         personChoseDay: Bool,
         further: [Day] = [],
+        dayBefore: Day? = nil,
         now: Int,
-        told: Told = Told(),
-        seen: Seen = Seen()
+        person: Person = Person()
     ) -> Suggestion {
         let days = allowed.sorted { $0.daysAway < $1.daysAway }
-        let firstDay = days.first?.daysAway ?? 0
+        let lastAllowed = days.last?.daysAway ?? 0
+        let later = further
+            .filter { $0.daysAway > lastAllowed && $0.daysAway < lastAllowed + Number.daysAhead }
+            .sorted { $0.daysAway < $1.daysAway }
+        let loads = dayLoads(for: days + later, dayBefore: dayBefore)
+
         var rated: [Candidate] = []
         for day in days {
-            let pull = Double(day.daysAway - firstDay) / Double(max(days.count, 1))
-            rated += rate(task: task, day: day, now: now, told: told, seen: seen).map {
-                var time = $0
-                time.dayPull = pull
-                return time
-            }
+            guard let load = loads[day.daysAway] else { continue }
+            rated += rate(task: task, day: day, load: load, now: now, person: person)
         }
-        guard let best = Self.best(of: rated, by: \.dayMark) else {
-            return Suggestion(options: [], lead: 0, rated: [])
+        setWaits(&rated)
+        weigh(&rated, by: person.weights)
+        relaxCautions(&rated, task: task)
+        guard let best = Self.best(of: rated) else {
+            return Suggestion(options: [], lead: 0, first: nil, rated: [])
         }
-        let first = rated
+        var first = rated
             .filter { $0.host == nil }
             .min { ($0.daysAway, $0.start) < ($1.daysAway, $1.start) }
 
         var shown: [(label: Label, time: Candidate)]
         let lead: Double
-        if let first {
-            lead = best.personal - first.personal
-            if best.isSameTime(as: first) || lead < Number.margin - Number.epsilon {
-                shown = [(.asNow, first)]
+        if let nextFree = first {
+            lead = best.personal - nextFree.personal
+            if best.isSameTime(as: nextFree) || lead < Number.margin - Number.epsilon {
+                shown = [(.asNow, nextFree)]
             } else {
-                shown = [(.suggested, best), (.nextFreeTime, first)]
+                shown = [(.suggested, best), (.nextFreeTime, nextFree)]
                 if days.count > 1 {
-                    let elsewhere = rated.filter { $0.daysAway != best.daysAway && $0.daysAway != first.daysAway }
-                    if let other = Self.best(of: elsewhere, by: \.dayMark),
-                       best.dayMark - other.dayMark <= Number.range + Number.epsilon {
+                    let elsewhere = rated.filter { $0.daysAway != best.daysAway && $0.daysAway != nextFree.daysAway }
+                    if let other = Self.best(of: elsewhere), best.mark - other.mark <= Number.range + Number.epsilon {
                         shown.append((.otherDay, other))
                     }
                 }
             }
         } else {
-            // Nothing is free, and a planned task has room: the shared time is all there is.
+            // Nothing is free, and a planned entry has room: the shared time is all there is.
             lead = best.personal
             shown = [(.suggested, best)]
         }
 
-        if personChoseDay, shown.count < 3, let top = shown.first?.time, top.isAgainstTheGrain {
-            let lastAllowed = days.last?.daysAway ?? 0
-            var later: [Candidate] = []
-            for day in further where day.daysAway > lastAllowed && day.daysAway < lastAllowed + Number.daysAhead {
-                later += rate(task: task, day: day, now: now, told: told, seen: seen).map {
-                    var time = $0
-                    time.dayPull = Double(day.daysAway - firstDay) / Double(Number.daysAhead)
-                    return time
-                }
+        if personChoseDay, shown.count < 3, shown.first?.time.caution != nil {
+            var beyond: [Candidate] = []
+            for day in later {
+                guard let load = loads[day.daysAway] else { continue }
+                beyond += rate(task: task, day: day, load: load, now: now, person: person)
             }
-            if let other = Self.best(of: later.filter { !$0.isAgainstTheGrain }, by: \.dayMark) {
+            let origin = rated.map { $0.daysAway * 1440 + $0.start }.min() ?? 0
+            for index in beyond.indices {
+                let wait = Double(beyond[index].daysAway * 1440 + beyond[index].start - origin) / 60
+                beyond[index].waitHours = wait
+                beyond[index].shares[.sooner] = -Number.waitCost * wait
+            }
+            weigh(&beyond, by: person.weights)
+            if let other = Self.best(of: beyond.filter { $0.caution == nil }) {
                 shown.append((.anotherDay, other))
             }
         }
 
+        // What built the strain is worked out only for the times that are shown.
+        let byDay = Dictionary((days + later).map { ($0.daysAway, $0) }) { one, _ in one }
+        for index in shown.indices {
+            let time = shown[index].time
+            if let day = byDay[time.daysAway], let load = loads[time.daysAway] {
+                shown[index].time.cause = cause(of: time, task: task, on: day, load: load, person: person)
+            }
+        }
+        if let nextFree = first, let day = byDay[nextFree.daysAway], let load = loads[nextFree.daysAway] {
+            first?.cause = cause(of: nextFree, task: task, on: day, load: load, person: person)
+        }
+
         let options = shown.map { Option(label: $0.label, time: $0.time, reason: reason(for: $0.time, first: first)) }
-        return Suggestion(options: options, lead: lead, rated: rated)
+        return Suggestion(options: options, lead: lead, first: first, rated: rated)
     }
 
-    /// The highest by `key`. Of two that count the same, the earlier.
-    private static func best(of times: [Candidate], by key: KeyPath<Candidate, Double>) -> Candidate? {
+    /// Waiting costs a little for each hour after the earliest time that could hold the task.
+    static func setWaits(_ times: inout [Candidate]) {
+        guard let origin = times.map({ $0.daysAway * 1440 + $0.start }).min() else { return }
+        for index in times.indices {
+            let wait = Double(times[index].daysAway * 1440 + times[index].start - origin) / 60
+            times[index].waitHours = wait
+            times[index].shares[.sooner] = -Number.waitCost * wait
+        }
+    }
+
+    /// The person's own weights for the fitted general ratings. What each gave before is kept,
+    /// so that the record holds the ratings as they are for everyone.
+    static func weigh(_ times: inout [Candidate], by weights: [Double]) {
+        guard weights.count == Rating.fitted.count, weights != Person.startingWeights else { return }
+        for index in times.indices {
+            times[index].plain = Rating.fitted.map { times[index].share($0) }
+            for (number, rating) in Rating.fitted.enumerated() {
+                if let share = times[index].shares[rating] { times[index].shares[rating] = share * weights[number] }
+            }
+        }
+    }
+
+    /// A deadline overrules every caution: when the task cannot be late and no time before the
+    /// deadline is free of one, none is said.
+    static func relaxCautions(_ times: inout [Candidate], task: TaskFacts) {
+        guard task.due?.cannotBeLate == true, !times.isEmpty, times.allSatisfy({ $0.caution != nil }) else { return }
+        for index in times.indices { times[index].caution = nil }
+    }
+
+    /// The highest mark. Of two that count the same, the earlier.
+    static func best(of times: [Candidate]) -> Candidate? {
         var winner: Candidate?
         for time in times {
             guard let current = winner else {
                 winner = time
                 continue
             }
-            let difference = time[keyPath: key] - current[keyPath: key]
+            let difference = time.mark - current.mark
             if difference > Number.epsilon {
                 winner = time
             } else if abs(difference) <= Number.epsilon,
@@ -395,25 +538,65 @@ nonisolated enum TaskTiming {
         if let late = time.minutesLate {
             return .late(minutes: late)
         }
-        if time.isAgainstTheGrain {
-            var lowest: (rating: Rating, share: Double)?
-            for rating in Rating.spokenOrder where rating.canSpeakAgainst && rating.source != .shape {
-                let share = time.share(rating)
-                if share < -Number.epsilon, share < (lowest?.share ?? 0) - Number.epsilon {
-                    lowest = (rating, share)
-                }
-            }
-            return lowest.map { .caution($0.rating) }
+        if let caution = time.caution {
+            return .caution(caution)
         }
         // For the next free time itself, what favours it. For any other, what puts it ahead.
         let measuredAgainst = first.flatMap { time.isSameTime(as: $0) ? nil : $0 }
         var strongest: (rating: Rating, lead: Double)?
-        for rating in Rating.spokenOrder where rating.canSpeakFor && rating.source != .shape {
+        for rating in Rating.allCases where rating.canSpeakFor {
+            // Being less strained than the next free time is a reason. Not being strained,
+            // measured against nothing, is not.
+            if measuredAgainst == nil, rating == .strain || rating == .forward || rating == .dayLoad { continue }
+            // A pattern is given as a reason only when one sure enough to be said is behind it.
+            if rating == .learned, time.learnedFor == nil, measuredAgainst?.learnedAgainst == nil { continue }
             let lead = time.share(rating) - (measuredAgainst?.share(rating) ?? 0)
             if lead > Number.epsilon, lead > (strongest?.lead ?? 0) + Number.epsilon {
                 strongest = (rating, lead)
             }
         }
         return strongest.map { .favours($0.rating) }
+    }
+
+    // MARK: Asking about a task
+
+    /// Whether to ask what the task takes: its profile is unsure, and the answer would change the
+    /// time put first. The caller adds what it alone knows: that suggestions are on, that this
+    /// task was not asked about before, and that the last two questions were not waved away.
+    static func shouldAsk(
+        task: TaskFacts,
+        allowed: [Day],
+        personChoseDay: Bool,
+        dayBefore: Day? = nil,
+        now: Int,
+        person: Person = Person()
+    ) -> Bool {
+        let unsure = Kind.allCases.filter { task.profile[$0].confidence < Number.askUnder }
+        guard !unsure.isEmpty else { return false }
+        func top(_ profile: Profile) -> Candidate? {
+            var asked = task
+            asked.profile = profile
+            return suggest(
+                task: asked, allowed: allowed, personChoseDay: personChoseDay, dayBefore: dayBefore,
+                now: now, person: person
+            ).options.first?.time
+        }
+        // The time put first if each unsure kind were none, and if it were heavy.
+        var firsts: [Candidate?] = []
+        for kind in unsure {
+            for level in [0, 3] {
+                var profile = task.profile
+                profile[kind] = Effort(level: level, confidence: 1, source: .thisActivity)
+                firsts.append(top(profile))
+            }
+        }
+        guard let one = firsts.first else { return false }
+        return firsts.contains { other in
+            switch (one, other) {
+            case (nil, nil): false
+            case let (a?, b?): !a.isSameTime(as: b)
+            default: true
+            }
+        }
     }
 }
