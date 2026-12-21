@@ -331,7 +331,12 @@ nonisolated extension TaskTiming {
         var total = 0.0
         for found in patterns where rungs.contains(found.pattern.rung) && here.contains(found.pattern.fact) {
             total += found.amount
-            if found.amount > Number.epsilon, found.pattern.fact.family == .during { time.learnedInside = true }
+            // That some of their tasks go inside an entry does not mean any task does: only a
+            // pattern about this task's own name, or a word of it, opens the inside of one.
+            if found.amount > Number.epsilon, found.pattern.fact.family == .during,
+               found.pattern.rung.level == .name || found.pattern.rung.level == .word {
+                time.learnedInside = true
+            }
             guard found.maySay else { continue }
             if found.amount > (time.learnedFor?.amount ?? Number.epsilon) { time.learnedFor = found }
             if found.amount < (time.learnedAgainst?.amount ?? -Number.epsilon) { time.learnedAgainst = found }

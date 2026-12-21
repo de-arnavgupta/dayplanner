@@ -407,13 +407,13 @@ struct TaskTimingEdgeTests {
         #expect(answer.first?.host == nil)
     }
 
-    @Test("Once a pattern speaks for a time inside an entry they use, that time can be suggested")
+    @Test("Once a pattern about tasks named alike speaks for a time inside an entry they use, that time can be suggested; a pattern about tasks in general does not open it")
     func insideWithAPatternForIt() throws {
         let tasks = ends() + (0..<7).map { planned("Shift", $0, 540, 480) }
         var memory = T.Memory()
         let shift = T.nameKey("Shift")
-        // Their word is the quickest way to a pattern: tasks, during Shift.
-        let pattern = T.Pattern(rung: .any, fact: T.Fact(family: .during, entry: T.Rung(level: .name, value: shift)))
+        // Their word is the quickest way to a pattern: tasks with "ring" in the name, during Shift.
+        let pattern = T.Pattern(rung: T.Rung(level: .word, value: "ring"), fact: T.Fact(family: .during, entry: T.Rung(level: .name, value: shift)))
         memory.confirmed[pattern] = 2
         memory.found = [T.Found(pattern: pattern, amount: 2, gain: 0, open: 0, taken: 0, expected: 0, confirmed: true)]
         let store = TaskTimingStore(memory: memory)
@@ -428,6 +428,16 @@ struct TaskTimingEdgeTests {
         let first = try #require(answer.options.first)
         #expect(first.time.host == "Shift")
         #expect(first.label == .suggested)
+        // A task named otherwise is not offered the inside of the shift on that pattern.
+        let other = PlannerTask(title: "Post the parcel", durationMinutes: 15)
+        #expect(ask(other, among: tasks, now: 480, store: store).options.allSatisfy { $0.time.host == nil })
+        // Nor on a pattern about tasks in general.
+        var general = T.Memory()
+        let broad = T.Pattern(rung: .any, fact: T.Fact(family: .during, entry: T.Rung(level: .name, value: shift)))
+        general.confirmed[broad] = 2
+        general.found = [T.Found(pattern: broad, amount: 2, gain: 0, open: 0, taken: 0, expected: 0, confirmed: true)]
+        general.episodes = store.memory.episodes
+        #expect(ask(next, among: tasks, now: 480, store: TaskTimingStore(memory: general)).options.allSatisfy { $0.time.host == nil })
     }
 
 }

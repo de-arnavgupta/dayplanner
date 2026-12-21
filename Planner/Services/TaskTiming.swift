@@ -317,7 +317,7 @@ nonisolated enum TaskTiming {
         let host: String?
         /// It is inside an entry only because the person has put tasks inside that entry before:
         /// nobody said the entry has room. It is suggested only when a pattern in use says that
-        /// tasks like this one go inside an entry like that one.
+        /// tasks with this name, or a word of it, go inside an entry like that one.
         var byUse = false
         var learnedInside = false
         /// It is a time the person set themselves that was not among the open ones. It is kept
