@@ -31,6 +31,8 @@ enum TaskTimingGatherer {
         var rated: [TaskTiming.Candidate] = []
         var facts = TaskTiming.TaskFacts(length: 1)
         var person = TaskTiming.Person()
+        /// The day before the first one looked at, for what the body carries overnight.
+        var dayBefore: TaskTiming.Day? = nil
 
         func day(_ daysAway: Int) -> TaskTiming.Day? {
             days.first { $0.daysAway == daysAway }
@@ -40,10 +42,11 @@ enum TaskTimingGatherer {
             calendar.date(byAdding: .day, value: time.daysAway, to: today) ?? today
         }
 
-        /// The moment a time starts.
+        /// The moment a time starts: that time on the clock, also on a day the clocks change.
         func date(of time: TaskTiming.Candidate, calendar: Calendar = .current) -> Date {
             let day = day(of: time, calendar: calendar)
-            return calendar.date(byAdding: .minute, value: time.start, to: day) ?? day
+            return calendar.date(bySettingHour: time.start / 60, minute: time.start % 60, second: 0, of: day)
+                ?? calendar.date(byAdding: .minute, value: time.start, to: day) ?? day
         }
 
         /// The next free time, when it is among the options.
@@ -134,10 +137,23 @@ enum TaskTimingGatherer {
         // A day already past holds no time to suggest.
         guard firstDay >= 0 else { return answer }
 
+        // Filed once under their day, so a day's picture reads that day's entries and the
+        // repeating ones, and not every saved task for each of the thirty-five days looked at.
+        var onDay: [String: [PlannerTask]] = [:]
+        var repeating: [PlannerTask] = []
+        for one in tasks {
+            if one.recurrence != .none {
+                repeating.append(one)
+            } else if let key = one.dayKey {
+                onDay[key, default: []].append(one)
+            }
+        }
         func picture(_ daysAway: Int, memory: TaskTiming.Memory) -> TaskTiming.Day {
-            Self.picture(
-                of: calendar.date(byAdding: .day, value: daysAway, to: today) ?? today,
-                daysAway: daysAway, among: tasks, ignoring: task.id, memory: memory,
+            let date = calendar.date(byAdding: .day, value: daysAway, to: today) ?? today
+            return Self.picture(
+                of: date, daysAway: daysAway,
+                among: (onDay[DayKeyFormatter.string(from: date, calendar: calendar)] ?? []) + repeating,
+                ignoring: task.id, memory: memory,
                 fallbackWake: fallbackWake, fallbackSleep: fallbackSleep, calendar: calendar
             )
         }
@@ -171,6 +187,7 @@ enum TaskTimingGatherer {
         answer.profile = profile
         answer.facts = facts
         answer.person = person
+        answer.dayBefore = dayBefore
 
         // Ask what the task takes only when the answer would change the time put first, it was
         // not asked about before, and the last two such questions were not waved away.

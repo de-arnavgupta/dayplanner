@@ -24,10 +24,13 @@ struct PlannerApp: App {
         // -demoTiming: three hours of Cricket today, a train ride each morning, three weeks of days
         // behind, and Gym, Problem set and Call mum in the Inbox, for the times the Plan sheet suggests.
         // What the engine learns in a demo run is kept nowhere.
+        // -demoTimingFile <path>: a made-up person's month as the trial run of the timing engine
+        //   left it (TaskTimingTrialTests): their calendar, the tasks waiting in the Inbox, and what
+        //   was learned from the times they chose. In memory, like every demo.
         // -demoOnboarding: a first launch, every time. Nothing is kept: the tasks are in memory and
         // the settings go to a scratch store (see AppPreferences), so the real ones are untouched.
         let arguments = ProcessInfo.processInfo.arguments
-        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay", "-demoStacked", "-demoDialGallery", "-demoNow", "-demoCalendar", "-demoGuide", "-demoTiming"]
+        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay", "-demoStacked", "-demoDialGallery", "-demoNow", "-demoCalendar", "-demoGuide", "-demoTiming", "-demoTimingFile"]
             .contains { arguments.contains($0) }
         let rehearsal = arguments.contains(AppPreferences.onboardingRehearsalFlag)
         #else
@@ -104,7 +107,51 @@ struct PlannerApp: App {
     }
 
     #if DEBUG
+    /// A made-up person's month, written by the trial run of the timing engine.
+    private struct TrialMonth: Decodable {
+        struct Entry: Decodable {
+            var title: String
+            var daysAway: Int
+            var start: Int
+            var minutes: Int
+            var anchor: Bool
+        }
+        struct Waiting: Decodable {
+            var title: String
+            var minutes: Int
+        }
+        var tasks: [Entry]
+        var inbox: [Waiting]
+        var memory: TaskTiming.Memory
+    }
+
+    /// Loads that month in place of the sample day. False when the file is not there or not readable.
+    private static func seedTrialMonth(from path: String, into context: ModelContext) -> Bool {
+        guard let data = FileManager.default.contents(atPath: path), let month = try? JSONDecoder().decode(TrialMonth.self, from: data) else { return false }
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        for entry in month.tasks {
+            guard let day = calendar.date(byAdding: .day, value: entry.daysAway, to: today) else { continue }
+            context.insert(PlannerTask(
+                title: entry.title, iconName: entry.anchor ? (entry.start < 720 ? "sun.max.fill" : "moon.fill") : "checklist",
+                dayKey: DayKeyFormatter.string(from: day), startMinuteOfDay: entry.start, durationMinutes: max(1, entry.minutes),
+                isBookendAnchor: entry.anchor
+            ))
+        }
+        for (order, waiting) in month.inbox.enumerated() {
+            context.insert(PlannerTask(title: waiting.title, durationMinutes: max(1, waiting.minutes), inboxOrder: order))
+        }
+        try? context.save()
+        TaskTimingStore.shared.useScratch(month.memory)
+        return true
+    }
+
     private static func seedDemoData(into context: ModelContext) {
+        let launch = ProcessInfo.processInfo.arguments
+        if let flag = launch.firstIndex(of: "-demoTimingFile"), launch.indices.contains(flag + 1),
+           seedTrialMonth(from: launch[flag + 1], into: context) {
+            return
+        }
         let todayKey = DayKeyFormatter.string(from: Date())
         let rise = PlannerTask(
             title: "Wake Up",
