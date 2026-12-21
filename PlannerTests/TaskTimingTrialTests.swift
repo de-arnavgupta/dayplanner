@@ -21,6 +21,8 @@ nonisolated enum Trial {
     static let weeks = Int(environment["TRIAL_WEEKS"] ?? "") ?? 4
     /// How often the made-up person simply takes a first suggestion they do not mind.
     static let takes = Double(environment["TRIAL_TAKES"] ?? "") ?? 0.6
+    /// With this set, the engine is never told what became of a task: for seeing what that adds.
+    static let blindToOutcomes = environment["TRIAL_NO_OUTCOMES"] != nil
 
     static var ids: [String] {
         guard let folder, let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return [] }
@@ -93,6 +95,24 @@ nonisolated enum Trial {
         var asked = false
         /// How the pick went into the record: 0 not kept, 1 first suggestion, 2 another listed, 3 by hand.
         var kept = 0
+        /// The first time is inside something planned.
+        var hosted = false
+        /// What the patterns add to the first time, and to the next free time.
+        var learned = 0.0
+        var learnedNextFree = 0.0
+        /// The pattern sure enough to be said that speaks most for the first time, where there is
+        /// one: what it adds, how often a time like it was open and taken, and how often a task
+        /// then done where it was put was at a time like it.
+        var forAmount: Double?
+        var forOpen = 0
+        var forTaken = 0
+        var forExpected = 0.0
+        var forGain = 0.0
+        var forKept = 0
+        var forKeptHere = 0
+        var forConfirmed = false
+        /// The one that speaks most against the next free time.
+        var againstAmount: Double?
     }
 
     nonisolated struct Row: Encodable, Sendable {
@@ -112,11 +132,8 @@ nonisolated enum Trial {
         var learning = ArmRow()
         /// The same, for a person who often just takes the first suggestion when they do not mind it.
         var taking = ArmRow()
-        /// Other ways of choosing the first time from the same record, scored beside the one in use:
-        /// only the patterns sure enough to be said; and a time put ahead of the next free time
-        /// only when something learned speaks for it, never only because less speaks against it.
-        var sureOnly = Verdict()
-        var backed = Verdict()
+        /// What became of the task in the made-up world.
+        var outcome = ""
     }
 
     nonisolated struct WeekState: Encodable, Sendable {
@@ -131,6 +148,11 @@ nonisolated enum Trial {
         var question: Bool
         var seconds: Double
         var patterns: [String]
+        /// Habits counted as changed so far, tasks whose fate is known, and of those how many were kept.
+        var turns = 0
+        var settled = 0
+        var keptOnes = 0
+        var inside = 0
     }
 
     nonisolated struct Result: Encodable, Sendable {
@@ -228,9 +250,13 @@ struct TaskTimingTrialTests {
     }
 
     /// Learns from the weeks that are over, away from the main actor so people run side by side.
-    static func learn(_ store: TaskTimingStore, through week: Int, arm: String, states: inout [Trial.WeekState], patterns: Bool) async {
+    static func learn(
+        _ store: TaskTimingStore, through week: Int, arm: String, states: inout [Trial.WeekState], patterns: Bool,
+        settling: (inout TaskTiming.Memory) -> Void = { _ in }
+    ) async {
+        guard !store.memory.episodes.isEmpty, (store.memory.learnedThrough ?? Int.min) < week else { return }
+        if !Trial.blindToOutcomes { store.change(settling) }
         let record = store.memory
-        guard !record.episodes.isEmpty, (record.learnedThrough ?? Int.min) < week else { return }
         let clock = ContinuousClock()
         let began = clock.now
         let lesson = await Task.detached(priority: .userInitiated) { record.lesson(through: week) }.value
@@ -247,24 +273,10 @@ struct TaskTimingTrialTests {
             patterns: patterns ? memory.found.enumerated().map { number, found in
                 let row = T.PatternRow(id: "\(number)", found: found, standing: memory.standing(of: found), examples: memory.examples(on: found.pattern.rung))
                 return "\(found.reliable ? "sure" : "unsure") | \(TaskTimingWords.patternTitle(row, calendar: .current)) | \(found.taken) of \(found.open) | amount \((found.amount * 100).rounded() / 100)"
-            } : []
+            } : [],
+            turns: memory.turns?.count ?? 0, settled: memory.episodes.filter { $0.outcome != nil }.count,
+            keptOnes: memory.episodes.filter { $0.outcome?.wasKept == true }.count, inside: memory.usedInside.count
         ))
-    }
-
-    /// The first time under another rule: a time is put ahead of the next free time only when what
-    /// was learned speaks for it. Where nothing does, the general ratings alone decide, as they
-    /// would with nothing learned.
-    static func backed(_ answer: TaskTimingGatherer.Answer) -> T.Candidate? {
-        guard let nextFree = answer.first else { return answer.options.first?.time }
-        func ahead(_ best: T.Candidate?, by lead: (T.Candidate) -> Double) -> T.Candidate? {
-            guard let best, !best.isSameTime(as: nextFree), lead(best) - lead(nextFree) >= T.Number.margin - T.Number.epsilon else { return nil }
-            return best
-        }
-        let spokenFor = answer.rated.filter { $0.share(.learned) > T.Number.epsilon }
-        if let best = ahead(T.best(of: spokenFor), by: { $0.personal }) { return best }
-        func general(_ time: T.Candidate) -> Double { time.personal - time.share(.learned) }
-        let plain = answer.rated.max { (general($0), -$0.daysAway, -$0.start) < (general($1), -$1.daysAway, -$1.start) }
-        return ahead(plain, by: general) ?? nextFree
     }
 
     static func replay(_ person: Trial.Person, weeks: Int) async -> Trial.Result {
@@ -309,7 +321,30 @@ struct TaskTimingTrialTests {
         var rows: [Trial.Row] = []
         var states: [Trial.WeekState] = []
         /// Where each task placed so far is now: its first place, or where it was moved to once that time had passed.
-        var placed: [(day: Int, start: Int, firstDay: Int, firstStart: Int, moved: [Int]?, name: String, length: Int)] = []
+        var placed: [(day: Int, start: Int, firstDay: Int, firstStart: Int, moved: [Int]?, name: String, length: Int, id: UUID, outcome: String, taken: [Int]?)] = []
+        /// The tasks given a time so far as the app would hold them at `moment`: where each is now
+        /// and whether it is ticked. In the made-up world a task was done where it was put, done
+        /// late, moved and done there, or dropped. The app cannot tell done late from done.
+        /// `taking` is the person who often takes the first suggestion: a time they took is where
+        /// the task is, and it counts as done once it has passed.
+        func fates(at moment: (day: Int, minute: Int), taking: Bool) -> [PlannerTask] {
+            placed.map { one in
+                var place = (one.firstDay, one.firstStart)
+                var ticked = true
+                if taking, let taken = one.taken {
+                    place = (taken[0], taken[1])
+                } else if one.outcome == "dropped" {
+                    ticked = false
+                } else if one.outcome == "moved", let moved = one.moved, (one.firstDay, one.firstStart) < moment {
+                    place = (moved[0], moved[1])
+                }
+                if (place.0, place.1 + one.length) >= moment { ticked = false }
+                return PlannerTask(
+                    id: one.id, title: one.name, dayKey: key(place.0), startMinuteOfDay: place.1,
+                    durationMinutes: one.length, isCompleted: ticked
+                )
+            }
+        }
 
         for placement in person.placements where placement.decided_day < weeks * 7 {
             let today = placement.decided_day
@@ -346,13 +381,27 @@ struct TaskTimingTrialTests {
             }
 
             var row = Trial.Row(id: placement.id, week: today / 7 + 1, name: placement.task)
+            row.outcome = placement.outcome ?? ""
             row.best = truth.values.map(\.truth).max() ?? 0
             row.chosen = truth[placement.chosen[0] * 1440 + placement.chosen[1]]?.truth ?? -1
             row.open = truth.count
             row.unwantedOpen = truth.values.filter(\.unwanted).count
 
-            func ask(_ store: TaskTimingStore) -> TaskTimingGatherer.Answer {
-                TaskTimingGatherer.suggest(for: task, among: tasks, now: now, store: store, fallbackWake: usualWake, fallbackSleep: usualBed, calendar: calendar)
+            func ask(_ store: TaskTimingStore, day: Int? = nil) -> TaskTimingGatherer.Answer {
+                TaskTimingGatherer.suggest(
+                    for: task, among: tasks, chosenDay: day.map(date), now: now, store: store,
+                    fallbackWake: usualWake, fallbackSleep: usualBed, calendar: calendar
+                )
+            }
+            // A day past the week the sheet looks at is one the person picks themselves. The sheet
+            // then shows that day's times, and what is planned on it is as their calendar had it.
+            if placement.chosen[0] > today + 6 {
+                for day in placement.chosen[0]...(placement.chosen[0] + 6) where day > today + 6 {
+                    tasks += past(day)
+                    for one in placed where one.firstDay == day {
+                        tasks.append(PlannerTask(title: one.name, dayKey: key(day), startMinuteOfDay: one.firstStart, durationMinutes: one.length))
+                    }
+                }
             }
             func judge(_ answer: TaskTimingGatherer.Answer) -> Trial.ArmRow {
                 var arm = Trial.ArmRow()
@@ -364,6 +413,20 @@ struct TaskTimingTrialTests {
                 if let first = answer.options.first {
                     if case .favours(.learned) = first.reason { arm.saidPattern = true }
                     if case .caution = first.reason { arm.saidCaution = true }
+                    arm.hosted = first.time.host != nil
+                    arm.learned = first.time.share(.learned)
+                    arm.learnedNextFree = answer.first?.share(.learned) ?? 0
+                    if let found = first.time.learnedFor {
+                        arm.forAmount = found.amount
+                        arm.forOpen = found.open
+                        arm.forTaken = found.taken
+                        arm.forExpected = found.expected
+                        arm.forGain = found.gain
+                        arm.forKept = found.kept ?? 0
+                        arm.forKeptHere = found.keptHere ?? 0
+                        arm.forConfirmed = found.confirmed
+                    }
+                    arm.againstAmount = answer.first?.learnedAgainst?.amount
                 }
                 arm.asked = answer.asks
                 return arm
@@ -375,6 +438,8 @@ struct TaskTimingTrialTests {
                 let last = store.memory.episodes.last
                 let advisor = TaskTimingAdvisor(task: task, store: store, now: { now }, everything: { tasks })
                 if answer.asks { advisor.wavedAway() }
+                // Past the week looked at, they pick the day and the sheet shows that day's times.
+                let answer = day > today + 6 ? ask(store, day: day) : answer
                 advisor.picked(day: date(day), minute: start, in: answer, calendar: calendar)
                 let memory = store.memory
                 guard memory.episodes.count > before || memory.episodes.last != last, let episode = memory.episodes.last else { return 0 }
@@ -391,37 +456,42 @@ struct TaskTimingTrialTests {
             row.nextFree = verdict(plain.first)
 
             // Learning from the times they chose.
-            await learn(learning, through: week - 1, arm: "learning", states: &states, patterns: true)
+            let moment = (today, placement.decided_at)
+            await learn(learning, through: week - 1, arm: "learning", states: &states, patterns: true) { memory in
+                TaskTimingGatherer.settle(&memory, among: fates(at: moment, taking: false), now: now, calendar: calendar)
+            }
             let learned = ask(learning)
             row.learning = judge(learned)
-            let minute = DayKeyFormatter.minuteOfDay(from: now, calendar: calendar)
-            var sure = learned.person
-            sure.patterns = sure.patterns.filter(\.maySay)
-            row.sureOnly = verdict(T.suggest(
-                task: learned.facts, allowed: learned.days, personChoseDay: false, dayBefore: learned.dayBefore, now: minute, person: sure
-            ).options.first?.time)
-            row.backed = verdict(Self.backed(learned))
             row.learning.kept = pick(placement.chosen[0], placement.chosen[1], in: learned, store: learning)
 
             // The same person, when they often take a first suggestion they do not mind.
-            await learn(taking, through: week - 1, arm: "taking", states: &states, patterns: false)
+            await learn(taking, through: week - 1, arm: "taking", states: &states, patterns: false) { memory in
+                TaskTimingGatherer.settle(&memory, among: fates(at: moment, taking: true), now: now, calendar: calendar)
+            }
             let offered = ask(taking)
             row.taking = judge(offered)
+            var taken: [Int]?
             if row.taking.first.kind == 0, chance.next() < Trial.takes {
+                taken = [row.taking.first.day, row.taking.first.start]
                 row.taking.kept = pick(row.taking.first.day, row.taking.first.start, in: offered, store: taking)
             } else {
                 row.taking.kept = pick(placement.chosen[0], placement.chosen[1], in: offered, store: taking)
             }
 
             rows.append(row)
-            placed.append((placement.chosen[0], placement.chosen[1], placement.chosen[0], placement.chosen[1], placement.moved_to, placement.task, placement.length))
+            placed.append((
+                placement.chosen[0], placement.chosen[1], placement.chosen[0], placement.chosen[1], placement.moved_to,
+                placement.task, placement.length, task.id, placement.outcome ?? "done", taken
+            ))
         }
         if moved != nil {
             // The morning after the last of those weeks: the weeks are learned from, the calendar
             // is as it stands, and the next tasks they will want to place wait in the Inbox.
             let first = weeks * 7
             let now = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: date(first))!
-            await learn(learning, through: T.week(of: now) - 1, arm: "learning", states: &states, patterns: true)
+            await learn(learning, through: T.week(of: now) - 1, arm: "learning", states: &states, patterns: true) { memory in
+                TaskTimingGatherer.settle(&memory, among: fates(at: (first, 480), taking: false), now: now, calendar: calendar)
+            }
             for day in (first - T.Number.historyDays)..<(first + 7) where person.days.indices.contains(day) {
                 month.tasks.append(Trial.Month.Entry(title: "Wake Up", daysAway: day - first, start: person.days[day].wake, minutes: 30, anchor: true))
                 month.tasks.append(Trial.Month.Entry(title: "Bedtime", daysAway: day - first, start: min(person.days[day].bed, 1410), minutes: 30, anchor: true))
