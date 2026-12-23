@@ -349,7 +349,18 @@ struct RootShellView: View {
     }
 
     private var tabContent: some View {
-        let tabs = TabView(selection: $selectedTab) {
+        // Tapping the tab already open goes back to its top, as across iPhone. Today's list sits
+        // in the sideways pager, where the system cannot find it, so Today does it itself.
+        let selection = Binding<RootTab>(
+            get: { selectedTab },
+            set: { tab in
+                if tab == selectedTab, tab == .timeline, perspective == .daily {
+                    dayScrollToTop += 1
+                }
+                selectedTab = tab
+            }
+        )
+        let tabs = TabView(selection: selection) {
             Tab(RootTab.timeline.title, systemImage: RootTab.timeline.iconName, value: RootTab.timeline) {
                 // While a timeline task has opened the Inbox from the Now bar, the Inbox is shown
                 // over the timeline in this tab, so the drag that began here keeps tracking.
