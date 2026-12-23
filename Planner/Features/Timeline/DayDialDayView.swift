@@ -26,8 +26,8 @@ struct DayDialDayView: View {
     var onOpenEnergy: (() -> Void)? = nil
     /// Opens a new task on this day, from the invitation on a day with nothing planned.
     var onAddTask: (() -> Void)? = nil
-    /// Told when the list is scrolled past the dial and when it comes back, so the week strip can fold.
-    var onScrolledChange: ((Bool) -> Void)? = nil
+    /// Told how much of the top the bars may have as the list is scrolled (see ScrollChrome).
+    var onChromeChange: ((ScrollChrome) -> Void)? = nil
     /// Raised to bring the list back to its top, where the dial is.
     var scrollToTop = 0
 
@@ -49,7 +49,13 @@ struct DayDialDayView: View {
     /// A late task whose Move menu asked to pick a time.
     @State private var pickingLate: LateTask?
     /// The list is scrolled down: the All-day row folds away with the strip above it.
-    @State private var listScrolled = false
+    @State private var chrome = ScrollChrome.top
+    /// The room the bars, the week strip and the All-day row take at the top, given to the list
+    /// as a margin (see the list's ignoresSafeArea). It stays the same while they come and go, so
+    /// the list never moves: they slide over it, and at its top it is already below them.
+    @State private var topRoom: CGFloat = 0
+    /// The room last measured, applied to `topRoom` once it has settled.
+    @State private var measuredRoom: CGFloat = 0
 
     private var preferences: AppPreferences { .shared }
     private static let topID = "dial"
@@ -101,22 +107,6 @@ struct DayDialDayView: View {
         )
 
         VStack(spacing: 0) {
-            // Folded away while the list is scrolled down, but back for a task being carried,
-            // which may be dropped on it.
-            if !listScrolled || dragCoordinator.isDragging || isWide {
-            AllDayStripView(
-                date: date,
-                allDayTasks: allDayTasks,
-                dragCoordinator: dragCoordinator,
-                isCurrent: isCurrent,
-                onTapTask: onTapTask,
-                onToggleComplete: { toggleCompleted($0, on: dayKey) },
-                onDropComplete: onDropComplete,
-                menuItems: { moveMenu($0, dayKey: dayKey) }
-            )
-            .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-
             // One clock for the day, on the minute: the time in the dial's middle and its hand change
             // as the phone's clock does, and color keeps pace with them.
             TimelineView(.everyMinute) { context in
@@ -136,16 +126,20 @@ struct DayDialDayView: View {
                 List {
                     if !isWide {
                         Section {
+                            // The very top of the list, which "Show the Dial" goes back to, and
+                            // the room kept there for the bars and strips (see topRoom). A row,
+                            // not the header: going to a header's mark stops at its first row.
+                            Color.clear.frame(height: topRoom).id(Self.topID)
+                                .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                                .accessibilityHidden(true)
                             dial(blocks, tasksByID: tasksByID, window: window, relation: relation, nowSecond: nowSecond)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 4)
                                 .listRowBackground(Color.clear)
                                 .listRowInsets(EdgeInsets())
-                        } header: {
-                            // The very top of the list, which "Show the Dial" goes back to: there
-                            // the large title can open again.
-                            Color.clear.frame(height: 0).id(Self.topID)
-                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
                         }
                     }
 
@@ -237,24 +231,30 @@ struct DayDialDayView: View {
                 }
                 .listStyle(.insetGrouped)
                 .listSectionSpacing(.compact)
-                // The empty marker above the dial takes no room of its own.
+                // The dial's section has no header, and takes no room for one.
                 .environment(\.defaultMinListHeaderHeight, 0)
                 .scrollContentBackground(.hidden)
-                .contentMargins(.top, 0, for: .scrollContent)
+                // On a phone the room is the dial's header, so going to the top goes above it; on
+                // an iPad, with the dial beside the list, a margin.
+                .contentMargins(.top, isWide ? topRoom : 0, for: .scrollContent)
+                .contentMargins(.top, topRoom, for: .scrollIndicators)
                 .contentMargins(.bottom, 96, for: .scrollContent)
-                // On a phone the week strip and the All-day row fold away; nothing does on an iPad.
-                .reportsScrolled(
-                    Binding(get: { listScrolled }, set: { scrolled in
-                        withAnimation(reduceMotion ? nil : PlannerMotion.quick) { listScrolled = scrolled }
+                // On a phone the bars, the week strip and the All-day row make way as the list goes
+                // down; nothing does on an iPad.
+                .reportsScrollChrome(
+                    Binding(get: { chrome }, set: { new in
+                        withAnimation(reduceMotion ? nil : PlannerMotion.quick) { chrome = new }
                     }),
-                    room: isWide ? 0 : 280
+                    hides: !isWide,
+                    room: topRoom
                 )
-                .onChange(of: listScrolled) { _, scrolled in
-                    if isCurrent { onScrolledChange?(scrolled) }
+                .onChange(of: chrome) { _, new in
+                    guard isCurrent else { return }
+                    onChromeChange?(new)
                 }
                 // A day swiped to says where its own list is.
                 .onChange(of: isCurrent) { _, current in
-                    if current { onScrolledChange?(listScrolled) }
+                    if current { onChromeChange?(chrome) }
                 }
                 .onChange(of: scrollToTop) {
                     guard isCurrent else { return }
@@ -277,7 +277,45 @@ struct DayDialDayView: View {
                     try? await Task.sleep(for: .seconds(1.6))
                     withAnimation(.easeOut(duration: 0.6)) { flashedBlockID = nil }
                 }
+                // To the top of the screen whatever is over it, with the room the bars and strips
+                // take given back as a margin. Left to the safe area, the list itself moved down
+                // and up as they came and went, and what was being read jolted.
+                .ignoresSafeArea(.container, edges: .top)
+                // Measured only with everything shown, and then left alone while the bars come and
+                // go: changed, it nudged the list, which read as scrolling, and the bars flickered.
+                // It grows at once, but shrinks (a day's last all-day task gone) only once settled:
+                // while the strips slide back in it reads short for a moment.
+                .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { room in
+                    guard chrome == .top || isWide else { return }
+                    measuredRoom = room
+                    if room > topRoom { topRoom = room }
                 }
+                .task(id: measuredRoom) {
+                    guard measuredRoom < topRoom else { return }
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled, chrome == .top || isWide else { return }
+                    withAnimation(reduceMotion ? nil : PlannerMotion.quick) { topRoom = measuredRoom }
+                }
+                }
+                }
+            }
+            // Over the list, not above it: folding it away does not move what is being read.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                // Away while the list is scrolled down, but back for a task being carried, which
+                // may be dropped on it.
+                if chrome == .top || dragCoordinator.isDragging || isWide {
+                    AllDayStripView(
+                        date: date,
+                        allDayTasks: allDayTasks,
+                        dragCoordinator: dragCoordinator,
+                        isCurrent: isCurrent,
+                        onTapTask: onTapTask,
+                        onToggleComplete: { toggleCompleted($0, on: dayKey) },
+                        onDropComplete: onDropComplete,
+                        menuItems: { moveMenu($0, dayKey: dayKey) }
+                    )
+                    .background(PlannerTheme.paperCanvas)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
         }
@@ -931,7 +969,7 @@ struct DayDialDayView: View {
 
     // MARK: Actions
 
-    /// "Show the Dial": back to the top; the list, once there, opens the strip and All-day row.
+    /// Back to the top, where the dial is ("Show the Dial", or the top reached by hand).
     private func goToTop(_ proxy: ScrollViewProxy) {
         withAnimation(reduceMotion ? nil : PlannerMotion.settle) {
             proxy.scrollTo(Self.topID, anchor: .top)

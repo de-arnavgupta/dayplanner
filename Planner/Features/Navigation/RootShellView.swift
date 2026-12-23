@@ -60,9 +60,10 @@ struct RootShellView: View {
     /// The Inbox is choosing several: its own bar of actions takes the bottom, so the Now bar waits.
     @State private var isInboxSelecting = false
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: Date())
-    /// The day has been scrolled down past its dial: the week strip folds away and the small dial
-    /// is in the bar.
-    @State private var dayFolded = false
+    /// How much of the top Today's bars have (see ScrollChrome): at the top everything; scrolling
+    /// down nothing, for the most room; scrolling back up the bar, with the small dial in it.
+    @State private var dayChrome = ScrollChrome.top
+    private var dayFolded: Bool { dayChrome != .top }
     /// Raised to bring the day back to its top, where the dial is.
     @State private var dayScrollToTop = 0
     @State private var dateTransitionForward: Bool = true
@@ -708,29 +709,6 @@ struct RootShellView: View {
 
         return VStack(spacing: 0) {
 
-            // Folded away while the day is scrolled down (back for a task being carried, which may
-            // be dropped on another day), so the list has the room.
-            if perspective == .daily && (!dayFolded || dragCoordinator.isDragging || horizontalSizeClass == .regular) {
-                WeekHeaderStripView(
-                    selectedDate: Binding(
-                        get: { selectedDate },
-                        set: { newDate in
-                            let forward = calendar.startOfDay(for: newDate) >= calendar.startOfDay(for: selectedDate)
-                            dateTransitionForward = forward
-                            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
-                                selectedDate = newDate
-                            }
-                        }
-                    ),
-                    allTasks: allTasks,
-                    dragCoordinator: dragCoordinator,
-                    copiedDaySourceKey: $copiedDayTasksSourceKey,
-                    onOpenCatchUp: { showCatchUpSheet = true },
-                    onPasteDay: pasteCopiedDay
-                )
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-
             Group {
                 switch perspective {
                 case .daily:
@@ -760,7 +738,7 @@ struct RootShellView: View {
                             onAddTask: {
                                 editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
                             },
-                            onScrolledChange: { scrolled in setFolded(scrolled) },
+                            onChromeChange: { chrome in setChrome(chrome) },
                             scrollToTop: dayScrollToTop
                         )
                     }
@@ -768,6 +746,32 @@ struct RootShellView: View {
 
                 default:
                     EmptyView()
+                }
+            }
+            // Over the days, not above them: folding it away does not move what is being read.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                // Away while the day is scrolled down (back for a task being carried, which may be
+                // dropped on another day), so the list has the room.
+                if perspective == .daily && (!dayFolded || dragCoordinator.isDragging || horizontalSizeClass == .regular) {
+                    WeekHeaderStripView(
+                        selectedDate: Binding(
+                            get: { selectedDate },
+                            set: { newDate in
+                                let forward = calendar.startOfDay(for: newDate) >= calendar.startOfDay(for: selectedDate)
+                                dateTransitionForward = forward
+                                PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+                                    selectedDate = newDate
+                                }
+                            }
+                        ),
+                        allTasks: allTasks,
+                        dragCoordinator: dragCoordinator,
+                        copiedDaySourceKey: $copiedDayTasksSourceKey,
+                        onOpenCatchUp: { showCatchUpSheet = true },
+                        onPasteDay: pasteCopiedDay
+                    )
+                    .background(PlannerTheme.paperCanvas)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
         }
@@ -785,6 +789,29 @@ struct RootShellView: View {
         .toolbarTitleMenu { dateMenu }
         .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
         .toolbar { timelineToolbar(accent: accent) }
+        // Away while the day is scrolled down, for the most room; back as it is scrolled up.
+        .toolbarVisibility(dayBarHidden ? .hidden : .visible, for: .navigationBar)
+        // With the bar away, the list fades out under the clock and battery instead of running
+        // beneath them, as in Safari.
+        .overlay(alignment: .top) {
+            if dayBarHidden {
+                GeometryReader { proxy in
+                    LinearGradient(
+                        stops: [
+                            .init(color: PlannerTheme.paperCanvas, location: 0),
+                            .init(color: PlannerTheme.paperCanvas, location: 0.65),
+                            .init(color: PlannerTheme.paperCanvas.opacity(0), location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: proxy.safeAreaInsets.top + 18)
+                }
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
     }
 
     @ToolbarContentBuilder
@@ -803,7 +830,6 @@ struct RootShellView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
-                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { dayFolded = false }
                     dayScrollToTop += 1
                 } label: {
                     MiniDayDial(date: selectedDate, allTasks: allTasks)
@@ -893,10 +919,16 @@ struct RootShellView: View {
         return selectedDate.formatted(style)
     }
 
-    /// The day scrolled past its dial folds the week strip away, and back at the top opens it.
-    private func setFolded(_ folded: Bool) {
+    /// The day's bars follow its list (see ScrollChrome).
+    private func setChrome(_ chrome: ScrollChrome) {
         guard selectedTab == .timeline else { return }
-        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { dayFolded = folded }
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { dayChrome = chrome }
+    }
+
+    /// Today's bar is away while the day is scrolled down on a phone, but never while a task is
+    /// carried (its tabs and days are where it may be dropped).
+    private var dayBarHidden: Bool {
+        dayChrome == .hidden && horizontalSizeClass != .regular && !dragCoordinator.isDragging
     }
 
     /// The title's menu: another day, chosen on the calendar, or back to today.
