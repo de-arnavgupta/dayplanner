@@ -187,6 +187,20 @@ struct DayDialDayView: View {
                             )
                         }
                     } else if !blocks.isEmpty {
+                        // Two or more not done in their time: one Move for them all, above the list,
+                        // in place of a Move on every row. One alone keeps its Move on its row.
+                        let lates: [LateTask] = blocks.compactMap { block in
+                            guard !block.isBookendAnchor, let task = tasksByID[block.taskID],
+                                  case .missed = Self.state(of: block, relation: relation, nowSecond: nowSecond) else { return nil }
+                            return LateTask(task: task, dayKey: dayKey)
+                        }
+                        let movesTogether = lates.count > 1
+                        if movesTogether {
+                            Section {
+                                lateRow(lates, relation: relation)
+                            }
+                        }
+
                         ForEach(DayPart.allCases) { part in
                             let rows = blocks.filter { part.contains($0.startMinute) }
                             if !rows.isEmpty {
@@ -200,10 +214,10 @@ struct DayDialDayView: View {
                                                     stepRow(step)
                                                 }
                                             } label: {
-                                                row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond, overlap: overlaps[block.id], tasksByID: tasksByID)
+                                                row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond, overlap: overlaps[block.id], tasksByID: tasksByID, movesAlone: !movesTogether)
                                             }
                                         } else {
-                                            row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond, overlap: overlaps[block.id], tasksByID: tasksByID)
+                                            row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond, overlap: overlaps[block.id], tasksByID: tasksByID, movesAlone: !movesTogether)
                                         }
                                     }
                                 } header: {
@@ -605,7 +619,8 @@ struct DayDialDayView: View {
         relation: DayRelation,
         nowSecond: Int,
         overlap: Overlap? = nil,
-        tasksByID: [UUID: PlannerTask] = [:]
+        tasksByID: [UUID: PlannerTask] = [:],
+        movesAlone: Bool = true
     ) -> some View {
         let style = TaskColorStyle(token: block.colorToken)
         // The others it shares time with, by name: "Dinner", "Dinner and Call".
@@ -691,7 +706,7 @@ struct DayDialDayView: View {
                     .foregroundStyle(PlannerTheme.inkSecondary)
                 }
             } controls: {
-                if let late {
+                if let late, movesAlone {
                     LateMoveButton(late: late, allTasks: allTasks) { pickingLate = $0 }
                 }
 
@@ -827,6 +842,50 @@ struct DayDialDayView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(count) not done from earlier")
         .accessibilityHint("Opens Unfinished Tasks")
+    }
+
+    /// The tasks not done in their time, counted, with one Move for them all: each into its own
+    /// free time, so none lands on another, with one Undo. Each row's touch-and-hold menu still
+    /// moves one alone, a picked time included.
+    private func lateRow(_ lates: [LateTask], relation: DayRelation) -> some View {
+        let anyTimed = lates.contains { !$0.task.isAllDay && $0.task.startMinuteOfDay != nil }
+        let beforeEvening = relation == .today && DayKeyFormatter.minuteOfDay(from: .now) < LateMove.eveningMinute
+        return HStack(spacing: 12) {
+            Image(systemName: "clock.badge.exclamationmark")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(PlannerTheme.inkSecondary)
+                .frame(width: 30, height: 30)
+                .accessibilityHidden(true)
+            Text(relation == .today ? "\(lates.count) not done yet" : "\(lates.count) not done")
+                .font(.body)
+                .foregroundStyle(PlannerTheme.inkPrimary)
+            Spacer(minLength: 0)
+            Menu {
+                Button(relation == .today && anyTimed ? "Next Free Time" : "Today", systemImage: "clock") {
+                    TaskQuickActions.moveAll(lates, .nextFreeTime, among: allTasks, in: modelContext)
+                }
+                if anyTimed && beforeEvening {
+                    Button("This Evening", systemImage: "moon") {
+                        TaskQuickActions.moveAll(lates, .thisEvening, among: allTasks, in: modelContext)
+                    }
+                }
+                Button("Tomorrow", systemImage: "arrow.right") {
+                    TaskQuickActions.moveAll(lates, .tomorrow, among: allTasks, in: modelContext)
+                }
+                Button("Inbox", systemImage: "tray") {
+                    TaskQuickActions.moveAll(lates, .inbox, among: allTasks, in: modelContext)
+                }
+            } label: {
+                Text("Move All")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.plannerChipText)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .tint(Color.plannerAppTint)
+            .accessibilityLabel("Move all \(lates.count) not done")
+        }
     }
 
     private func linkRow(_ text: String, systemImage: String, hint: String, open: @escaping () -> Void) -> some View {
