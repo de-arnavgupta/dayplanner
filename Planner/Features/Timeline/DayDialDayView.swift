@@ -76,6 +76,36 @@ struct DayDialDayView: View {
             case .evening: minute >= 17 * 60
             }
         }
+
+        static func of(_ minute: Int) -> DayPart {
+            allCases.first { $0.contains(minute) } ?? .evening
+        }
+
+        var symbol: String {
+            switch self {
+            case .morning: "sunrise.fill"
+            case .afternoon: "sun.max.fill"
+            case .evening: "moon.stars.fill"
+            }
+        }
+
+        var tint: Color {
+            switch self {
+            case .morning: PlannerTheme.morningTint
+            case .afternoon: PlannerTheme.afternoonTint
+            case .evening: PlannerTheme.eveningTint
+            }
+        }
+
+        /// A card's background: the surface with a faint wash of the part's colour, so the
+        /// morning, afternoon and evening cards tell apart at a glance.
+        var cardBackground: Color {
+            switch self {
+            case .morning: PlannerTheme.morningCard
+            case .afternoon: PlannerTheme.afternoonCard
+            case .evening: PlannerTheme.eveningCard
+            }
+        }
     }
 
     /// The dial is as wide as the screen lets it be, up to 340 points. At that size a pill is 31
@@ -212,17 +242,33 @@ struct DayDialDayView: View {
                                             DisclosureGroup(isExpanded: stepsOpen(task.id)) {
                                                 ForEach(task.sortedSubtasks) { step in
                                                     stepRow(step)
+                                                        .listRowBackground(part.cardBackground)
                                                 }
                                             } label: {
                                                 row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond, overlap: overlaps[block.id], tasksByID: tasksByID, movesAlone: !movesTogether)
                                             }
+                                            // The group is the list's row here, so it carries the tint.
+                                            .listRowBackground(
+                                                Group {
+                                                    if block.id == flashedBlockID {
+                                                        TaskColorStyle(token: block.colorToken).badgeColor.opacity(0.2)
+                                                    } else {
+                                                        part.cardBackground
+                                                    }
+                                                }
+                                            )
                                         } else {
                                             row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond, overlap: overlaps[block.id], tasksByID: tasksByID, movesAlone: !movesTogether)
                                         }
                                     }
                                 } header: {
                                     HStack(alignment: .firstTextBaseline) {
-                                        Text(part.rawValue)
+                                        // In the part's colour, with its sun or moon, so the day
+                                        // scans by when.
+                                        Label(part.rawValue, systemImage: part.symbol)
+                                            .labelStyle(.titleAndIcon)
+                                            .fontWeight(.semibold)
+                                            .foregroundStyle(part.tint)
                                         Spacer(minLength: 8)
                                         if part == firstPart, earlierCount > 0, let onOpenUnfinished {
                                             earlierLink(earlierCount, open: onOpenUnfinished)
@@ -728,7 +774,15 @@ struct DayDialDayView: View {
             }
             .contentShape(Rectangle())
         }
-        .listRowBackground(block.id == flashedBlockID ? style.badgeColor.opacity(0.2) : nil)
+        .listRowBackground(
+            Group {
+                if block.id == flashedBlockID {
+                    style.badgeColor.opacity(0.2)
+                } else {
+                    DayPart.of(block.startMinute).cardBackground
+                }
+            }
+        )
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if canTick, let task {
                 Button {
