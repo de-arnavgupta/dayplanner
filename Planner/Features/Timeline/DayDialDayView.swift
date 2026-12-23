@@ -26,6 +26,10 @@ struct DayDialDayView: View {
     var onOpenEnergy: (() -> Void)? = nil
     /// Opens a new task on this day, from the invitation on a day with nothing planned.
     var onAddTask: (() -> Void)? = nil
+    /// Told when the list leaves its top and when it comes back, so the title can shrink.
+    var onScrolledChange: ((Bool) -> Void)? = nil
+    /// Raised to bring the list back to its top, where the dial is.
+    var scrollToTop = 0
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -46,6 +50,7 @@ struct DayDialDayView: View {
     @State private var pickingLate: LateTask?
 
     private var preferences: AppPreferences { .shared }
+    private static let topID = "dial"
     private var calendar: Calendar { .current }
 
     /// The list's sections, as Reminders names the parts of a day.
@@ -129,6 +134,7 @@ struct DayDialDayView: View {
                                 .padding(.vertical, 4)
                                 .listRowBackground(Color.clear)
                                 .listRowInsets(EdgeInsets())
+                                .id(Self.topID)
                         }
                     }
 
@@ -223,6 +229,13 @@ struct DayDialDayView: View {
                 .scrollContentBackground(.hidden)
                 .contentMargins(.top, 0, for: .scrollContent)
                 .contentMargins(.bottom, 96, for: .scrollContent)
+                .reportsScrolled(isCurrent: isCurrent, onScrolledChange)
+                .onChange(of: scrollToTop) {
+                    guard isCurrent else { return }
+                    withAnimation(reduceMotion ? nil : PlannerMotion.settle) {
+                        proxy.scrollTo(Self.topID, anchor: .top)
+                    }
+                }
                 .task(id: revealTaskID.wrappedValue) {
                     guard let id = revealTaskID.wrappedValue,
                           let block = blocks.first(where: { $0.taskID == id }) else { return }

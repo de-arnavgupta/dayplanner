@@ -15,6 +15,10 @@ struct WeekCirclesView: View {
     let onOpenOnToday: (Date) -> Void
     /// Add a task on the day.
     let onAdd: (Date) -> Void
+    /// Whether this is the week on screen, of those in the pager.
+    var isCurrent = true
+    /// Told when the grid leaves its top and when it comes back, so the title can shrink.
+    var onScrolledChange: ((Bool) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var width: CGFloat = 0
@@ -55,6 +59,7 @@ struct WeekCirclesView: View {
                 .padding(.horizontal, Self.margin)
                 .padding(.vertical, 8)
             }
+            .reportsScrolled(isCurrent: isCurrent, onScrolledChange)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
     }
