@@ -106,7 +106,7 @@ final class SpatialDragCoordinator {
     var dayChipFrames: [String: CGRect] = [:]
     /// The strip is on screen (Today is open), so its days are drop targets.
     var isDayStripShowing = false
-    /// Where the day dial is on screen, and how its circle is stretched as it rests, so a task
+    /// Where the day dial is on screen, and its face (one ring or two), so a task
     /// carried onto it (the +, or an Inbox task) lands at the time under the finger. Read only
     /// while a drag is aimed, so they change nothing on screen when set.
     @ObservationIgnored var dialFrame: CGRect = .zero

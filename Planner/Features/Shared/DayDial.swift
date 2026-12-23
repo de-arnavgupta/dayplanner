@@ -67,7 +67,9 @@ struct DayDialMove: Equatable {
     var startMinute: Int
 }
 
-/// The day as one thin line in a circle: 24 hours, midnight at the top, clockwise. A task takes
+/// The day as one thin line in a circle, midnight at the top, clockwise: 24 hours round one circle,
+/// or on the 12-hour face (`DialFace`) the morning round an outer ring and the afternoon and evening
+/// round an inner one. A task takes
 /// the place of its stretch of line as a pill. Pills are gray until their task happens and take
 /// its color as it does, which is also what shows where the day has got to: there is no marker
 /// for now.
@@ -76,13 +78,12 @@ struct DayDialMove: Equatable {
 /// end, its thickness and its color go from one value to the next on a spring, and a spring can be
 /// caught part of the way and sent somewhere else. Nothing here steps an animation by hand.
 ///
-/// The circle is not an honest clock (see `DayDialScale`). At rest, tasks are drawn large and long
-/// empty stretches are squeezed. While a pill is held, every other task shrinks where it is to a
-/// small circle and the line takes the room; when it is let go, the day is laid out again round
-/// where it landed. A bead on the line at every hour shows how the day has been stretched.
+/// The circle is a true clock, the same every day. A task too short to show its length is a circle
+/// on its own time. While a pill is held the others grow slimmer where they are, and the held pill
+/// follows the finger round, on the 12-hour face past noon onto the inner ring.
 ///
-/// Tasks that share time are on different lanes (see `DayDialLayout`): the line, just outside it
-/// and just inside it. Each is drawn at its own time.
+/// Tasks that share time, or whose circles would touch, are on different lanes (see
+/// `DayDialLayout`): the line, just outside it and just inside it. Each is drawn at its own time.
 struct DayDial<Center: View>: View {
     var pills: [DayDialPill]
     var wakeMinute: Int
@@ -503,9 +504,8 @@ struct DayDial<Center: View>: View {
                 .stroke(lineColor.opacity(isNight((stretch.from + stretch.to) / 2) ? 0.35 : 1), style: StrokeStyle(lineWidth: 3))
             }
 
-            // A bead at every hour. Where the day is squeezed they stand closer, and where it is
-            // stretched further apart: they are what says how the circle is to be read. One that
-            // would touch a pill is left out.
+            // A bead at every hour, larger every third, so the clock can be read without the
+            // numbers. One that would touch a pill is left out.
             if showsHours {
                 let onLine = pieces.filter { $0.lane == DayDialLayout.line && !$0.isHeld }
                 ForEach(0..<24, id: \.self) { hour in
@@ -660,8 +660,8 @@ struct DayDial<Center: View>: View {
         let length: Double
         /// Where the pill started before it was picked up.
         let original: Int
-        /// The moving layout, fixed for as long as the pill is held so that nothing shifts
-        /// under the finger.
+        /// The face's scale, so that minutes and angles are read the same way for as long as the
+        /// pill is held. On the 12-hour face it runs to 720 degrees: past 360 is the inner ring.
         let scale: DayDialScale
         /// Where the middle of the pill was when it was picked up, in degrees from the top.
         let origin: Double
@@ -730,11 +730,9 @@ struct DayDial<Center: View>: View {
                 return
             }
 
-            // Every other task shrinks where it is. The middle of this one keeps its angle, so
-            // the pill stays under the finger.
+            // Every other task grows slimmer where it is. The pill starts from its own middle.
             let middle = (item.start + item.end) / 2
-            let layout = self.layout(all)
-            let moving = layout.moving(from: layout.resting(), holding: item.id)
+            let moving = self.layout(all).resting()
             let origin = moving.angle(at: middle)
             let picked = Glide(
                 id: item.id,

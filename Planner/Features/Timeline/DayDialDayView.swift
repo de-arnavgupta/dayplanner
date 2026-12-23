@@ -441,7 +441,7 @@ struct DayDialDayView: View {
                 .minimumScaleFactor(0.7)
             }
         }
-        // Tell the drag coordinator where the dial is and how it is stretched, so a task carried
+        // Tell the drag coordinator where the dial is and its face, so a task carried
         // onto it lands at the time under the finger.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
             dialFrame = frame

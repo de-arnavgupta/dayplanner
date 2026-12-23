@@ -139,8 +139,7 @@ final class AppPreferences {
     private init() {
         self.hasCompletedOnboarding = defaults.bool(forKey: "hasCompletedOnboarding")
         self.defaultColorToken = defaults.string(forKey: "defaultColorToken") ?? TaskPaletteColor.appDefault.rawValue
-        self.dialFace = DialFace(rawValue: defaults.string(forKey: DialFace.storageKey) ?? "")
-            .flatMap { DialFace.choices.contains($0) ? $0 : nil } ?? .day24
+        self.dialFace = DialFace(rawValue: defaults.string(forKey: DialFace.storageKey) ?? "") ?? .day24
         // Off until switched on (MED-10.1).
         self.energyMonitorEnabled = defaults.object(forKey: "energyMonitorEnabled") as? Bool ?? false
         let storedTiring = defaults.integer(forKey: "tiringHoursLimit")

@@ -7,6 +7,9 @@ import WidgetKit
 struct WidgetDayDial<Center: View>: View {
     let snapshot: WidgetDaySnapshot
     let date: Date
+    /// The face chosen in the app. The 12-hour face has two rings, each with a lane on the side
+    /// away from the other.
+    var face: DialFace = .stored
     @ViewBuilder let center: () -> Center
 
     @Environment(\.colorScheme) private var colorScheme
@@ -15,8 +18,6 @@ struct WidgetDayDial<Center: View>: View {
     // Sized for a widget, where the dial is about half as wide as the app's: pills thicker for
     // their circle and symbols larger, so both still read. The layout gives a pill on the line at
     // least 16 degrees, which on this circle is 28 points, as long as the pill is thick.
-    // The 12-hour face has two rings, each with a lane on the side away from the other.
-    private let face = DialFace.stored
 
     private func radius(ring: Int, lane: Int) -> CGFloat {
         if face == .twelve {
