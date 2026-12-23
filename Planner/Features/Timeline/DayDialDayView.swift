@@ -460,11 +460,18 @@ struct DayDialDayView: View {
                         .minimumScaleFactor(0.7)
                     Group {
                         if let running {
+                            // What is under way, then until when, each on its own line: run
+                            // together, the time was left alone on the last line.
                             let until = DayKeyFormatter.formatTime(minuteOfDay: (running.startMinute + running.durationMinutes) % 1440)
-                            if underWay.count > 1 {
-                                Text("\(underWay.count) under way, until \(until)")
-                            } else {
-                                Text("Now: \(Text(running.title).fontWeight(.semibold).foregroundStyle(.primary)) until \(until)")
+                            VStack(spacing: 0) {
+                                if underWay.count > 1 {
+                                    Text("\(underWay.count) under way")
+                                } else {
+                                    Text("Now: \(Text(running.title).fontWeight(.semibold).foregroundStyle(.primary))")
+                                        .lineLimit(2)
+                                }
+                                Text("until \(until)")
+                                    .lineLimit(1)
                             }
                         } else if let next {
                             Text("Next: \(Text(next.title).fontWeight(.semibold).foregroundStyle(.primary)) at \(DayKeyFormatter.formatTime(minuteOfDay: next.startMinute))")
