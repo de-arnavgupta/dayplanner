@@ -60,6 +60,11 @@ struct RootShellView: View {
     /// The Inbox is choosing several: its own bar of actions takes the bottom, so the Now bar waits.
     @State private var isInboxSelecting = false
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: Date())
+    /// The day has been scrolled down past its dial: the week strip folds away and the small dial
+    /// is in the bar.
+    @State private var dayFolded = false
+    /// Raised to bring the day back to its top, where the dial is.
+    @State private var dayScrollToTop = 0
     @State private var dateTransitionForward: Bool = true
     /// Set while a sideways drag on the day turned out to be a task being moved.
     @State private var perspective: TimelinePerspective = .daily
@@ -512,7 +517,7 @@ struct RootShellView: View {
     /// The Week tab: seven small circles. Tapping a day zooms it open into its full page.
     private var weekWorkspace: some View {
         // The weeks lie side by side, and a swipe pages to the next as the days do on Today.
-        DatePager(position: weekPage, range: -520...520) { offset, _ in
+        DatePager(position: weekPage, range: -520...520) { offset, isCurrent in
             WeekCirclesView(
                 anchorDate: Self.weekDay(atPage: offset, from: selectedDate),
                 allTasks: allTasks,
@@ -525,7 +530,8 @@ struct RootShellView: View {
                 },
                 onAdd: { day in
                     editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
-                }
+                },
+                isCurrent: isCurrent
             )
         }
         .navigationDestination(for: WeekDayRoute.self) { route in
@@ -548,6 +554,12 @@ struct RootShellView: View {
             .navigationTransition(.zoom(sourceID: route.day, in: weekZoom))
         }
         .background(PlannerTheme.paperCanvas.ignoresSafeArea())
+        // The system's title, as on Today and Inbox: large, with the week's dates beneath.
+        .navigationTitle("Week")
+        .plannerSubtitle(weekRangeText)
+        // Always in the bar. A large title would have to shrink as the week is scrolled, and the
+        // bar cannot see a list inside the sideways pager: told by the list instead, the title
+        // growing and shrinking moved the list, which took that for scrolling, and so on.
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
         .toolbar { weekToolbar }
@@ -555,13 +567,6 @@ struct RootShellView: View {
 
     @ToolbarContentBuilder
     private var weekToolbar: some ToolbarContent {
-        // A title, so it sits on the bar with no glass capsule of its own.
-        if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .topBarLeading) { weekTitle }
-                .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .topBarLeading) { weekTitle }
-        }
         // Back to this week, when another is on screen: the same text action as on Today.
         if !Calendar.current.isDate(selectedDate, equalTo: Date(), toGranularity: .weekOfYear) {
             ToolbarItem(placement: .topBarTrailing) { todayButton }
@@ -586,22 +591,11 @@ struct RootShellView: View {
         .tint(TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable())
     }
 
-    /// "Week", with its dates beneath: the same two lines as Today's title, so the bar keeps its shape.
-    private var weekTitle: some View {
+    /// The dates of the week on screen, beneath its title.
+    private var weekRangeText: String {
         let days = WeekCirclesView.days(of: selectedDate, calendar: .current)
         let range = (days.first ?? selectedDate)..<(days.last ?? selectedDate)
-        return VStack(alignment: .leading, spacing: 0) {
-            Text("Week")
-                .font(.title3.weight(.bold))
-                .foregroundStyle(PlannerTheme.inkPrimary)
-            Text(range.formatted(.interval.day().month(.wide)))
-                .font(.caption)
-                .foregroundStyle(PlannerTheme.inkSecondary)
-        }
-        .lineLimit(1)
-        .fixedSize()
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        return range.formatted(.interval.day().month(.wide))
     }
 
     /// The ••• menu: the places visited now and then.
@@ -714,7 +708,9 @@ struct RootShellView: View {
 
         return VStack(spacing: 0) {
 
-            if perspective == .daily {
+            // Folded away while the day is scrolled down (back for a task being carried, which may
+            // be dropped on another day), so the list has the room.
+            if perspective == .daily && (!dayFolded || dragCoordinator.isDragging || horizontalSizeClass == .regular) {
                 WeekHeaderStripView(
                     selectedDate: Binding(
                         get: { selectedDate },
@@ -732,6 +728,7 @@ struct RootShellView: View {
                     onOpenCatchUp: { showCatchUpSheet = true },
                     onPasteDay: pasteCopiedDay
                 )
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             Group {
@@ -762,7 +759,9 @@ struct RootShellView: View {
                             onOpenEnergy: { showEnergySheet = true },
                             onAddTask: {
                                 editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
-                            }
+                            },
+                            onScrolledChange: { scrolled in setFolded(scrolled) },
+                            scrollToTop: dayScrollToTop
                         )
                     }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
@@ -777,27 +776,40 @@ struct RootShellView: View {
         // the list runs on under the bars.
         .clipShape(SidesOnlyClip())
         .background(PlannerTheme.paperCanvas.ignoresSafeArea())
-        // A real navigation bar: the system supplies Liquid Glass, 44pt targets and the
-        // scroll-edge effect instead of the old hand-built header row.
+        // The system's title, as on Week and Inbox: which day in words, large, with its date
+        // beneath. Its menu chooses another day.
+        .navigationTitle(dayTitle)
+        .plannerSubtitle(daySubtitle)
+        // Always in the bar, as the week's (see weekWorkspace).
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarTitleMenu { dateMenu }
         .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
         .toolbar { timelineToolbar(accent: accent) }
     }
 
     @ToolbarContentBuilder
     private func timelineToolbar(accent: Color) -> some ToolbarContent {
-        // Leading: the date title (opens the calendar). It is a title, so it shouldn't sit in a glass capsule.
-        if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .topBarLeading) { dateTitleButton(accent: accent) }
-                .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .topBarLeading) { dateTitleButton(accent: accent) }
-        }
-
         // Trailing: the text action stays apart from the symbol actions (HIG toolbar grouping).
         if !Calendar.current.isDateInToday(selectedDate) {
             ToolbarItem(placement: .topBarTrailing) { todayButton }
             // Today is a text action: its own capsule, apart from the symbol buttons.
+            if #available(iOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
+        }
+
+        // The day's dial, small, while the big one is scrolled out of sight: a tap brings it back.
+        if dayFolded, horizontalSizeClass != .regular {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { dayFolded = false }
+                    dayScrollToTop += 1
+                } label: {
+                    MiniDayDial(date: selectedDate, allTasks: allTasks)
+                }
+                .accessibilityLabel("Show the Dial")
+            }
             if #available(iOS 26.0, *) {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
@@ -881,48 +893,28 @@ struct RootShellView: View {
         return selectedDate.formatted(style)
     }
 
-    private func dateTitleButton(accent: Color) -> some View {
-        Button {
-            AudioHapticEngine.shared.playSelectionTick()
-            showMonthCalendarSheet = true
-        } label: {
-            HStack(spacing: 6) {
-                // The day view says which day in words, with its date beneath. Week and month
-                // say the month, with the year beside it in the quieter ink.
-                if perspective == .daily {
-                    // The title is swapped as the system swaps a changing title: the old one
-                    // blurs away as the new one sharpens in. With Reduce Motion, it fades.
-                    ZStack(alignment: .leading) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(dayTitle)
-                                .font(.title3.weight(.bold))
-                                .foregroundStyle(PlannerTheme.inkPrimary)
-                            Text(daySubtitle)
-                                .font(.caption)
-                                .foregroundStyle(PlannerTheme.inkSecondary)
-                        }
-                        .id(DayKeyFormatter.string(from: selectedDate))
-                        .transition(reduceMotion ? AnyTransition.opacity : AnyTransition(.blurReplace))
-                    }
-                    .lineLimit(1)
-                    // A toolbar title gets only the leftover width and would truncate to "…".
-                    .fixedSize()
-                } else {
-                    Text("\(Text(selectedDate.formatted(.dateTime.month(.wide))).foregroundStyle(PlannerTheme.inkPrimary)) \(Text(selectedDate.formatted(.dateTime.year())).foregroundStyle(PlannerTheme.inkSecondary))")
-                        .font(.title3.weight(.bold))
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(PlannerTheme.inkSecondary)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Choose date, currently \(selectedDate.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))")
+    /// The day scrolled past its dial folds the week strip away, and back at the top opens it.
+    private func setFolded(_ folded: Bool) {
+        guard selectedTab == .timeline else { return }
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { dayFolded = folded }
     }
 
+    /// The title's menu: another day, chosen on the calendar, or back to today.
+    @ViewBuilder
+    private var dateMenu: some View {
+        Button("Choose a Date", systemImage: "calendar") {
+            AudioHapticEngine.shared.playSelectionTick()
+            showMonthCalendarSheet = true
+        }
+        if !Calendar.current.isDateInToday(selectedDate) {
+            Button("Go to Today", systemImage: "arrow.uturn.backward") {
+                AudioHapticEngine.shared.playSelectionTick()
+                let today = Calendar.current.startOfDay(for: Date())
+                dateTransitionForward = today >= selectedDate
+                PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { selectedDate = today }
+            }
+        }
+    }
 
     /// "Moved to 08:00 · Undo" after a drop or delete, above the bar.
     @ViewBuilder

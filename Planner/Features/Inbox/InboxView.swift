@@ -139,7 +139,7 @@ struct InboxView: View {
             .searchable(text: $searchText, prompt: "Search Inbox")
             .navigationTitle(isSelecting && !chosen.isEmpty ? "\(chosen.count) Selected" : "Inbox")
             // Always a line, so the title never changes height under the search field.
-            .inboxSubtitle(waitingCount == 0 ? "None waiting" : "\(waitingCount) waiting")
+            .plannerSubtitle(waitingCount == 0 ? "None waiting" : "\(waitingCount) waiting")
             // While choosing several, the actions take the tab bar's place, as in Mail and Photos.
             .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
             .toolbar { toolbar(chosen) }
@@ -592,18 +592,5 @@ struct InboxView: View {
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
         let minute = FreeTime.start(length: task.durationMinutes, on: tomorrow, among: everything, ignoring: task.id)
         return calendar.date(byAdding: .minute, value: minute, to: tomorrow) ?? tomorrow
-    }
-}
-
-private extension View {
-    /// "3 waiting" beneath the title, where the system puts a subtitle (MIN-8.6). Not on iOS 18,
-    /// where Today's last line still gives the count.
-    @ViewBuilder
-    func inboxSubtitle(_ text: String) -> some View {
-        if #available(iOS 26.0, *) {
-            navigationSubtitle(text)
-        } else {
-            self
-        }
     }
 }

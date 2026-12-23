@@ -169,14 +169,6 @@ struct TaskEditorSheet: View {
         // face, day, time and length) sits above it, and the rest of the task is just below.
         .presentationDetents([.large])
         .interactiveDismissDisabled(hasUnsavedChanges)
-        .confirmationDialog(
-            "Discard your changes?",
-            isPresented: $showDiscardConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Discard Changes", role: .destructive) { dismiss() }
-            Button("Keep Editing", role: .cancel) {}
-        }
         .sheet(isPresented: $showIconPicker) {
             IconPickerSheet(
                 selectedSymbol: Binding(
@@ -259,7 +251,7 @@ struct TaskEditorSheet: View {
         .scrollDismissesKeyboard(.interactively)
         .scrollBounceBehavior(.basedOnSize)
         .background(PlannerTheme.paperCanvas)
-        .stageBottomBar {
+        .sheetFooterBar {
             Button(action: goToWhen) {
                 Text("Next")
                     .frame(maxWidth: .infinity)
@@ -746,7 +738,7 @@ struct TaskEditorSheet: View {
         .background(PlannerTheme.paperCanvas)
         .animation(reduceMotion ? nil : PlannerMotion.quick, value: scheduleMode)
         .animation(reduceMotion ? nil : PlannerMotion.quick, value: startMinute)
-        .stageBottomBar {
+        .sheetFooterBar {
             if isNew {
                 Button {
                     path = [.when, .details]
@@ -1138,10 +1130,22 @@ struct TaskEditorSheet: View {
     private func editorToolbar(isRoot: Bool) -> some ToolbarContent {
         if isRoot {
             ToolbarItem(placement: .cancellationAction) {
-                if #available(iOS 26.0, *) {
-                    Button("Close", systemImage: "xmark", role: .close, action: close)
-                } else {
-                    Button("Cancel", action: close)
+                Group {
+                    if #available(iOS 26.0, *) {
+                        Button("Close", systemImage: "xmark", role: .close, action: close)
+                    } else {
+                        Button("Cancel", action: close)
+                    }
+                }
+                // Asked from the ✕ itself, so the question comes out of the button that raised it
+                // (as Mail does) rather than over the middle of the sheet and its Next button.
+                .confirmationDialog(
+                    "Discard your changes?",
+                    isPresented: $showDiscardConfirmation,
+                    titleVisibility: .visible
+                ) {
+                    Button("Discard Changes", role: .destructive) { dismiss() }
+                    Button("Keep Editing", role: .cancel) {}
                 }
             }
         }
@@ -1599,22 +1603,6 @@ private struct ChoiceCapsule: View {
             button.buttonStyle(.borderedProminent)
         } else {
             button.buttonStyle(.bordered).tint(.primary)
-        }
-    }
-}
-
-private extension View {
-    /// The button at the foot of a stage (Next, More Details). On iOS 26 it sits in the system's
-    /// own bar, which fades what scrolls beneath it; before that, on the sheet's paper, so words
-    /// passing under it at large text sizes never show through the button.
-    @ViewBuilder
-    func stageBottomBar<Bar: View>(@ViewBuilder _ bar: @escaping () -> Bar) -> some View {
-        if #available(iOS 26.0, *) {
-            safeAreaBar(edge: .bottom, content: bar)
-        } else {
-            safeAreaInset(edge: .bottom) {
-                bar().background(PlannerTheme.paperCanvas)
-            }
         }
     }
 }
