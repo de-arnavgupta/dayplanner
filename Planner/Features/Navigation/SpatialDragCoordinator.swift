@@ -106,7 +106,7 @@ final class SpatialDragCoordinator {
     var dayChipFrames: [String: CGRect] = [:]
     /// The strip is on screen (Today is open), so its days are drop targets.
     var isDayStripShowing = false
-    /// Where the day dial is on screen, and how its circle is stretched as it rests, so a task
+    /// Where the day dial is on screen, and its face (one ring or two), so a task
     /// carried onto it (the +, or an Inbox task) lands at the time under the finger. Read only
     /// while a drag is aimed, so they change nothing on screen when set.
     @ObservationIgnored var dialFrame: CGRect = .zero
@@ -493,7 +493,9 @@ final class SpatialDragCoordinator {
             var degrees = atan2(dx, -dy) * 180 / .pi
             if degrees < 0 { degrees += 360 }
             let length = Double(max(1, draggedTaskDurationMinutes ?? 15))
-            let middle = dialScale.minute(at: degrees)
+            // On a 12-hour face, nearer the middle is the inner ring: noon to midnight.
+            let share = Double(hypot(dx, dy) / max(dialFrame.width / 2, 1))
+            let middle = dialScale.minute(atDegrees: degrees, distanceShare: share)
             let start = Self.dropMinute(rawMinute: Int((middle - length / 2).rounded()), originalStartMinute: nil)
             let snapped = max(0, min(1440 - Int(length), start))
             if lastSnappedMinute != snapped {

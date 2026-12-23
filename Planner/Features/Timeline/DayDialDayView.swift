@@ -330,7 +330,7 @@ struct DayDialDayView: View {
         // Something carried onto the dial from outside it (the +, or a task from the Inbox).
         let restingScale = DayDialLayout(tasks: pills.map {
             DayDialLayout.Task(id: $0.id, start: Double($0.startMinute), end: Double(max($0.endMinute, $0.startMinute + 1)))
-        }).resting()
+        }, face: AppPreferences.shared.dialFace).resting()
         let carried = carriedThing()
         let arrival = dragCoordinator.isDragging
             ? dragCoordinator.dialDropMinute.map {
@@ -441,7 +441,7 @@ struct DayDialDayView: View {
                 .minimumScaleFactor(0.7)
             }
         }
-        // Tell the drag coordinator where the dial is and how it is stretched, so a task carried
+        // Tell the drag coordinator where the dial is and its face, so a task carried
         // onto it lands at the time under the finger.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
             dialFrame = frame
@@ -465,7 +465,9 @@ struct DayDialDayView: View {
             if dragCoordinator.dialOwner == dayKey { dragCoordinator.dialFrame = .zero }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("The day on a 24-hour circle")
+        .accessibilityLabel(AppPreferences.shared.dialFace == .twelve
+            ? "The day on a 12-hour clock face, morning outside, afternoon and evening inside"
+            : "The day on a 24-hour circle")
         .accessibilityValue(
             tasks.isEmpty
                 ? "Nothing planned"

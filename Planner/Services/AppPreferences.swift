@@ -28,6 +28,13 @@ final class AppPreferences {
     /// settings (Bold Text, Larger Text) are the way to change it.
     let fontStyle: AppFontStyle = .rounded
 
+    /// How the day is laid round the dial: 24 hours on one circle, or a 12-hour clock face with
+    /// morning on the outer ring and afternoon and evening on the inner one. The widget reads it
+    /// from the shared store too.
+    var dialFace: DialFace {
+        didSet { defaults.set(dialFace.rawValue, forKey: DialFace.storageKey) }
+    }
+
     /// The app colour: buttons, today, the + and selection. Tasks take their category's colour.
     var defaultColorToken: String {
         didSet { defaults.set(defaultColorToken, forKey: "defaultColorToken") }
@@ -132,6 +139,7 @@ final class AppPreferences {
     private init() {
         self.hasCompletedOnboarding = defaults.bool(forKey: "hasCompletedOnboarding")
         self.defaultColorToken = defaults.string(forKey: "defaultColorToken") ?? TaskPaletteColor.appDefault.rawValue
+        self.dialFace = DialFace(rawValue: defaults.string(forKey: DialFace.storageKey) ?? "") ?? .day24
         // Off until switched on (MED-10.1).
         self.energyMonitorEnabled = defaults.object(forKey: "energyMonitorEnabled") as? Bool ?? false
         let storedTiring = defaults.integer(forKey: "tiringHoursLimit")
