@@ -60,9 +60,9 @@ struct RootShellView: View {
     /// The Inbox is choosing several: its own bar of actions takes the bottom, so the Now bar waits.
     @State private var isInboxSelecting = false
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: Date())
-    /// The day's list, or the week's grid, has been scrolled down: their titles shrink into the bar.
-    @State private var dayScrolled = false
-    @State private var weekScrolled = false
+    /// The day has been scrolled down past its dial: the week strip folds away and the small dial
+    /// is in the bar.
+    @State private var dayFolded = false
     /// Raised to bring the day back to its top, where the dial is.
     @State private var dayScrollToTop = 0
     @State private var dateTransitionForward: Bool = true
@@ -531,8 +531,7 @@ struct RootShellView: View {
                 onAdd: { day in
                     editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
                 },
-                isCurrent: isCurrent,
-                onScrolledChange: { scrolled in setScrolled(scrolled, week: true) }
+                isCurrent: isCurrent
             )
         }
         .navigationDestination(for: WeekDayRoute.self) { route in
@@ -558,7 +557,10 @@ struct RootShellView: View {
         // The system's title, as on Today and Inbox: large, with the week's dates beneath.
         .navigationTitle("Week")
         .plannerSubtitle(weekRangeText)
-        .navigationBarTitleDisplayMode(weekScrolled ? .inline : .large)
+        // Always in the bar. A large title would have to shrink as the week is scrolled, and the
+        // bar cannot see a list inside the sideways pager: told by the list instead, the title
+        // growing and shrinking moved the list, which took that for scrolling, and so on.
+        .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
         .toolbar { weekToolbar }
     }
@@ -708,7 +710,7 @@ struct RootShellView: View {
 
             // Folded away while the day is scrolled down (back for a task being carried, which may
             // be dropped on another day), so the list has the room.
-            if perspective == .daily && (!dayScrolled || dragCoordinator.isDragging || horizontalSizeClass == .regular) {
+            if perspective == .daily && (!dayFolded || dragCoordinator.isDragging || horizontalSizeClass == .regular) {
                 WeekHeaderStripView(
                     selectedDate: Binding(
                         get: { selectedDate },
@@ -758,7 +760,7 @@ struct RootShellView: View {
                             onAddTask: {
                                 editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
                             },
-                            onScrolledChange: { scrolled in setScrolled(scrolled, week: false) },
+                            onScrolledChange: { scrolled in setFolded(scrolled) },
                             scrollToTop: dayScrollToTop
                         )
                     }
@@ -778,7 +780,8 @@ struct RootShellView: View {
         // beneath. Its menu chooses another day.
         .navigationTitle(dayTitle)
         .plannerSubtitle(daySubtitle)
-        .navigationBarTitleDisplayMode(dayScrolled ? .inline : .large)
+        // Always in the bar, as the week's (see weekWorkspace).
+        .navigationBarTitleDisplayMode(.inline)
         .toolbarTitleMenu { dateMenu }
         .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
         .toolbar { timelineToolbar(accent: accent) }
@@ -796,12 +799,11 @@ struct RootShellView: View {
         }
 
         // The day's dial, small, while the big one is scrolled out of sight: a tap brings it back.
-        if dayScrolled, horizontalSizeClass != .regular {
+        if dayFolded, horizontalSizeClass != .regular {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
-                    // The title opens first, so the bar grows as the list comes back to its top.
-                    setScrolled(false, week: false)
+                    PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { dayFolded = false }
                     dayScrollToTop += 1
                 } label: {
                     MiniDayDial(date: selectedDate, allTasks: allTasks)
@@ -891,12 +893,10 @@ struct RootShellView: View {
         return selectedDate.formatted(style)
     }
 
-    /// A list scrolled down shrinks its screen's large title into the bar, as a list the bar can
-    /// see does by itself.
-    private func setScrolled(_ scrolled: Bool, week: Bool) {
-        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
-            if week { weekScrolled = scrolled } else { dayScrolled = scrolled }
-        }
+    /// The day scrolled past its dial folds the week strip away, and back at the top opens it.
+    private func setFolded(_ folded: Bool) {
+        guard selectedTab == .timeline else { return }
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { dayFolded = folded }
     }
 
     /// The title's menu: another day, chosen on the calendar, or back to today.

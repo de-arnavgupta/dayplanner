@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// The day's dial, small enough for the navigation bar: shown there while the day is scrolled
-/// down and the big dial is out of sight, so the shape of the day and the hand for now stay in
-/// view. At this size symbols cannot be read, so it is drawn plainly: the line, each task as a
-/// short thick stroke on it (gray while ahead, its color once under way or done, as on the big
-/// dial), and the hand.
+/// A day's dial, small: in the navigation bar while the day is scrolled down and the big dial is
+/// out of sight, and beside each day of the week. At this size symbols cannot be read, so it is
+/// drawn plainly: the line, each task as a short thick stroke on it (gray while ahead, its color
+/// once under way or done, as on the big dial), and on today the hand.
 struct MiniDayDial: View {
     let date: Date
     let allTasks: [PlannerTask]
@@ -33,6 +32,8 @@ struct MiniDayDial: View {
             let line = Color(.systemGray)
 
             Canvas { context, size in
+                // Drawn for 28 points and grown in step, the strokes a little less than the size.
+                let unit = min(1.6, size.width / 28)
                 let middle = CGPoint(x: size.width / 2, y: size.height / 2)
                 let scale = DayDialScale.clock(face)
                 // One ring, or for the 12-hour face the morning outside and the rest inside.
@@ -46,7 +47,7 @@ struct MiniDayDial: View {
                     }
                 }
                 for ring in 0..<face.turns {
-                    context.stroke(arc(0, 360, ring: ring), with: .color(line.opacity(0.55)), lineWidth: 1.5)
+                    context.stroke(arc(0, 360, ring: ring), with: .color(line.opacity(0.55)), lineWidth: 1.5 * unit)
                 }
                 for mark in marks {
                     // At least a dot's worth, so a short task still shows.
@@ -56,7 +57,7 @@ struct MiniDayDial: View {
                     from -= Double(ring) * 360
                     to = min(to - Double(ring) * 360, 360)
                     context.stroke(arc(from, to, ring: ring), with: .color(mark.color),
-                                   style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                                   style: StrokeStyle(lineWidth: 4 * unit, lineCap: .round))
                 }
                 if let now {
                     let ring = face.ring(ofMinute: now)
@@ -66,8 +67,9 @@ struct MiniDayDial: View {
                     var hand = Path()
                     hand.move(to: middle)
                     hand.addLine(to: tip)
-                    context.stroke(hand, with: .color(accent), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                    context.fill(Path(ellipseIn: CGRect(x: middle.x - 1.6, y: middle.y - 1.6, width: 3.2, height: 3.2)),
+                    context.stroke(hand, with: .color(accent), style: StrokeStyle(lineWidth: 1.6 * unit, lineCap: .round))
+                    let dot = 1.6 * unit
+                    context.fill(Path(ellipseIn: CGRect(x: middle.x - dot, y: middle.y - dot, width: dot * 2, height: dot * 2)),
                                  with: .color(accent))
                 }
             }

@@ -26,7 +26,7 @@ struct DayDialDayView: View {
     var onOpenEnergy: (() -> Void)? = nil
     /// Opens a new task on this day, from the invitation on a day with nothing planned.
     var onAddTask: (() -> Void)? = nil
-    /// Told when the list leaves its top and when it comes back, so the title can shrink.
+    /// Told when the list is scrolled past the dial and when it comes back, so the week strip can fold.
     var onScrolledChange: ((Bool) -> Void)? = nil
     /// Raised to bring the list back to its top, where the dial is.
     var scrollToTop = 0
@@ -242,18 +242,23 @@ struct DayDialDayView: View {
                 .scrollContentBackground(.hidden)
                 .contentMargins(.top, 0, for: .scrollContent)
                 .contentMargins(.bottom, 96, for: .scrollContent)
-                .reportsScrolled { scrolled in
-                    withAnimation(reduceMotion ? nil : PlannerMotion.quick) { listScrolled = scrolled }
+                // On a phone the week strip and the All-day row fold away; nothing does on an iPad.
+                .reportsScrolled(
+                    Binding(get: { listScrolled }, set: { scrolled in
+                        withAnimation(reduceMotion ? nil : PlannerMotion.quick) { listScrolled = scrolled }
+                    }),
+                    room: isWide ? 0 : 280
+                )
+                .onChange(of: listScrolled) { _, scrolled in
                     if isCurrent { onScrolledChange?(scrolled) }
                 }
+                // A day swiped to says where its own list is.
                 .onChange(of: isCurrent) { _, current in
                     if current { onScrolledChange?(listScrolled) }
                 }
                 .onChange(of: scrollToTop) {
                     guard isCurrent else { return }
-                    withAnimation(reduceMotion ? nil : PlannerMotion.settle) {
-                        proxy.scrollTo(Self.topID, anchor: .top)
-                    }
+                    goToTop(proxy)
                 }
                 .task(id: revealTaskID.wrappedValue) {
                     guard let id = revealTaskID.wrappedValue,
@@ -925,6 +930,13 @@ struct DayDialDayView: View {
     }
 
     // MARK: Actions
+
+    /// "Show the Dial": back to the top; the list, once there, opens the strip and All-day row.
+    private func goToTop(_ proxy: ScrollViewProxy) {
+        withAnimation(reduceMotion ? nil : PlannerMotion.settle) {
+            proxy.scrollTo(Self.topID, anchor: .top)
+        }
+    }
 
     private func toggleCompleted(_ task: PlannerTask, on dayKey: String) {
         PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {

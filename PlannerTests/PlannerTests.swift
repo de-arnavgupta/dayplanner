@@ -680,16 +680,20 @@ struct PlannerDomainTests {
         #expect(!coordinator.isHoveringInboxTab)
     }
 
-    @Test("A week day's caption says how many tasks, how many are done, and the all-day ones")
+    @Test("A week day's caption counts its tasks, all-day ones too, and how many are done")
     func weekDayCaption() {
-        func day(_ tasks: Int, _ done: Int, _ allDay: Int) -> WeekCirclesView.DaySummary {
-            .init(day: .now, pills: [], window: (420, 1380), tasks: tasks, done: done, allDay: allDay)
+        func day(_ tasks: Int, _ done: Int) -> WeekCirclesView.DaySummary {
+            .init(day: .now, entries: (0..<tasks).map {
+                .init(id: UUID(), title: "Task", symbol: "checklist", colorToken: "blue", isDone: $0 < done)
+            })
         }
-        #expect(WeekCirclesView.caption(day(0, 0, 0)) == "Nothing planned")
-        #expect(WeekCirclesView.caption(day(1, 0, 0)) == "1 task")
-        #expect(WeekCirclesView.caption(day(5, 0, 1)) == "5 tasks, 1 all-day")
-        #expect(WeekCirclesView.caption(day(5, 3, 0)) == "3 of 5 done")
-        #expect(WeekCirclesView.caption(day(0, 0, 2)) == "2 all-day")
+        #expect(WeekCirclesView.caption(day(0, 0)) == "Nothing planned")
+        #expect(WeekCirclesView.caption(day(1, 0)) == "1 task")
+        #expect(WeekCirclesView.caption(day(5, 0)) == "5 tasks")
+        #expect(WeekCirclesView.caption(day(5, 3)) == "3 of 5 done")
+        #expect(WeekCirclesView.weekTotal([day(0, 0), day(0, 0)]) == "Nothing planned this week")
+        #expect(WeekCirclesView.weekTotal([day(1, 0)]) == "1 task this week, 0 done")
+        #expect(WeekCirclesView.weekTotal([day(5, 3), day(4, 1)]) == "9 tasks this week, 4 done")
     }
 
     @Test("A calendar event on the circle is drawn like a task: done when ticked, missed if its time passed unticked")
