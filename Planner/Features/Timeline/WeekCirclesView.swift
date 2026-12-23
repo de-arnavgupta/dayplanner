@@ -27,15 +27,33 @@ struct WeekCirclesView: View {
         TimelineView(.everyMinute) { _ in
             let summaries = days.map(summary(of:))
 
+            // The weekdays in one card and the weekend in its own, tinted and headed, so it stands
+            // apart. Runs of days, in the week's order: where a week starts on Sunday, that
+            // Sunday and the Saturday at the end each make a weekend card.
+            let runs = Self.runs(summaries, calendar: calendar)
             List {
-                Section {
-                    ForEach(summaries) { day in
-                        row(day)
+                ForEach(runs.indices, id: \.self) { index in
+                    let run = runs[index]
+                    let isLast = index == runs.count - 1
+                    Section {
+                        ForEach(run.days) { day in
+                            row(day, weekend: run.isWeekend)
+                                .listRowBackground(run.isWeekend ? PlannerTheme.weekendCard : PlannerTheme.elevatedSurface)
+                        }
+                    } header: {
+                        if run.isWeekend {
+                            Label("Weekend", systemImage: "beach.umbrella.fill")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(PlannerTheme.weekendTint)
+                        }
+                    } footer: {
+                        if isLast {
+                            Text(Self.weekTotal(summaries))
+                        }
                     }
-                } footer: {
-                    Text(Self.weekTotal(summaries))
                 }
             }
+            .listSectionSpacing(.compact)
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .contentMargins(.top, 4, for: .scrollContent)
@@ -81,7 +99,26 @@ struct WeekCirclesView: View {
         return DaySummary(day: day, entries: entries)
     }
 
-    private func row(_ day: DaySummary) -> some View {
+    /// Days in a row that are all weekdays, or all weekend.
+    struct Run {
+        let isWeekend: Bool
+        var days: [DaySummary]
+    }
+
+    static func runs(_ days: [DaySummary], calendar: Calendar) -> [Run] {
+        var runs: [Run] = []
+        for day in days {
+            let weekend = calendar.isDateInWeekend(day.day)
+            if let last = runs.indices.last, runs[last].isWeekend == weekend {
+                runs[last].days.append(day)
+            } else {
+                runs.append(Run(isWeekend: weekend, days: [day]))
+            }
+        }
+        return runs
+    }
+
+    private func row(_ day: DaySummary, weekend: Bool = false) -> some View {
         let isToday = calendar.isDateInToday(day.day)
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable()
 
@@ -94,7 +131,7 @@ struct WeekCirclesView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(day.day.formatted(.dateTime.weekday(.wide)))
                             .font(.headline)
-                            .foregroundStyle(isToday ? accent : PlannerTheme.inkPrimary)
+                            .foregroundStyle(isToday ? accent : weekend ? PlannerTheme.weekendTint : PlannerTheme.inkPrimary)
                             .fixedSize()
                         Text(day.day.formatted(.dateTime.day().month(.abbreviated)))
                             .font(.subheadline)

@@ -89,7 +89,8 @@ struct WeekHeaderStripView: View {
                     VStack(spacing: 5) {
                         Text(day.formatted(.dateTime.weekday(.abbreviated)))
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(isToday ? accent.readable() : PlannerTheme.inkSecondary)
+                            // The weekend's names in its colour, as in the week view.
+                            .foregroundStyle(isToday ? accent.readable() : Calendar.current.isDateInWeekend(day) ? PlannerTheme.weekendTint : PlannerTheme.inkSecondary)
 
                         // The date inside a small dial of its day. The day on screen has a
                         // filled disc; today's number is bold and in the app's color.
