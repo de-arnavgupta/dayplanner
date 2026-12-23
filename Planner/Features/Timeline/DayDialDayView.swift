@@ -105,8 +105,9 @@ struct DayDialDayView: View {
                 menuItems: { moveMenu($0, dayKey: dayKey) }
             )
 
-            // One clock for the day: twice a minute is often enough for color to keep pace.
-            TimelineView(.periodic(from: .now, by: 30)) { context in
+            // One clock for the day, on the minute: the time in the dial's middle and its hand change
+            // as the phone's clock does, and color keeps pace with them.
+            TimelineView(.everyMinute) { context in
                 let relation = TimelineLayoutEngine.dayRelation(for: date, relativeTo: context.date, calendar: calendar)
                 let nowSecond = DayKeyFormatter.secondOfDay(from: context.date, calendar: calendar)
 
@@ -115,13 +116,6 @@ struct DayDialDayView: View {
                     dial(blocks, tasksByID: tasksByID, window: window, relation: relation, nowSecond: nowSecond)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 36)
-                        .overlay(alignment: .topTrailing) {
-                            if relation == .today {
-                                DayClock()
-                                    .fixedSize()
-                                    .padding(.trailing, 20)
-                            }
-                        }
                         .padding(.leading, 12)
                         .frame(width: wideColumnWidth)
                 }
@@ -133,15 +127,6 @@ struct DayDialDayView: View {
                             dial(blocks, tasksByID: tasksByID, window: window, relation: relation, nowSecond: nowSecond)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 4)
-                                // The time now sits in the corner the circle leaves empty, on today
-                                // only: it belongs to the dial, and takes no row of its own.
-                                .overlay(alignment: .topTrailing) {
-                                    if relation == .today {
-                                        DayClock()
-                                            .fixedSize()
-                                            .padding(.trailing, 8)
-                                    }
-                                }
                                 .listRowBackground(Color.clear)
                                 .listRowInsets(EdgeInsets())
                         }
@@ -369,7 +354,8 @@ struct DayDialDayView: View {
             },
             onHold: { isHolding = $0 },
             arriving: arrival,
-            onCarry: { carry in carryOffDial(carry, tasksByID: tasksByID) }
+            onCarry: { carry in carryOffDial(carry, tasksByID: tasksByID) },
+            now: relation == .today ? Double(nowSecond) / 60 : nil
         ) { move in
             let moving = move.flatMap { move in blocks.first { $0.taskID.uuidString == move.id } }
             let done = tasks.filter(\.isCompleted).count
@@ -377,6 +363,37 @@ struct DayDialDayView: View {
             let session = FocusSessionStore.shared.session.flatMap { $0.dayKey == dayKey ? $0 : nil }
             let focusing = session.flatMap { session in blocks.first { $0.taskID == session.taskID } }
 
+            if relation == .today, arrival == nil, moving == nil, focusing == nil {
+                // Today, at rest: the time the hand points at, and in one line what is under way
+                // or what comes next.
+                VStack(spacing: 3) {
+                    Text(DayKeyFormatter.formatTime(minuteOfDay: nowMinute))
+                        .font(.system(.title, design: .rounded, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Group {
+                        if let running {
+                            let until = DayKeyFormatter.formatTime(minuteOfDay: (running.startMinute + running.durationMinutes) % 1440)
+                            if underWay.count > 1 {
+                                Text("\(underWay.count) under way, until \(until)")
+                            } else {
+                                Text("Now: \(Text(running.title).fontWeight(.semibold).foregroundStyle(.primary)) until \(until)")
+                            }
+                        } else if let next {
+                            Text("Next: \(Text(next.title).fontWeight(.semibold).foregroundStyle(.primary)) at \(DayKeyFormatter.formatTime(minuteOfDay: next.startMinute))")
+                        } else {
+                            Text(tasks.isEmpty ? "Nothing planned" : "\(done) of \(tasks.count) done")
+                        }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(PlannerTheme.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.8)
+                }
+            } else {
             VStack(spacing: 2) {
                 Group {
                     if arrival != nil {
@@ -440,6 +457,7 @@ struct DayDialDayView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             }
+            }
         }
         // Tell the drag coordinator where the dial is and its face, so a task carried
         // onto it lands at the time under the finger.
@@ -469,9 +487,10 @@ struct DayDialDayView: View {
             ? "The day on a 12-hour clock face, morning outside, afternoon and evening inside"
             : "The day on a 24-hour circle")
         .accessibilityValue(
-            tasks.isEmpty
+            (relation == .today ? "It is \(DayKeyFormatter.formatTime(minuteOfDay: nowMinute)). " : "")
+            + (tasks.isEmpty
                 ? "Nothing planned"
-                : "\(tasks.count) tasks, \(tasks.filter(\.isCompleted).count) done. The tasks are listed below."
+                : "\(tasks.count) tasks, \(tasks.filter(\.isCompleted).count) done. The tasks are listed below.")
         )
     }
 

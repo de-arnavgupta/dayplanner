@@ -102,6 +102,8 @@ struct DayDial<Center: View>: View {
     /// Told when a glided pill is carried out past the circle, and of every move after that. Without
     /// it, a pill stays on the dial however far the finger goes.
     var onCarry: ((DayDialCarry) -> Void)?
+    /// The minute of the day it is now, on today only: a hand points at it from the middle.
+    var now: Double?
     /// The face it is drawn with: the one chosen in Settings, unless it is given one.
     private let faceOverride: DialFace?
     private let center: (DayDialMove?) -> Center
@@ -119,6 +121,7 @@ struct DayDial<Center: View>: View {
         onHold: ((Bool) -> Void)? = nil,
         arriving: DayDialArrival? = nil,
         onCarry: ((DayDialCarry) -> Void)? = nil,
+        now: Double? = nil,
         face: DialFace? = nil,
         @ViewBuilder center: @escaping (DayDialMove?) -> Center
     ) {
@@ -132,6 +135,7 @@ struct DayDial<Center: View>: View {
         self.onHold = onHold
         self.arriving = arriving
         self.onCarry = onCarry
+        self.now = now
         self.faceOverride = face
         self.center = center
     }
@@ -204,6 +208,12 @@ struct DayDial<Center: View>: View {
             Group {
                 line(pieces, on: dayScale)
 
+                // The time now: a hand from the middle to the line, as on a clock. It runs beneath
+                // the pills, so a task under way takes the hand into itself and keeps its symbol.
+                if let now {
+                    hand(at: now, on: dayScale)
+                }
+
                 // Where the held task would land: the stretch of line it would take, at its true
                 // length. The pill itself is only a handle.
                 if let glide, let held = pieces.first(where: \.isHeld) {
@@ -232,7 +242,7 @@ struct DayDial<Center: View>: View {
                 }
 
                 if showsHours, face == .twelve {
-                    ForEach(clockHours(clearOf: pieces), id: \.self) { hour in
+                    ForEach(clockHours(clearOf: pieces).filter { !handCovers(degrees: Double($0) * 30, on: dayScale) }, id: \.self) { hour in
                         Text(hour == 0 ? "12" : String(hour))
                             .font(.caption2)
                             .monospacedDigit()
@@ -242,7 +252,7 @@ struct DayDial<Center: View>: View {
                             .transition(.opacity)
                     }
                 } else if showsHours {
-                    ForEach(hours(on: dayScale, clearOf: pieces), id: \.self) { hour in
+                    ForEach(hours(on: dayScale, clearOf: pieces).filter { !handCovers(degrees: dayScale.angle(at: Double($0 * 60)), on: dayScale) }, id: \.self) { hour in
                         Text(Self.hourLabel(hour))
                             .font(.caption2)
                             .monospacedDigit()
@@ -460,6 +470,49 @@ struct DayDial<Center: View>: View {
     }
 
     // MARK: Drawing
+
+    /// Where the middle's words end and the hand begins, in design points from the middle.
+    private var handInnerRadius: CGFloat { face == .twelve ? 44 : 58 }
+
+    /// Whether the hand passes over an hour number at `degrees` on the outer ring's turn.
+    private func handCovers(degrees: Double, on dayScale: DayDialScale) -> Bool {
+        guard let now else { return false }
+        let ring = face.ring(ofMinute: now)
+        // On a 12-hour face the numbers sit inside the inner ring, which every hand crosses.
+        let at = dayScale.angle(at: now) - Double(ring) * 360
+        let apart = abs(at - degrees).truncatingRemainder(dividingBy: 360)
+        return min(apart, 360 - apart) < 9
+    }
+
+    /// A thin hand in the app's colour from the edge of the middle's words to the line, ending in
+    /// a ring on the line at the minute it is now.
+    private func hand(at now: Double, on dayScale: DayDialScale) -> some View {
+        let ring = face.ring(ofMinute: now)
+        let degrees = dayScale.angle(at: now) - Double(ring) * 360
+        let outer = lineRadius(ring: ring) * scale
+        let inner = handInnerRadius * scale
+        let radians = (degrees - 90) * .pi / 180
+        let middle = CGPoint(x: diameter / 2, y: diameter / 2)
+        func at(_ radius: CGFloat) -> CGPoint {
+            CGPoint(x: middle.x + radius * CGFloat(cos(radians)), y: middle.y + radius * CGFloat(sin(radians)))
+        }
+        let tip = at(outer)
+        let knob = max(4.5, 5 * scale)
+        return ZStack {
+            Path { path in
+                path.move(to: at(inner))
+                path.addLine(to: at(outer - knob))
+            }
+            .stroke(PlannerTheme.liveIndicator, style: StrokeStyle(lineWidth: max(2, 2.2 * scale), lineCap: .round))
+            Circle()
+                .fill(PlannerTheme.paperCanvas)
+                .overlay(Circle().stroke(PlannerTheme.liveIndicator, lineWidth: max(2, 2.4 * scale)))
+                .frame(width: knob * 2, height: knob * 2)
+                .position(tip)
+        }
+        .frame(width: diameter, height: diameter)
+        .accessibilityHidden(true)
+    }
 
     /// On a day with far more tasks than the circle has room for, a pill has less than half the
     /// room it needs to be a circle. Circles would lie over each other and their symbols could not
