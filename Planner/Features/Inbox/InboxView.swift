@@ -179,7 +179,7 @@ struct InboxView: View {
                 if task != nil { isCaptureFocused = false }
             }
             .sheet(item: $planningTask) { task in
-                PickTimeSheet(title: task.title, startingAt: planStart(for: task), pickTime: true, purpose: .plan) { day, minute in
+                PickTimeSheet(title: task.title, startingAt: planStart(for: task), pickTime: true, purpose: .plan, advisor: advisor(for: task)) { day, minute in
                     PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
                         InboxActions.plan(task, day: day, minute: minute, in: modelContext)
                     }
@@ -594,5 +594,13 @@ struct InboxView: View {
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
         let minute = FreeTime.start(length: task.durationMinutes, on: tomorrow, among: everything, ignoring: task.id)
         return calendar.date(byAdding: .minute, value: minute, to: tomorrow) ?? tomorrow
+    }
+
+    /// What the Plan sheet asks of the timing engine for `task`: the times to offer, what the task
+    /// is taken to take, and where it tells back what the person said and picked.
+    private func advisor(for task: PlannerTask) -> TaskTimingAdvisor {
+        TaskTimingAdvisor(task: task) {
+            (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
+        }
     }
 }
