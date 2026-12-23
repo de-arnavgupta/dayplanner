@@ -6,41 +6,57 @@ import SwiftUI
 ///
 /// Each page shows its move once, then hands it over; the person makes the move on a made-up day,
 /// and the next page opens when they have. Only the Add page's task can reach their own day, and
-/// only at first launch (`keepsAddedTask`).
+/// only at first launch, where the tour is given that day (`ownDay`) and is the Add page alone.
+/// Replayed from Settings, it is practice, made in a throwaway store and never saved (user's
+/// choice, 19 Dec 2026).
 struct GuideTour: View {
     /// What the last page's button says: Start Planning in setup, Done when replayed from Settings.
     var finishTitle = "Start Planning"
     /// What the button that leaves early says.
     var leaveTitle = "Skip"
-    /// At first launch the task made on the Add page is real, on today; replayed from Settings it
-    /// is practice, made in a throwaway store and never saved (user's choice, 19 Dec 2026).
-    var keepsAddedTask = false
-    /// Called at the end, or when the person leaves early.
+    /// The pages shown, in order: all of them from Settings, only Add at first launch.
+    var pages = GuidePage.allCases
+    /// Where the tour is a step of setup: which step it says it is, and the way back.
+    var stepLabel: String?
+    var onBack: (() -> Void)?
+    /// Called when the person leaves early; without one, `onFinish` is.
+    var onLeave: (() -> Void)?
+    /// Called at the end.
     var onFinish: () -> Void
+    private let ownDay: GuideOwnDay?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var director = GuideDirector()
+    @State private var director: GuideDirector
     @State private var page: GuidePage
 
     init(
         finishTitle: String = "Start Planning",
         leaveTitle: String = "Skip",
-        keepsAddedTask: Bool = false,
-        startingAt first: GuidePage = .hello,
+        pages: [GuidePage] = GuidePage.allCases,
+        ownDay: GuideOwnDay? = nil,
+        startingAt first: GuidePage? = nil,
+        stepLabel: String? = nil,
+        onBack: (() -> Void)? = nil,
+        onLeave: (() -> Void)? = nil,
         onFinish: @escaping () -> Void
     ) {
         self.finishTitle = finishTitle
         self.leaveTitle = leaveTitle
-        self.keepsAddedTask = keepsAddedTask
+        self.pages = pages
+        self.ownDay = ownDay
+        self.stepLabel = stepLabel
+        self.onBack = onBack
+        self.onLeave = onLeave
         self.onFinish = onFinish
-        _page = State(initialValue: first)
+        _page = State(initialValue: first ?? pages.first ?? .hello)
+        _director = State(initialValue: GuideDirector(ownDay: ownDay))
     }
 
     var body: some View {
         NavigationStack {
             ZStack {
                 VStack(spacing: 0) {
-                    Text(page.title)
+                    Text(ownDay != nil && page == .add ? "Add your first task" : page.title)
                         .font(.largeTitle.bold())
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 24)
@@ -87,11 +103,31 @@ struct GuideTour: View {
             }
             .coordinateSpace(.named(GuideDirector.stage))
             .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { director.stageOrigin = $0 }
+            .background(PlannerTheme.paperCanvas.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) { action }
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let onBack {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            AudioHapticEngine.shared.playSelectionTick()
+                            onBack()
+                        } label: {
+                            Label("Back", systemImage: "chevron.backward")
+                        }
+                    }
+                }
+                if let stepLabel {
+                    ToolbarItem(placement: .principal) {
+                        Text(stepLabel)
+                            .font(.footnote.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(PlannerTheme.inkSecondary)
+                    }
+                }
                 if page != .ready {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(leaveTitle, action: onFinish)
+                        Button(leaveTitle, action: onLeave ?? onFinish)
                     }
                 }
             }
@@ -101,7 +137,6 @@ struct GuideTour: View {
         .onDisappear { director.stopHints() }
         .onAppear {
             director.reduceMotion = reduceMotion
-            director.keepsAddedTask = keepsAddedTask
         }
         .onChange(of: reduceMotion) { director.reduceMotion = reduceMotion }
     }
@@ -122,7 +157,7 @@ struct GuideTour: View {
         Group {
             if director.isDone {
                 Button(action: next) {
-                    Text(page == .ready ? finishTitle : page == .hello ? "Show Me" : "Continue")
+                    Text(page == pages.last ? finishTitle : page == .hello ? "Show Me" : "Continue")
                         .font(.headline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
@@ -147,13 +182,49 @@ struct GuideTour: View {
 
     private func next() {
         AudioHapticEngine.shared.playSelectionTick()
-        guard let following = GuidePage(rawValue: page.rawValue + 1) else {
+        guard let place = pages.firstIndex(of: page), pages.indices.contains(place + 1) else {
             onFinish()
             return
         }
+        let following = pages[place + 1]
         director.isDone = false
         director.stopHints()
         PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) { page = following }
+    }
+}
+
+/// The person's own day at first launch: the times they set and what is already on today.
+struct GuideOwnDay {
+    var wakeMinute: Int
+    var sleepMinute: Int
+    var items: [OnboardingDayPreview.Item]
+
+    /// Wake Up, Bedtime and what is on today, as pills that stay where they are.
+    func pills(_ colorScheme: ColorScheme) -> [DayDialPill] {
+        let routines = TaskCategory.routines.colorToken
+        let bed = DayWindow.windDownStartMinute(wake: wakeMinute, sleep: sleepMinute)
+        let ends = [("wake", wakeMinute, "sun.max.fill"), ("bed", bed, "moon.stars.fill")].map { id, start, symbol in
+            pill(id, start: start, length: 30, token: routines, symbol: symbol, colorScheme)
+        }
+        return ends + items.map {
+            pill($0.id, start: $0.start, length: $0.length, token: $0.colorToken, symbol: $0.symbol, colorScheme)
+        }
+    }
+
+    private func pill(
+        _ id: String, start: Int, length: Int, token: String, symbol: String, _ colorScheme: ColorScheme
+    ) -> DayDialPill {
+        let style = TaskColorStyle(token: token)
+        return DayDialPill(
+            id: id,
+            startMinute: start,
+            endMinute: min(1440, start + max(5, length)),
+            color: style.badgeColor,
+            onColor: style.onBadgeColor(colorScheme: colorScheme),
+            symbol: symbol,
+            state: .upcoming,
+            isFixed: true
+        )
     }
 }
 
@@ -188,8 +259,14 @@ final class GuideDirector {
     var carried: GuideBuddy.Carried?
     var height: CGFloat = 46
     var isShown = false
-    /// Whether the Add page's task is saved to the person's day (first launch) or is practice.
-    var keepsAddedTask = false
+    /// The person's own day, at first launch: the Add page draws it, and saves its task to it.
+    let ownDay: GuideOwnDay?
+    var keepsAddedTask: Bool { ownDay != nil }
+
+    init(ownDay: GuideOwnDay? = nil) {
+        self.ownDay = ownDay
+    }
+
     /// Where the stage is on screen, to turn a finger's place on screen into a place on it.
     var stageOrigin: CGPoint = .zero
     var reduceMotion = false

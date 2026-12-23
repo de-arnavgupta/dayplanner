@@ -2154,6 +2154,18 @@ func lineUpMovesCalendarEvents() throws {
     #expect(abs(DayDialPill.minute(atDegrees: walk.middle, among: pills) - 870) < 1)
 }
 
+@Test("At first launch the guide's circle is the person's own day: their Wake Up and Bedtime, and what is already on it")
+@MainActor func guideDrawsTheOwnDay() {
+    let event = OnboardingDayPreview.Item(id: "call", title: "Team call", symbol: "phone.fill", colorToken: "sky", start: 1430, length: 60, isEvent: true)
+    let pills = GuideOwnDay(wakeMinute: 390, sleepMinute: 1380, items: [event]).pills(.light)
+    #expect(pills.map(\.id) == ["wake", "bed", "call"])
+    #expect(pills[0].startMinute == 390)
+    #expect(pills[1].startMinute == DayWindow.windDownStartMinute(wake: 390, sleep: 1380))
+    // An event running past midnight stops at the end of the circle.
+    #expect(pills[2].endMinute == 1440)
+    #expect(GuideDirector(ownDay: nil).keepsAddedTask == false)
+}
+
 @Test("The task sheet says its alerts in words and finds each web link in the notes once")
 @MainActor func taskSheetWords() {
     #expect(TaskReadSheet.alertWords(offsets: [0], atEnd: false) == "At start")

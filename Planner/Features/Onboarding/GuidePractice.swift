@@ -614,10 +614,12 @@ struct GuideAddPage: View {
     private var accent: Color { GuideBuddy.skin }
 
     private var pills: [DayDialPill] {
-        var pills = [GuideSample.breakfast(colorScheme), GuideSample.walk(colorScheme), GuideSample.reading(colorScheme)]
+        var pills = director.ownDay?.pills(colorScheme)
+            ?? [GuideSample.breakfast(colorScheme), GuideSample.walk(colorScheme), GuideSample.reading(colorScheme)]
         if let named {
-            // A made-up task steps aside where the named one sits, so the two never stack.
-            pills.removeAll { $0.startMinute < named.endMinute && named.startMinute < $0.endMinute }
+            // A made-up task steps aside where the named one sits, so the two never stack. What is
+            // really on the day stays.
+            pills.removeAll { director.ownDay == nil && $0.startMinute < named.endMinute && named.startMinute < $0.endMinute }
             pills.append(named)
         } else if let added {
             pills.append(GuideSample.pill("new", start: added, length: 15, color: .sage, symbol: "plus", lit: true, colorScheme: colorScheme))
@@ -637,8 +639,8 @@ struct GuideAddPage: View {
 
             DayDial(
                 pills: pills,
-                wakeMinute: GuideSample.wake,
-                sleepMinute: GuideSample.sleep,
+                wakeMinute: director.ownDay?.wakeMinute ?? GuideSample.wake,
+                sleepMinute: director.ownDay?.sleepMinute ?? GuideSample.sleep,
                 diameter: Self.diameter,
                 arriving: arrival,
                 face: .day24
@@ -647,8 +649,14 @@ struct GuideAddPage: View {
                     GuideSample.center("Add at", minute: arrival.startMinute)
                 } else if let named, let namedTitle {
                     GuideSample.center(namedTitle, minute: named.startMinute)
+                } else if let added {
+                    GuideSample.center("Added", minute: added)
+                } else if director.ownDay != nil {
+                    Text("Your day")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(PlannerTheme.inkSecondary)
                 } else {
-                    GuideSample.center(added != nil ? "Added" : "Walk", minute: added ?? GuideSample.walkStart)
+                    GuideSample.center("Walk", minute: GuideSample.walkStart)
                 }
             }
             .onStageFrame { frame in
@@ -1150,7 +1158,7 @@ struct GuideReadyPage: View {
     private func start() {
         director.replay = nil
         director.isDone = true
-        director.caption = "The rest shows itself the first time you meet it. This tour is in Settings, under How It Works."
+        director.caption = "Those are the four moves. They are here in Settings whenever you want them again."
         showing = Task { @MainActor in
             director.carried = nil
             director.mood = .idle

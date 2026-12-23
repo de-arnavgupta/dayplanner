@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import TipKit
 
 /// A day: the day dial, and beneath it the day's tasks as a plain system list.
 ///
@@ -56,6 +57,14 @@ struct DayDialDayView: View {
     @State private var topRoom: CGFloat = 0
     /// The room last measured, applied to `topRoom` once it has settled.
     @State private var measuredRoom: CGFloat = 0
+
+    /// The app's moves, one tip at a time, whichever is of use now.
+    @State private var moveTips = TipGroup(.firstAvailable) {
+        TickTip()
+        GlideTip()
+        CarryTip()
+        DragPlusTip()
+    }
 
     private var preferences: AppPreferences { .shared }
     private static let topID = "dial"
@@ -140,6 +149,15 @@ struct DayDialDayView: View {
                                 .listRowBackground(Color.clear)
                                 .listRowInsets(EdgeInsets())
                                 .listRowSeparator(.hidden)
+                        }
+                    }
+
+                    // A move worth knowing now, for someone new, right under the dial it is made on.
+                    if relation == .today, isCurrent, onAddTask != nil, let tip = moveTips.currentTip {
+                        Section {
+                            TipView(tip)
+                                .tipBackground(Color.clear)
+                                .listRowInsets(EdgeInsets())
                         }
                     }
 
@@ -244,6 +262,11 @@ struct DayDialDayView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .onChange(of: tipFacts(blocks, relation: relation, nowSecond: nowSecond), initial: true) { _, facts in
+                    guard let facts else { return }
+                    MoveTips.hasTaskAhead = facts.ahead
+                    MoveTips.hasTaskToTick = facts.toTick
+                }
                 .listSectionSpacing(.compact)
                 // The dial's section has no header, and takes no room for one.
                 .environment(\.defaultMinListHeaderHeight, 0)
@@ -338,6 +361,21 @@ struct DayDialDayView: View {
             LatePickTimeSheet(late: late, allTasks: allTasks)
         }
         .calendarDeleteDialog(task: $deletingCalendarCopy)
+    }
+
+    private struct TipFacts: Equatable {
+        var ahead: Bool
+        var toTick: Bool
+    }
+
+    /// What today has that a tip could be about; nothing on other days, which leave it as it is.
+    private func tipFacts(_ blocks: [TimelineRenderBlock], relation: DayRelation, nowSecond: Int) -> TipFacts? {
+        guard relation == .today, isCurrent, onAddTask != nil else { return nil }
+        let waiting = blocks.filter { !$0.isBookendAnchor && !$0.isCompleted }
+        return TipFacts(
+            ahead: waiting.contains { $0.startMinute * 60 > nowSecond },
+            toTick: waiting.contains { $0.startMinute * 60 <= nowSecond }
+        )
     }
 
     /// What an empty day says, with the one thing to do about it. The first task ever made gets
@@ -440,6 +478,7 @@ struct DayDialDayView: View {
             diameter: dialDiameter,
             onMove: { id, startMinute in
                 guard let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }) else { return }
+                GlideTip().invalidate(reason: .actionPerformed)
                 // A repeating task moves on this day only.
                 TaskQuickActions.change(
                     task,
@@ -1048,6 +1087,7 @@ struct DayDialDayView: View {
             try? modelContext.save()
         }
         if task.isCompleted(on: dayKey) {
+            TickTip().invalidate(reason: .actionPerformed)
             AudioHapticEngine.shared.playCompletionFeedback()
         } else {
             AudioHapticEngine.shared.playSelectionTick()
@@ -1062,6 +1102,7 @@ struct DayDialDayView: View {
         switch carry {
         case .began(let id, let point):
             guard let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }) else { return }
+            CarryTip().invalidate(reason: .actionPerformed)
             dragCoordinator.beginTaskDrag(task: task, at: point)
             dragCoordinator.dropsOnInboxTab = true
         case .moved(let point):

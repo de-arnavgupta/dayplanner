@@ -1,26 +1,29 @@
 import SwiftUI
 
-/// A sample day on the day dial, laid round the real time (user's choice, 19 Dec 2026): what it
-/// says is under way is under way now, whenever the app is first opened. `elapsed` runs it from a
-/// little before the first task (0) to now (1): the first pill takes its color as its task passes,
-/// and the one under way fills part of the way. That is how the dial is read, shown once.
+/// A sample day on the day dial, always at the same mid-morning (user's choice, 24 Dec 2026): one
+/// task over, one under way, the rest ahead. Laid round the real time, as it was before, it was
+/// nearly empty late in the evening and offered breakfast in the middle of the night. `elapsed`
+/// runs it from a little before the first task (0) to that moment (1): the first pill takes its
+/// color as its task passes, and the one under way fills part of the way.
 ///
 /// Wake Up and Bedtime are the sun and the moon, as on Today, and move as they are changed. A
 /// calendar event joins the day once Calendar is switched on. When setup ends the sample tasks
 /// leave and the sun and the moon stay where they were set, which is how the day then opens.
 ///
-/// The sample tasks can be held and glided round the circle, so the one gesture the dial has can be
-/// tried before there is anything real to move.
+/// The sample tasks can be held and glided round the circle.
 struct OnboardingDayPreview: View, Animatable {
     var elapsed: Double
     var wakeMinute: Int
     var sleepMinute: Int
-    /// The time it is, in minutes after midnight, read once when setup opened.
+    /// The time the day is shown at, in minutes after midnight: the sample's own time while it is
+    /// on screen, the real one once it has gone.
     var nowMinute: Int
     /// A calendar event appears inside the line once the calendar is switched on.
     var showsCalendarEvent = false
     /// The sample tasks, until setup ends.
     var showsSamples = true
+    /// Smaller beside the controls, so they fit on the screen with it.
+    var diameter: CGFloat = 320
     /// What is really on today: events copied from Calendar once it is on, and the task named in
     /// the guide. Drawn as they are, beside the sample tasks and after them.
     var real: [Item] = []
@@ -54,21 +57,17 @@ struct OnboardingDayPreview: View, Animatable {
         let length: Int
     }
 
-    /// Placed round now: a walk that is over, work under way, then a meal, a call and the gym.
-    /// Anything that would fall off either end of the day is left out.
+    /// The time the sample day is shown at: 10:20, in the middle of its second task.
+    static let sampleMinute = 620
+
     private var samples: [Sample] {
-        let now = nowMinute / 5 * 5
-        let meal = now + 100
-        let mealHour = (meal % 1440) / 60
-        let mealTitle = mealHour < 11 ? "Breakfast" : mealHour < 16 ? "Lunch" : "Dinner"
-        return [
-            Sample(id: "walk", title: "Walk", symbol: "figure.walk", category: .health, start: now - 170, length: 45),
-            Sample(id: "work", title: "Deep work", symbol: "laptopcomputer", category: .productivity, start: now - 50, length: 120),
-            Sample(id: "meal", title: mealTitle, symbol: "fork.knife", category: .social, start: meal, length: 60),
-            Sample(id: "call", title: "Call home", symbol: "phone.fill", category: .social, start: now + 220, length: 15),
-            Sample(id: "gym", title: "Gym", symbol: "dumbbell.fill", category: .health, start: now + 300, length: 60)
+        [
+            Sample(id: "walk", title: "Walk", symbol: "figure.walk", category: .health, start: 510, length: 45),
+            Sample(id: "work", title: "Deep work", symbol: "laptopcomputer", category: .productivity, start: 570, length: 120),
+            Sample(id: "meal", title: "Lunch", symbol: "fork.knife", category: .social, start: 750, length: 60),
+            Sample(id: "call", title: "Call home", symbol: "phone.fill", category: .social, start: 960, length: 15),
+            Sample(id: "gym", title: "Gym", symbol: "dumbbell.fill", category: .health, start: 1080, length: 60)
         ]
-        .filter { $0.start >= 0 && $0.start + $0.length <= 1440 }
         // A sample steps aside where something real is on the day, so the two never stack.
         .filter { sample in
             !real.contains { $0.start < sample.start + sample.length && sample.start < $0.start + $0.length }
@@ -148,7 +147,7 @@ struct OnboardingDayPreview: View, Animatable {
     /// A sample event, while Calendar is on but has nothing for today.
     private var event: [DayDialPill] {
         guard showsCalendarEvent, showsSamples, !real.contains(where: \.isEvent) else { return [] }
-        let start = min(1440 - 90, nowMinute / 5 * 5 + 140)
+        let start = 840
         let style = TaskColorStyle(token: TaskCategory.productivity.colorToken)
         return [DayDialPill(
             id: "event", startMinute: start, endMinute: start + 90,
@@ -175,7 +174,7 @@ struct OnboardingDayPreview: View, Animatable {
             pills: bookendPills + taskPills + realPills + event,
             wakeMinute: wakeMinute,
             sleepMinute: sleepMinute,
-            diameter: 320,
+            diameter: diameter,
             onMove: { id, startMinute in movedStarts[id] = startMinute }
         ) { move in
             let moving = move.flatMap { move in shown.first { $0.id == move.id } }
@@ -218,6 +217,8 @@ struct OnboardingDayPreview: View, Animatable {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             }
+            // The smaller circle has room for one size of words between its numbers.
+            .dynamicTypeSize(...(diameter < 300 ? DynamicTypeSize.large : .accessibility1))
         }
         .frame(maxWidth: .infinity)
         .animation(reduceMotion ? nil : .smooth, value: showsCalendarEvent)

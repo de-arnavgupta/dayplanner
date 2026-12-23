@@ -105,7 +105,6 @@ struct RootShellView: View {
     @State private var lastExternalImport: Date?
 
     private var preferences: AppPreferences { .shared }
-    private var plusFABTip: DragPlusFABTip { DragPlusFABTip() }
 
     /// Saves come in bursts (a drop, then a reorder, then a save): widgets, Spotlight and alerts are
     /// synced once a burst settles, not after every save.
@@ -279,6 +278,7 @@ struct RootShellView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
+                MoveTips.returns += 1
                 reconcilePendingWidgetToggles()
                 refreshPastIncompleteCount()
                 syncWidgetAndSpotlight()
@@ -502,6 +502,7 @@ struct RootShellView: View {
                 .onChanged { value in
                     fabDragStarted = true
                     if !dragCoordinator.isDragging {
+                        DragPlusTip().invalidate(reason: .actionPerformed)
                         dragCoordinator.fabTrashFrame = plusFrame
                         dragCoordinator.beginFABDrag(at: value.location, inboxOnly: displayedTab == .inbox)
                     } else {
@@ -1005,7 +1006,6 @@ struct RootShellView: View {
 
     private func createTaskFromPlus() {
         guard !fabDragStarted, !dragCoordinator.isDragging else { return }
-        plusFABTip.invalidate(reason: .actionPerformed)
         AudioHapticEngine.shared.playSelectionTick()
         if selectedTab == .inbox {
             editorPresentation = TaskEditorPresentation(prefilledInbox: true)
