@@ -686,6 +686,7 @@ struct GuideAddPage: View {
                     TaskSheet(presentation: presentation)
                 }
             }
+            .environment(\.dynamicTypeSize, director.typeSize)
             .plannerSheetTint()
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)

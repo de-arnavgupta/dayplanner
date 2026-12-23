@@ -26,6 +26,7 @@ struct GuideTour: View {
     private let ownDay: GuideOwnDay?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var director: GuideDirector
     @State private var page: GuidePage
 
@@ -133,6 +134,10 @@ struct GuideTour: View {
             }
         }
         .environment(director)
+        // The stage has one screen and no scrolling: past this size its words no longer fit. The add
+        // sheet it opens keeps the person's own size.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .onChange(of: typeSize, initial: true) { director.typeSize = typeSize }
         // A page's hint holds on to the page; let both go with the tour.
         .onDisappear { director.stopHints() }
         .onAppear {
@@ -270,6 +275,9 @@ final class GuideDirector {
     /// Where the stage is on screen, to turn a finger's place on screen into a place on it.
     var stageOrigin: CGPoint = .zero
     var reduceMotion = false
+
+    /// The person's own text size, for what opens over the stage.
+    var typeSize = DynamicTypeSize.large
 
     /// What the guide says on this page.
     var caption = ""
