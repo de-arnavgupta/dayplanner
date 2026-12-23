@@ -26,6 +26,20 @@ enum PlannerTheme {
     }
     /// The app colour as text, or as the tint of links and text buttons.
     @MainActor static var accentText: Color { liveIndicator.readable() }
+    /// The parts of the day, for their headings and a faint tint on their cards, so a day can be
+    /// scanned by when: amber morning, sky-blue afternoon, indigo evening. Each reads as text
+    /// (4.5:1 or more) on the canvas; tasks keep their own category colours.
+    static let morningTint = dynamicColor(lightHex: "A86500", darkHex: "E6B450", highLightHex: "7F4C00", highDarkHex: "F2C66A")
+    static let afternoonTint = dynamicColor(lightHex: "1E6AA0", darkHex: "6FB6E8", highLightHex: "154F79", highDarkHex: "8FC8F0")
+    static let eveningTint = dynamicColor(lightHex: "5A4FCF", darkHex: "A59BF5", highLightHex: "4339A8", highDarkHex: "BDB5FA")
+    /// Saturday and Sunday in the week view: their own card, with a faint plum tint.
+    static let weekendTint = dynamicColor(lightHex: "8A4F9E", darkHex: "CC9BE0", highLightHex: "6C3A7E", highDarkHex: "DDB5EC")
+    /// Their cards: the card surface washed with the part's colour, set per appearance so each
+    /// stands off the paper (a see-through wash of amber all but vanished on it in light).
+    static let morningCard = dynamicColor(lightHex: "FBF0D9", darkHex: "2C281F")
+    static let afternoonCard = dynamicColor(lightHex: "EAF2F9", darkHex: "242829")
+    static let eveningCard = dynamicColor(lightHex: "EFEDFB", darkHex: "28262A")
+    static let weekendCard = dynamicColor(lightHex: "F6EDF9", darkHex: "2A2629")
     static let energyRecharge = dynamicColor(lightHex: "5BA37A", darkHex: "6AB389")
     static let energyNeutral = dynamicColor(lightHex: "8B8379", darkHex: "8F8A83")
     /// The system's own red, as every destructive button and swipe uses: one red in the app,
