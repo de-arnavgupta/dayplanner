@@ -5,7 +5,8 @@ import SwiftUI
 /// large title (and Today, when to fold its strip away).
 ///
 /// It changes at two different depths, so a list resting near the line does not flicker between
-/// the two: it counts as scrolled once it is 40 points down, and as back at the top within 4.
+/// the two: it counts as scrolled once it is 64 points down, and as back at the top within 32
+/// (where a list brought back to its first row comes to rest, just under its top margin).
 private struct ScrolledReport: ViewModifier {
     let isCurrent: Bool
     let onChange: (Bool) -> Void
@@ -16,7 +17,7 @@ private struct ScrolledReport: ViewModifier {
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top
             } action: { _, depth in
-                let now = scrolled ? depth > 4 : depth > 40
+                let now = scrolled ? depth > 32 : depth > 64
                 guard now != scrolled else { return }
                 scrolled = now
                 if isCurrent { onChange(now) }

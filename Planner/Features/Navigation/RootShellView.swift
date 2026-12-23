@@ -706,7 +706,9 @@ struct RootShellView: View {
 
         return VStack(spacing: 0) {
 
-            if perspective == .daily {
+            // Folded away while the day is scrolled down (back for a task being carried, which may
+            // be dropped on another day), so the list has the room.
+            if perspective == .daily && (!dayScrolled || dragCoordinator.isDragging || horizontalSizeClass == .regular) {
                 WeekHeaderStripView(
                     selectedDate: Binding(
                         get: { selectedDate },
@@ -724,6 +726,7 @@ struct RootShellView: View {
                     onOpenCatchUp: { showCatchUpSheet = true },
                     onPasteDay: pasteCopiedDay
                 )
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             Group {
@@ -787,6 +790,24 @@ struct RootShellView: View {
         if !Calendar.current.isDateInToday(selectedDate) {
             ToolbarItem(placement: .topBarTrailing) { todayButton }
             // Today is a text action: its own capsule, apart from the symbol buttons.
+            if #available(iOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
+        }
+
+        // The day's dial, small, while the big one is scrolled out of sight: a tap brings it back.
+        if dayScrolled, horizontalSizeClass != .regular {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    // The title opens first, so the bar grows as the list comes back to its top.
+                    setScrolled(false, week: false)
+                    dayScrollToTop += 1
+                } label: {
+                    MiniDayDial(date: selectedDate, allTasks: allTasks)
+                }
+                .accessibilityLabel("Show the Dial")
+            }
             if #available(iOS 26.0, *) {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }

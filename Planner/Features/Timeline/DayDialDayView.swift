@@ -48,6 +48,8 @@ struct DayDialDayView: View {
     @State private var flashedBlockID: UUID?
     /// A late task whose Move menu asked to pick a time.
     @State private var pickingLate: LateTask?
+    /// The list is scrolled down: the All-day row folds away with the strip above it.
+    @State private var listScrolled = false
 
     private var preferences: AppPreferences { .shared }
     private static let topID = "dial"
@@ -99,6 +101,9 @@ struct DayDialDayView: View {
         )
 
         VStack(spacing: 0) {
+            // Folded away while the list is scrolled down, but back for a task being carried,
+            // which may be dropped on it.
+            if !listScrolled || dragCoordinator.isDragging || isWide {
             AllDayStripView(
                 date: date,
                 allDayTasks: allDayTasks,
@@ -109,6 +114,8 @@ struct DayDialDayView: View {
                 onDropComplete: onDropComplete,
                 menuItems: { moveMenu($0, dayKey: dayKey) }
             )
+            .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             // One clock for the day, on the minute: the time in the dial's middle and its hand change
             // as the phone's clock does, and color keeps pace with them.
@@ -134,7 +141,11 @@ struct DayDialDayView: View {
                                 .padding(.vertical, 4)
                                 .listRowBackground(Color.clear)
                                 .listRowInsets(EdgeInsets())
-                                .id(Self.topID)
+                        } header: {
+                            // The very top of the list, which "Show the Dial" goes back to: there
+                            // the large title can open again.
+                            Color.clear.frame(height: 0).id(Self.topID)
+                                .listRowInsets(EdgeInsets())
                         }
                     }
 
@@ -226,10 +237,18 @@ struct DayDialDayView: View {
                 }
                 .listStyle(.insetGrouped)
                 .listSectionSpacing(.compact)
+                // The empty marker above the dial takes no room of its own.
+                .environment(\.defaultMinListHeaderHeight, 0)
                 .scrollContentBackground(.hidden)
                 .contentMargins(.top, 0, for: .scrollContent)
                 .contentMargins(.bottom, 96, for: .scrollContent)
-                .reportsScrolled(isCurrent: isCurrent, onScrolledChange)
+                .reportsScrolled { scrolled in
+                    withAnimation(reduceMotion ? nil : PlannerMotion.quick) { listScrolled = scrolled }
+                    if isCurrent { onScrolledChange?(scrolled) }
+                }
+                .onChange(of: isCurrent) { _, current in
+                    if current { onScrolledChange?(listScrolled) }
+                }
                 .onChange(of: scrollToTop) {
                     guard isCurrent else { return }
                     withAnimation(reduceMotion ? nil : PlannerMotion.settle) {
