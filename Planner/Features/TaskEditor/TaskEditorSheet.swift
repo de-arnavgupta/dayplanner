@@ -241,7 +241,19 @@ struct TaskEditorSheet: View {
                             goToWhen()
                         }
                         .accessibilityHint("A day, a time, a length and a place typed here are understood. Return goes on to when.")
-                    categoryMenu
+                    // The category, once; guessed from the name, it says so beside it, with Undo.
+                    HStack(spacing: 6) {
+                        categoryMenu
+                        if titleGuess != nil {
+                            Text("guessed")
+                                .font(.subheadline)
+                                .foregroundStyle(.tertiary)
+                            Button("Undo") { undoGuess() }
+                                .font(.subheadline.weight(.semibold))
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Undo the guessed category")
+                        }
+                    }
                 }
                 readingTags(style: style)
             }
@@ -305,12 +317,12 @@ struct TaskEditorSheet: View {
         .accessibilityHint("Opens the icons to choose from.")
     }
 
-    /// What was read from the name, as tags, with the way to keep those words in the name; and the
-    /// kind guessed from it, with Undo (MED-4.4).
+    /// What was read from the name, as tags, with the way to keep those words in the name. The
+    /// kind guessed from it is said beside the category, with Undo (MED-4.4).
     @ViewBuilder
     private func readingTags(style: TaskColorStyle) -> some View {
         let tags = readTags
-        if !tags.isEmpty || titleGuess != nil {
+        if !tags.isEmpty {
             VStack(spacing: 10) {
                 if !tags.isEmpty {
                     ViewThatFits {
@@ -320,16 +332,6 @@ struct TaskEditorSheet: View {
                     Button("Keep These Words in the Name") { keepWordsInTitle() }
                         .font(.footnote.weight(.semibold))
                         .buttonStyle(.borderless)
-                }
-                if let guess = titleGuess {
-                    HStack(spacing: 4) {
-                        Text("\(guess), guessed from the name.")
-                        Button("Undo") { undoGuess() }
-                            .fontWeight(.semibold)
-                            .buttonStyle(.borderless)
-                    }
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
                 }
             }
             .transition(.opacity)

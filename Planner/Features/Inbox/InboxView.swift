@@ -138,6 +138,8 @@ struct InboxView: View {
             .background(PlannerTheme.paperCanvas)
             .searchable(text: $searchText, prompt: "Search Inbox")
             .navigationTitle(isSelecting && !chosen.isEmpty ? "\(chosen.count) Selected" : "Inbox")
+            // Small, as on Today and Week, so the three tabs read alike.
+            .navigationBarTitleDisplayMode(.inline)
             // Always a line, so the title never changes height under the search field.
             .plannerSubtitle(waitingCount == 0 ? "None waiting" : "\(waitingCount) waiting")
             // While choosing several, the actions take the tab bar's place, as in Mail and Photos.
