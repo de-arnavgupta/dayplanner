@@ -2156,7 +2156,7 @@ struct DayDialLayoutTests {
 
     /// At rest, and then with each of the first few tasks held in turn.
     private func checkAll(_ tasks: [Task], _ name: String) {
-        let layout = DayDialLayout(tasks: tasks)
+        let layout = DayDialLayout(tasks: tasks, face: .stretched)
         let resting = layout.resting()
         check(tasks, on: resting, layout: layout, without: nil, name)
         for task in tasks.prefix(6) {
@@ -2183,8 +2183,8 @@ struct DayDialLayoutTests {
         var dealer = Dealer(state: 7)
         for _ in 0..<40 {
             let tasks = dealer.day()
-            let first = DayDialLayout(tasks: tasks)
-            let second = DayDialLayout(tasks: Array(tasks.reversed()))
+            let first = DayDialLayout(tasks: tasks, face: .stretched)
+            let second = DayDialLayout(tasks: Array(tasks.reversed()), face: .stretched)
             #expect(first.pieces(on: first.resting()) == second.pieces(on: second.resting()))
         }
     }
@@ -2198,7 +2198,7 @@ struct DayDialLayoutTests {
             Task(id: "c", start: 990, end: 1005),
             Task(id: "d", start: 1005, end: 1020)
         ]
-        let layout = DayDialLayout(tasks: tasks)
+        let layout = DayDialLayout(tasks: tasks, face: .stretched)
         let scale = layout.resting()
         let pieces = Dictionary(layout.pieces(on: scale).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         guard let long = pieces["long"], let a = pieces["a"], let b = pieces["b"], let c = pieces["c"], let d = pieces["d"] else {
@@ -2226,7 +2226,7 @@ struct DayDialLayoutTests {
 
     @Test func aFourthTaskAtTheSameTimeStandsBesideTheSecondAndAllAreDrawn() {
         let tasks = (0..<6).map { Task(id: "t\($0)", start: 600, end: 630) }
-        let layout = DayDialLayout(tasks: tasks)
+        let layout = DayDialLayout(tasks: tasks, face: .stretched)
         let scale = layout.resting()
         let pieces = layout.pieces(on: scale)
         #expect(pieces.count == 6)
@@ -2247,7 +2247,7 @@ struct DayDialLayoutTests {
 
     @Test func aDayWithNoSharedTimeUsesOnlyTheLine() {
         let tasks = [Task(id: "a", start: 540, end: 600), Task(id: "b", start: 600, end: 630), Task(id: "c", start: 900, end: 905)]
-        let layout = DayDialLayout(tasks: tasks)
+        let layout = DayDialLayout(tasks: tasks, face: .stretched)
         let offLine = layout.pieces(on: layout.resting()).filter { $0.lane != DayDialLayout.line }
         #expect(offLine.isEmpty)
         // And it is laid out exactly as the scale for such a day lays it.
@@ -2259,7 +2259,7 @@ struct DayDialLayoutTests {
 
     @Test func ofTasksThatStartTogetherTheLongestKeepsTheLine() {
         let tasks = [Task(id: "brief", start: 0, end: 15), Task(id: "long", start: 0, end: 60), Task(id: "later", start: 10, end: 30)]
-        let layout = DayDialLayout(tasks: tasks)
+        let layout = DayDialLayout(tasks: tasks, face: .stretched)
         #expect(layout.lanes["long"] == DayDialLayout.line)
         #expect(layout.lanes["brief"] == DayDialLayout.outer)
         #expect(layout.lanes["later"] == DayDialLayout.inner)
@@ -2267,7 +2267,7 @@ struct DayDialLayoutTests {
 
     @Test func aTaskThatEndsWhenAnotherStartsDoesNotShareItsTime() {
         let tasks = [Task(id: "a", start: 540, end: 600), Task(id: "b", start: 600, end: 660)]
-        let layout = DayDialLayout(tasks: tasks)
+        let layout = DayDialLayout(tasks: tasks, face: .stretched)
         #expect(layout.lanes["a"] == 0 && layout.lanes["b"] == 0)
     }
 }
@@ -2560,4 +2560,77 @@ func energyInWords() {
     #expect(EnergyFeel.suggested(forTitle: "Yoga class") == .restful)
     #expect(EnergyFeel.suggested(forTitle: "Lunch walk") == .restful)
     #expect(EnergyFeel.suggested(forTitle: "Buy milk") == nil)
+}
+
+/// The two faces there is a choice of in Settings: a true clock of 24 hours, and a 12-hour clock
+/// face with the afternoon and evening on an inner ring.
+struct DialFaceTests {
+    private typealias Task = DayDialLayout.Task
+
+    @Test func dayClockIsTrue() {
+        let scale = DayDialScale.clock(.day24)
+        #expect(scale.angle(at: 0) == 0)
+        #expect(scale.angle(at: 360) == 90)
+        #expect(scale.angle(at: 720) == 180)
+        #expect(scale.minute(at: 270) == 1080)
+    }
+
+    @Test func shortTaskIsACircleOnItsOwnTime() {
+        let layout = DayDialLayout(tasks: [Task(id: "call", start: 600, end: 615)], face: .day24)
+        let piece = try! #require(layout.pieces(on: layout.resting()).first)
+        // 16 degrees, round the middle of the call at 10:07:30.
+        #expect(abs((piece.to - piece.from) - 16) < 0.001)
+        #expect(abs((piece.from + piece.to) / 2 - 607.5 / 4) < 0.001)
+    }
+
+    @Test func circlesThatWouldTouchTakeTheNextLane() {
+        let tasks = [Task(id: "design", start: 540, end: 630), Task(id: "review", start: 630, end: 660)]
+        // On the stretched dial they only meet; on a true clock the review's circle reaches back
+        // over the design, so it goes beside it.
+        #expect(DayDialLayout(tasks: tasks, face: .stretched).lanes["review"] == DayDialLayout.line)
+        #expect(DayDialLayout(tasks: tasks, face: .day24).lanes["review"] == DayDialLayout.outer)
+        // Two hours apart, both stay on the line.
+        let apart = [Task(id: "a", start: 540, end: 555), Task(id: "b", start: 660, end: 675)]
+        #expect(DayDialLayout(tasks: apart, face: .day24).lanes.values.allSatisfy { $0 == DayDialLayout.line })
+    }
+
+    @Test func twelveHourFaceHasTheAfternoonInside() {
+        let layout = DayDialLayout(tasks: [Task(id: "gym", start: 1080, end: 1140)], face: .twelve)
+        let piece = try! #require(layout.pieces(on: layout.resting()).first)
+        // 18:00 to 19:00 is 6 to 7 on the inner ring.
+        #expect(piece.ring == 1)
+        #expect(abs(piece.from - 180) < 0.001 && abs(piece.to - 210) < 0.001)
+    }
+
+    @Test func taskAcrossNoonIsInTwoParts() {
+        let layout = DayDialLayout(tasks: [Task(id: "lunch", start: 690, end: 750)], face: .twelve)
+        let pieces = layout.pieces(on: layout.resting())
+        #expect(pieces.count == 2)
+        #expect(pieces[0].ring == 0 && abs(pieces[0].from - 345) < 0.001 && pieces[0].to == 360)
+        #expect(pieces[1].ring == 1 && pieces[1].from == 0 && abs(pieces[1].to - 15) < 0.001)
+        #expect(pieces[0].key != pieces[1].key)
+    }
+
+    @Test func shortTaskBeforeNoonStaysOnItsRing() {
+        let layout = DayDialLayout(tasks: [Task(id: "tea", start: 710, end: 715)], face: .twelve)
+        let pieces = layout.pieces(on: layout.resting())
+        #expect(pieces.count == 1)
+        #expect(pieces[0].ring == 0 && pieces[0].to == 360)
+    }
+
+    @Test func fingerNearTheMiddleIsOnTheInnerRing() {
+        let scale = DayDialScale.clock(.twelve)
+        // At 3 o'clock: 3:00 on the outer ring, 15:00 on the inner one.
+        #expect(scale.minute(atDegrees: 90, distanceShare: 0.8) == 180)
+        #expect(scale.minute(atDegrees: 90, distanceShare: 0.55) == 900)
+        // A one-ring dial has no inner ring.
+        #expect(DayDialScale.clock(.day24).minute(atDegrees: 90, distanceShare: 0.55) == 360)
+    }
+
+    @Test func clockDoesNotMoveWhileATaskIsHeld() {
+        let tasks = [Task(id: "a", start: 540, end: 600), Task(id: "b", start: 900, end: 960)]
+        let layout = DayDialLayout(tasks: tasks, face: .day24)
+        let moving = layout.moving(from: layout.resting(), holding: "a")
+        #expect(moving.angle(at: 900) == 225)
+    }
 }

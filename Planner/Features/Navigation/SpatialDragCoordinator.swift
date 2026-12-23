@@ -493,7 +493,9 @@ final class SpatialDragCoordinator {
             var degrees = atan2(dx, -dy) * 180 / .pi
             if degrees < 0 { degrees += 360 }
             let length = Double(max(1, draggedTaskDurationMinutes ?? 15))
-            let middle = dialScale.minute(at: degrees)
+            // On a 12-hour face, nearer the middle is the inner ring: noon to midnight.
+            let share = Double(hypot(dx, dy) / max(dialFrame.width / 2, 1))
+            let middle = dialScale.minute(atDegrees: degrees, distanceShare: share)
             let start = Self.dropMinute(rawMinute: Int((middle - length / 2).rounded()), originalStartMinute: nil)
             let snapped = max(0, min(1440 - Int(length), start))
             if lastSnappedMinute != snapped {

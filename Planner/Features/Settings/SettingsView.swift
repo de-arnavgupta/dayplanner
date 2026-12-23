@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import WidgetKit
 import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
@@ -99,10 +100,18 @@ struct SettingsView: View {
         Section {
             DatePicker("Wake Up", selection: dayTimeBinding(\.wakeMinuteOfDay), displayedComponents: .hourAndMinute)
             DatePicker("Bedtime", selection: dayTimeBinding(\.sleepMinuteOfDay), displayedComponents: .hourAndMinute)
+            Picker("Dial", selection: $preferences.dialFace) {
+                Text("24 Hours").tag(DialFace.day24)
+                Text("12 Hours").tag(DialFace.twelve)
+            }
+            .onChange(of: preferences.dialFace) {
+                // The widget draws the same dial.
+                WidgetCenter.shared.reloadAllTimelines()
+            }
         } header: {
             Text("Your Day").settingsNote()
         } footer: {
-            Text("The two ends of every day on the dial. You can still plan a task outside them; the app points it out.")
+            Text("Wake Up and Bedtime are the two ends of every day on the dial. You can still plan a task outside them; the app points it out. 24 Hours puts the whole day on one circle; 12 Hours is a clock face, with the morning on the outer ring and the afternoon and evening on the inner one.")
                 .settingsNote()
         }
     }

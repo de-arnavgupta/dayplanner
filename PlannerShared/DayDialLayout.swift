@@ -1,5 +1,57 @@
 import Foundation
 
+/// How the day is laid round the dial: the person's choice in Settings, read by every dial in the
+/// app and by the widget.
+///
+/// - `day24`: a clock of 24 hours, midnight at the top and noon at the bottom, every day the same.
+/// - `twelve`: a clock face of 12 hours, turned twice. The first turn, midnight to noon, is the
+///   outer ring; the second, noon to midnight, the inner ring.
+/// - `stretched`: the first dial, which drew tasks larger than true and squeezed empty hours. It
+///   is no longer offered.
+///
+/// On a true clock a short task is shorter than a pill is thick. It is drawn as a circle on its own
+/// time, and a task whose circle would touch another's goes on the next lane, as tasks that share
+/// time do.
+nonisolated enum DialFace: String, CaseIterable, Sendable {
+    case day24 = "24h"
+    case twelve = "12h"
+    case stretched
+
+    static let storageKey = "dialFace"
+
+    /// The face chosen in Settings, as the widget reads it.
+    static var stored: DialFace {
+        DialFace(rawValue: SharedContainer.sharedDefaults.string(forKey: storageKey) ?? "")
+            .flatMap { choices.contains($0) ? $0 : nil } ?? .day24
+    }
+
+    /// The two faces there is a choice of.
+    static let choices: [DialFace] = [.day24, .twelve]
+
+    var isClock: Bool { self != .stretched }
+
+    /// How many times round the day goes: once, or twice for the 12-hour face.
+    var turns: Int { self == .twelve ? 2 : 1 }
+
+    /// Lanes on each ring: the line and two beside it, or on the 12-hour face the line and one,
+    /// outside the outer ring and inside the inner one.
+    var laneCount: Int { self == .twelve ? 2 : 3 }
+
+    /// The least stretch of its ring a task on the line is drawn in, in degrees: enough for a
+    /// circle as wide as the pill is thick. The inner ring is smaller, so it needs more degrees.
+    func leastDegrees(ring: Int) -> Double {
+        self == .twelve ? (ring == 0 ? 15 : 20) : 16
+    }
+
+    /// A finger nearer the middle than this share of the dial's radius is on the inner ring.
+    static let ringBoundaryShare = 87.5 / 130
+
+    /// The ring a minute of the day is on.
+    func ring(ofMinute minute: Double) -> Int {
+        self == .twelve && minute >= 720 ? 1 : 0
+    }
+}
+
 /// How the day is laid round the circle. Midnight is always at the top and the order of the day
 /// never changes, but the circle is not an honest clock: on one, a 15-minute task is about 6 points
 /// of line, too small to see, to carry a symbol or to hold. There are two layouts.
@@ -120,6 +172,24 @@ struct DayDialScale {
     /// `leastTaskDegrees`, enough for a pill on the line as long as it is thick.
     static func resting(tasks: [(start: Double, end: Double)], leastTaskDegrees: Double = 16) -> DayDialScale {
         resting(spans: tasks.map { Span(start: $0.start, end: $0.end, least: leastTaskDegrees) })
+    }
+
+    // MARK: A true clock
+
+    /// The day at one size all round: once round the circle, or twice for a 12-hour face, where
+    /// angles past 360 are on the inner ring.
+    static func clock(_ face: DialFace) -> DayDialScale {
+        DayDialScale(stretches: [Stretch(from: 0, to: minutesInDay, angleFrom: 0, angleTo: 360 * Double(face.turns))])
+    }
+
+    /// 360, or 720 for a scale that goes round twice.
+    var fullTurn: Double { stretches.last?.angleTo ?? 360 }
+
+    /// The minute of the day under a finger: its angle, and how far it is from the middle as a share
+    /// of the dial's radius, which says which ring it is on when there are two.
+    func minute(atDegrees degrees: Double, distanceShare: Double) -> Double {
+        let inner = fullTurn > 360 && distanceShare < DialFace.ringBoundaryShare
+        return minute(at: degrees + (inner ? 360 : 0))
     }
 
     // MARK: While one task is held
@@ -297,7 +367,7 @@ struct DayDialScale {
 
     /// The minute of the day at an angle in degrees clockwise from the top.
     func minute(at angle: Double) -> Double {
-        let angle = max(0, min(360, angle))
+        let angle = max(0, min(fullTurn, angle))
         guard let stretch = stretches.first(where: { angle <= $0.angleTo }) ?? stretches.last else {
             return angle / 360 * Self.minutesInDay
         }
@@ -333,6 +403,12 @@ struct DayDialLayout {
         var to: Double
         /// It stands beside other tasks on the outer lane, and so is not drawn at its exact time.
         var sharesLane = false
+        /// 0 the outer ring, 1 the inner ring of a 12-hour face. Its angles are on its own ring.
+        var ring = 0
+        /// A task that runs across noon on a 12-hour face is in two parts, one on each ring.
+        var part = 0
+        /// Tells the parts of one task apart, where the pieces are listed for drawing.
+        var key: String { part == 0 ? id : "\(id)#\(part)" }
     }
 
     static let line = 0
@@ -352,10 +428,16 @@ struct DayDialLayout {
     /// that the same day is always laid out the same way whatever order it came in. Of tasks that
     /// start together the longest keeps the line, and the briefer ones sit over it.
     let tasks: [Task]
-    /// The lane each task was dealt, from 0 up. Lanes past the third are drawn on the outer lane.
+    /// The lane each task was dealt, from 0 up. Lanes past the last are drawn on the outer lane.
     let lanes: [String: Int]
+    let face: DialFace
 
-    init(tasks: [Task]) {
+    /// - Parameter face: On a true clock, a task too short to be drawn at its length is laid out
+    ///   as the circle it is drawn as, round its middle, so that one that would touch it is
+    ///   dealt the next lane.
+    init(tasks: [Task], face: DialFace) {
+        self.face = face
+        let tasks = face.isClock ? tasks.map { Self.drawn($0, on: face) } : tasks
         let sorted = tasks.sorted { first, second in
             if first.start != second.start { return first.start < second.start }
             if first.end != second.end { return first.end > second.end }
@@ -377,10 +459,32 @@ struct DayDialLayout {
         self.lanes = lanes
     }
 
+    /// The stretch a task is drawn over on a true clock: its own, or if that is shorter than a
+    /// pill is thick, a circle's worth round its middle, kept inside its ring.
+    private static func drawn(_ task: Task, on face: DialFace) -> Task {
+        let ring = face.ring(ofMinute: task.start)
+        let least = face.leastDegrees(ring: ring) * DayDialScale.minutesInDay / (360 * Double(face.turns))
+        guard task.end - task.start < least else { return task }
+        let middle = (task.start + task.end) / 2
+        var start = middle - least / 2
+        var end = middle + least / 2
+        let low = face == .twelve ? Double(ring) * 720 : 0
+        let high = face == .twelve ? low + 720 : DayDialScale.minutesInDay
+        if start < low {
+            end += low - start
+            start = low
+        }
+        if end > high {
+            start -= end - high
+            end = high
+        }
+        return Task(id: task.id, start: start, end: end)
+    }
+
     /// The lane a task is drawn on.
     func drawnLane(of id: String) -> Int {
         let lane = lanes[id] ?? Self.line
-        return lane > Self.inner ? Self.outer : lane
+        return lane >= face.laneCount ? Self.outer : lane
     }
 
     /// The groups of tasks that have to stand beside each other on the outer lane: each has a
@@ -418,11 +522,13 @@ struct DayDialLayout {
 
     /// The layout the day is shown in.
     func resting() -> DayDialScale {
-        DayDialScale.resting(spans: spans(moving: false))
+        face.isClock ? .clock(face) : DayDialScale.resting(spans: spans(moving: false))
     }
 
-    /// The layout while the task `held` is held. Every other task stays on the lane it had.
+    /// The layout while the task `held` is held. Every other task stays on the lane it had. On a
+    /// true clock nothing moves: the others only grow slimmer.
     func moving(from resting: DayDialScale, holding held: String) -> DayDialScale {
+        if face.isClock { return resting }
         let task = tasks.first { $0.id == held }
         // A task on the line keeps its place under the finger. One on another lane sits over a
         // task that is about to shrink, so it cannot.
@@ -441,7 +547,7 @@ struct DayDialLayout {
                 shared[task.id] = (from + each * Double(place), from + each * Double(place + 1))
             }
         }
-        return tasks.filter { $0.id != held }.map { task in
+        let whole = tasks.filter { $0.id != held }.map { task in
             if let place = shared[task.id] {
                 return Piece(id: task.id, lane: Self.outer, from: place.from, to: place.to, sharesLane: true)
             }
@@ -451,6 +557,26 @@ struct DayDialLayout {
                 from: scale.angle(startingAt: task.start),
                 to: scale.angle(at: task.end)
             )
+        }
+        guard scale.fullTurn > 360 else { return whole }
+        // Two rings: angles past 360 are on the inner ring, and a task across noon is in two parts.
+        return whole.flatMap { piece -> [Piece] in
+            if piece.from < 360, piece.to > 360 {
+                var morning = piece
+                morning.to = 360
+                var afternoon = piece
+                afternoon.from = 0
+                afternoon.to = piece.to - 360
+                afternoon.ring = 1
+                afternoon.part = 1
+                return [morning, afternoon]
+            }
+            guard piece.from >= 360 else { return [piece] }
+            var inner = piece
+            inner.from -= 360
+            inner.to -= 360
+            inner.ring = 1
+            return [inner]
         }
     }
 }
