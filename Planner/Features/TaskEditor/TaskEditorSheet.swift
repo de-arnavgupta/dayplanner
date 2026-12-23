@@ -251,7 +251,7 @@ struct TaskEditorSheet: View {
         .scrollDismissesKeyboard(.interactively)
         .scrollBounceBehavior(.basedOnSize)
         .background(PlannerTheme.paperCanvas)
-        .stageBottomBar {
+        .sheetFooterBar {
             Button(action: goToWhen) {
                 Text("Next")
                     .frame(maxWidth: .infinity)
@@ -738,7 +738,7 @@ struct TaskEditorSheet: View {
         .background(PlannerTheme.paperCanvas)
         .animation(reduceMotion ? nil : PlannerMotion.quick, value: scheduleMode)
         .animation(reduceMotion ? nil : PlannerMotion.quick, value: startMinute)
-        .stageBottomBar {
+        .sheetFooterBar {
             if isNew {
                 Button {
                     path = [.when, .details]
@@ -1603,22 +1603,6 @@ private struct ChoiceCapsule: View {
             button.buttonStyle(.borderedProminent)
         } else {
             button.buttonStyle(.bordered).tint(.primary)
-        }
-    }
-}
-
-private extension View {
-    /// The button at the foot of a stage (Next, More Details). On iOS 26 it sits in the system's
-    /// own bar, which fades what scrolls beneath it; before that, on the sheet's paper, so words
-    /// passing under it at large text sizes never show through the button.
-    @ViewBuilder
-    func stageBottomBar<Bar: View>(@ViewBuilder _ bar: @escaping () -> Bar) -> some View {
-        if #available(iOS 26.0, *) {
-            safeAreaBar(edge: .bottom, content: bar)
-        } else {
-            safeAreaInset(edge: .bottom) {
-                bar().background(PlannerTheme.paperCanvas)
-            }
         }
     }
 }
