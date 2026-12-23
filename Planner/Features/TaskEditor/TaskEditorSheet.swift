@@ -169,14 +169,6 @@ struct TaskEditorSheet: View {
         // face, day, time and length) sits above it, and the rest of the task is just below.
         .presentationDetents([.large])
         .interactiveDismissDisabled(hasUnsavedChanges)
-        .confirmationDialog(
-            "Discard your changes?",
-            isPresented: $showDiscardConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Discard Changes", role: .destructive) { dismiss() }
-            Button("Keep Editing", role: .cancel) {}
-        }
         .sheet(isPresented: $showIconPicker) {
             IconPickerSheet(
                 selectedSymbol: Binding(
@@ -1138,10 +1130,22 @@ struct TaskEditorSheet: View {
     private func editorToolbar(isRoot: Bool) -> some ToolbarContent {
         if isRoot {
             ToolbarItem(placement: .cancellationAction) {
-                if #available(iOS 26.0, *) {
-                    Button("Close", systemImage: "xmark", role: .close, action: close)
-                } else {
-                    Button("Cancel", action: close)
+                Group {
+                    if #available(iOS 26.0, *) {
+                        Button("Close", systemImage: "xmark", role: .close, action: close)
+                    } else {
+                        Button("Cancel", action: close)
+                    }
+                }
+                // Asked from the ✕ itself, so the question comes out of the button that raised it
+                // (as Mail does) rather than over the middle of the sheet and its Next button.
+                .confirmationDialog(
+                    "Discard your changes?",
+                    isPresented: $showDiscardConfirmation,
+                    titleVisibility: .visible
+                ) {
+                    Button("Discard Changes", role: .destructive) { dismiss() }
+                    Button("Keep Editing", role: .cancel) {}
                 }
             }
         }
