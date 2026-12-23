@@ -2165,7 +2165,9 @@ func lineUpMovesCalendarEvents() throws {
     #expect(!before.contains("-"))
     #expect(before.hasPrefix("15"))
     let links = TaskReadSheet.links(in: "See https://example.com/a and https://example.com/a again, then www.apple.com, not mailto:me@example.com")
-    #expect(links.map(\.absoluteString) == ["https://example.com/a", "http://www.apple.com"])
+    // A bare "www." address gets http before iOS 27.2 and https from it: either is a link.
+    #expect(links.map { $0.host() } == ["example.com", "www.apple.com"])
+    #expect(links.first?.absoluteString == "https://example.com/a")
 }
 
 @Test("Repeats fall on chosen weekdays, every other week and once a year, an end date stops them, and the first day always counts")
