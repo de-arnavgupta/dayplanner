@@ -132,13 +132,15 @@ struct DayDialDayView: View {
                         }
                     }
 
-                    // Left undone on earlier days: one row, on today, that opens them all (MED-11.1).
-                    if relation == .today, let onOpenUnfinished {
-                        let earlier = LateTasks.earlier(from: allTasks, before: context.date, calendar: calendar)
-                        if !earlier.isEmpty {
-                            Section {
-                                linkRow("\(earlier.count) not done from earlier", systemImage: "arrow.uturn.forward", hint: "Opens Unfinished Tasks", open: onOpenUnfinished)
-                            }
+                    // Left undone on earlier days, on today: a quiet link beside the first heading
+                    // that opens them all (MED-11.1). With no heading to sit beside, a row.
+                    let earlierCount = relation == .today && onOpenUnfinished != nil
+                        ? LateTasks.earlier(from: allTasks, before: context.date, calendar: calendar).count
+                        : 0
+                    let firstPart = DayPart.allCases.first { part in blocks.contains { part.contains($0.startMinute) } }
+                    if earlierCount > 0, firstPart == nil, let onOpenUnfinished {
+                        Section {
+                            linkRow("\(earlierCount) not done from earlier", systemImage: "arrow.uturn.forward", hint: "Opens Unfinished Tasks", open: onOpenUnfinished)
                         }
                     }
 
@@ -177,7 +179,7 @@ struct DayDialDayView: View {
                         ForEach(DayPart.allCases) { part in
                             let rows = blocks.filter { part.contains($0.startMinute) }
                             if !rows.isEmpty {
-                                Section(part.rawValue) {
+                                Section {
                                     ForEach(rows) { block in
                                         let task = tasksByID[block.taskID]
                                         if let task, !task.subtasks.isEmpty, !block.isBookendAnchor {
@@ -191,6 +193,14 @@ struct DayDialDayView: View {
                                             }
                                         } else {
                                             row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond, overlap: overlaps[block.id], tasksByID: tasksByID)
+                                        }
+                                    }
+                                } header: {
+                                    HStack(alignment: .firstTextBaseline) {
+                                        Text(part.rawValue)
+                                        Spacer(minLength: 8)
+                                        if part == firstPart, earlierCount > 0, let onOpenUnfinished {
+                                            earlierLink(earlierCount, open: onOpenUnfinished)
                                         }
                                     }
                                 }
@@ -718,6 +728,25 @@ struct DayDialDayView: View {
 
     /// A row that opens somewhere else: "7 not done from earlier" at the top of today, opening
     /// Unfinished Tasks, and "3 waiting in Inbox" at its end.
+    /// The tasks left undone on earlier days, as a small link at the end of the first heading.
+    private func earlierLink(_ count: Int, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: 3) {
+                Text("\(count) from earlier")
+                Image(systemName: "chevron.forward")
+                    .font(.caption.weight(.semibold))
+                    .imageScale(.small)
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(PlannerTheme.accentText)
+            .textCase(nil)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(count) not done from earlier")
+        .accessibilityHint("Opens Unfinished Tasks")
+    }
+
     private func linkRow(_ text: String, systemImage: String, hint: String, open: @escaping () -> Void) -> some View {
         Button(action: open) {
             HStack(spacing: 12) {
