@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Body, Mind and People, each none to heavy. All three are shown, the ones at none too, so the
+/// Physical, Mental and Social, each none to heavy. All three are shown, the ones at none too, so the
 /// person can say which kind something takes.
 struct EffortPickers: View {
     @Binding var levels: [Int]
