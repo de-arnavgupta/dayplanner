@@ -415,10 +415,18 @@ struct RootShellView: View {
             if #available(iOS 26.1, *) {
                 // The system's own slot above the tab bar, as Music's mini player uses, there only
                 // while it has something to say.
-                tabs.tabViewBottomAccessory(isEnabled: showsNowBar) { nowBar }
+                // Scrolling down shrinks the tab bar to one button and the Now bar moves up beside
+                // it, as in Music, so two bars stop covering the list; scrolling up brings both back.
+                tabs.tabViewBottomAccessory(isEnabled: showsNowBar) {
+                    NowBarPlacementReader { nowBar(compact: $0) }
+                }
+                .tabBarMinimizeBehavior(.onScrollDown)
             } else if #available(iOS 26.0, *) {
                 // iOS 26.0 cannot take the slot away; it stays, empty when there is nothing on.
-                tabs.tabViewBottomAccessory { nowBar }
+                tabs.tabViewBottomAccessory {
+                    NowBarPlacementReader { nowBar(compact: $0) }
+                }
+                .tabBarMinimizeBehavior(.onScrollDown)
             } else {
                 tabs
             }
@@ -465,7 +473,9 @@ struct RootShellView: View {
     }
 
     /// The strip above the tab bar: what is on now, and the +.
-    private var nowBar: some View {
+    private var nowBar: some View { nowBar(compact: false) }
+
+    private func nowBar(compact: Bool) -> some View {
         NowBar(
             allTasks: allTasks,
             selectedTab: displayedTab,
@@ -479,7 +489,8 @@ struct RootShellView: View {
                     UndoCenter.shared.undo(in: modelContext)
                 }
                 AudioHapticEngine.shared.playSelectionTick()
-            }
+            },
+            compact: compact
         )
     }
 
