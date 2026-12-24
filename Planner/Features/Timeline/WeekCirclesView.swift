@@ -4,8 +4,8 @@ import SwiftUI
 /// while ahead, coloured as tasks happen, and on today the hand) and the day's tasks by name, each
 /// with its symbol in its colour and struck through once done. The week's total is beneath.
 ///
-/// Tap a day and it zooms open into that day's full page, which goes back to the week. Hold a day
-/// to open it on Today or add a task on it. The weeks either side are a swipe away, in a pager.
+/// Tap a day and it zooms open into that day's full page, which goes back to the week. An empty
+/// day has a + of its own; hold any day to open it on Today or add a task on it. The weeks either side are a swipe away, in a pager.
 struct WeekCirclesView: View {
     let anchorDate: Date
     let allTasks: [PlannerTask]
@@ -164,6 +164,8 @@ struct WeekCirclesView: View {
         let isToday = calendar.isDateInToday(day.day)
         // A little darker than on the plain paper, to read as well on today's washed row.
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable(minimumContrast: 5.5)
+        // A day still to come with nothing on it has its own +, one tap from planning it.
+        let invites = day.entries.isEmpty && !isPast(day.day)
 
         return NavigationLink(value: WeekDayRoute(day: day.day)) {
             HStack(alignment: .top, spacing: 14) {
@@ -176,11 +178,15 @@ struct WeekCirclesView: View {
                         Text("Nothing planned")
                             .font(.subheadline)
                             .foregroundStyle(PlannerTheme.inkSecondary)
+                        // Very large text needs the row's whole width, so the + goes beneath it.
+                        if invites, typeSize.isAccessibilitySize { addButton(day.day, accent: accent) }
                     } else {
                         fittingNames(day.entries)
                             .font(.subheadline)
                     }
                 }
+
+                if invites, !typeSize.isAccessibilitySize { addButton(day.day, accent: accent) }
             }
             .padding(.vertical, 4)
             .contentShape(.rect)
@@ -198,6 +204,18 @@ struct WeekCirclesView: View {
             Button("Open on Today") { onOpenOnToday(day.day) }
             Button("Add a task") { onAdd(day.day) }
         }
+    }
+
+    private func addButton(_ day: Date, accent: Color) -> some View {
+        Button { onAdd(day) } label: {
+            Image(systemName: "plus")
+                .font(.body.weight(.medium))
+                .foregroundStyle(accent)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .padding(.vertical, 2)
     }
 
     /// As many of the day's tasks as fit in two lines, and how many more there are.
