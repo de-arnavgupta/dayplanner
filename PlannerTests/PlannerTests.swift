@@ -2555,3 +2555,27 @@ func pastedListIsNotReturn() {
     #expect(TaskEditorSheet.pastedLines(from: "Gym", to: "Gym\n") == nil)
     #expect(TaskEditorSheet.pastedLines(from: "Buy milk", to: "Buy\n milk") == nil)
 }
+
+@Suite("Inbox groups by age")
+struct InboxAgeTests {
+    private let calendar: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "Europe/London")!
+        return c
+    }()
+
+    private func date(_ day: Int, _ hour: Int) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))!
+    }
+
+    @Test("Added today, this week (1 to 6 days ago) or earlier, by calendar day, not by 24 hours")
+    func ages() {
+        let now = date(24, 9)
+        #expect(InboxView.Age.of(date(24, 0), now: now, calendar: calendar) == .today)
+        // Late last night is yesterday, though fewer than 24 hours ago.
+        #expect(InboxView.Age.of(date(23, 23), now: now, calendar: calendar) == .week)
+        #expect(InboxView.Age.of(date(18, 8), now: now, calendar: calendar) == .week)
+        #expect(InboxView.Age.of(date(17, 20), now: now, calendar: calendar) == .earlier)
+        #expect(InboxView.Age.of(date(1, 12), now: now, calendar: calendar) == .earlier)
+    }
+}
