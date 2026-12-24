@@ -412,12 +412,13 @@ struct GuideDialSpot: Equatable {
 }
 
 extension DayDialPill {
-    /// Where a pill is drawn on the dial among the others, in degrees clockwise from the top: the
-    /// dial squeezes empty hours, so this comes from its own layout rather than from the clock.
+    /// Where a pill is drawn on the guide's dial among the others, in degrees clockwise from the
+    /// top. The guide always shows the 24-hour face; a short task is drawn wider than its time, so
+    /// this comes from the dial's own layout rather than from the clock.
     static func degrees(of id: String, among pills: [DayDialPill]) -> (from: Double, to: Double, middle: Double) {
         let layout = DayDialLayout(tasks: pills.map {
             DayDialLayout.Task(id: $0.id, start: Double($0.startMinute), end: Double(max($0.endMinute, $0.startMinute + 1)))
-        })
+        }, face: .day24)
         let piece = layout.pieces(on: layout.resting()).first { $0.id == id }
         let from = piece?.from ?? 0
         let to = piece?.to ?? 0
@@ -428,6 +429,6 @@ extension DayDialPill {
     static func minute(atDegrees degrees: Double, among pills: [DayDialPill]) -> Double {
         DayDialLayout(tasks: pills.map {
             DayDialLayout.Task(id: $0.id, start: Double($0.startMinute), end: Double(max($0.endMinute, $0.startMinute + 1)))
-        }).resting().minute(at: degrees)
+        }, face: .day24).resting().minute(at: degrees)
     }
 }

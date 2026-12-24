@@ -60,6 +60,12 @@ struct RootShellView: View {
     /// The Inbox is choosing several: its own bar of actions takes the bottom, so the Now bar waits.
     @State private var isInboxSelecting = false
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: Date())
+    /// How much of the top Today's bars have (see ScrollChrome): at the top everything; scrolling
+    /// down nothing, for the most room; scrolling back up the bar, with the small dial in it.
+    @State private var dayChrome = ScrollChrome.top
+    private var dayFolded: Bool { dayChrome != .top }
+    /// Raised to bring the day back to its top, where the dial is.
+    @State private var dayScrollToTop = 0
     @State private var dateTransitionForward: Bool = true
     /// Set while a sideways drag on the day turned out to be a task being moved.
     @State private var perspective: TimelinePerspective = .daily
@@ -88,9 +94,10 @@ struct RootShellView: View {
     /// Set while a drag starts from the +, so lifting the finger doesn't also count as a tap.
     @State private var fabDragStarted = false
     @State private var isInboxDragInFlight = false
-    @Namespace private var chromeNamespace
     /// The Week's circles zoom open into their day.
     @Namespace private var weekZoom
+    /// The day opened from the week, while it is on screen.
+    @State private var openedDay: Date?
     /// The day a task was just saved to, so the timeline can move there once the editor closes.
     @State private var savedTaskDayKey: String?
     @State private var syncTask: Task<Void, Never>?
@@ -135,17 +142,12 @@ struct RootShellView: View {
             Color.clear
                 .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { rootBottomInset = $0 }
 
-            Group {
-                if horizontalSizeClass == .regular {
-                    regularSplitContent
-                } else {
-                    compactContent
-                }
-            }
+            // One set of system tabs everywhere: a tab bar on iPhone and in narrow windows, a tab
+            // bar that opens into a sidebar on iPad.
+            tabContent
             // Links and text buttons take the tint: the app colour at a shade that reads as text.
             .tint(accent.readable())
 
-            floatingChromeOverlay
 
             // Its own view: it follows the finger, and reading the drag location here would re-render
             // the whole shell (tabs, timeline, Inbox) on every touch move.
@@ -348,8 +350,19 @@ struct RootShellView: View {
         }
     }
 
-    private var compactContent: some View {
-        let tabs = TabView(selection: $selectedTab) {
+    private var tabContent: some View {
+        // Tapping the tab already open goes back to its top, as across iPhone. Today's list sits
+        // in the sideways pager, where the system cannot find it, so Today does it itself.
+        let selection = Binding<RootTab>(
+            get: { selectedTab },
+            set: { tab in
+                if tab == selectedTab, tab == .timeline, perspective == .daily {
+                    dayScrollToTop += 1
+                }
+                selectedTab = tab
+            }
+        )
+        let tabs = TabView(selection: selection) {
             Tab(RootTab.timeline.title, systemImage: RootTab.timeline.iconName, value: RootTab.timeline) {
                 // While a timeline task has opened the Inbox from the Now bar, the Inbox is shown
                 // over the timeline in this tab, so the drag that began here keeps tracking.
@@ -395,6 +408,8 @@ struct RootShellView: View {
                 .nowBarBelow(on: !hasLiquidGlass && showsNowBar) { nowBar }
             }
         }
+        // On iPad the tabs sit at the top and open into a sidebar; on iPhone this is the tab bar.
+        .tabViewStyle(.sidebarAdaptable)
 
         return Group {
             if #available(iOS 26.1, *) {
@@ -516,7 +531,7 @@ struct RootShellView: View {
     /// The Week tab: seven small circles. Tapping a day zooms it open into its full page.
     private var weekWorkspace: some View {
         // The weeks lie side by side, and a swipe pages to the next as the days do on Today.
-        DatePager(position: weekPage, range: -520...520) { offset, _ in
+        DatePager(position: weekPage, range: -520...520) { offset, isCurrent in
             WeekCirclesView(
                 anchorDate: Self.weekDay(atPage: offset, from: selectedDate),
                 allTasks: allTasks,
@@ -529,43 +544,79 @@ struct RootShellView: View {
                 },
                 onAdd: { day in
                     editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
-                }
+                },
+                isCurrent: isCurrent
             )
         }
         .navigationDestination(for: WeekDayRoute.self) { route in
-            DayDialDayView(
-                date: route.day,
-                allTasks: allTasks,
-                dragCoordinator: dragCoordinator,
-                onTapTask: { task in
-                    editorPresentation = TaskEditorPresentation(
-                        taskID: task.id,
-                        prefilledDayKey: DayKeyFormatter.string(from: route.day)
+            OpenedDay(day: route.day) { $day in
+                // The days beside it are a swipe away, as on Today.
+                DatePager(
+                    position: Binding(get: { Self.page(of: day) }, set: { day = Self.day(atPage: $0) }),
+                    range: -3650...3650,
+                    isLocked: dragCoordinator.isDragging
+                ) { offset, isCurrent in
+                    let pageDay = Self.day(atPage: offset)
+                    DayDialDayView(
+                        date: pageDay,
+                        allTasks: allTasks,
+                        dragCoordinator: dragCoordinator,
+                        onTapTask: { task in
+                            editorPresentation = TaskEditorPresentation(
+                                taskID: task.id,
+                                prefilledDayKey: DayKeyFormatter.string(from: pageDay)
+                            )
+                        },
+                        onFocusTask: { task in focus.open(task) },
+                        onDropComplete: handleDropResult,
+                        isCurrent: isCurrent,
+                        onAddTask: { addTask(on: pageDay) }
                     )
-                },
-                onFocusTask: { task in focus.open(task) },
-                onDropComplete: handleDropResult
-            )
-            .background(PlannerTheme.paperCanvas.ignoresSafeArea())
-            .navigationTitle(route.day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationTransition(.zoom(sourceID: route.day, in: weekZoom))
+                }
+                .clipShape(SidesOnlyClip())
+                .background(PlannerTheme.paperCanvas.ignoresSafeArea())
+                .navigationTitle(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Add Task", systemImage: "plus") { addTask(on: day) }
+                            .tint(TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable())
+                    }
+                }
+                // Back closes into the row of the day on screen, not the one first opened.
+                .navigationTransition(.zoom(sourceID: day, in: weekZoom))
+                .onAppear { openedDay = day }
+                .onDisappear { openedDay = nil }
+                .onChange(of: day) { _, day in
+                    openedDay = day
+                    // Swiped into another week: the week beneath follows, so Back finds the day.
+                    if !Calendar.current.isDate(day, equalTo: selectedDate, toGranularity: .weekOfYear) {
+                        selectedDate = day
+                    }
+                }
+            }
         }
         .background(PlannerTheme.paperCanvas.ignoresSafeArea())
+        // The system's title, as on Today and Inbox: large, with the week's dates beneath.
+        .navigationTitle("Week")
+        .plannerSubtitle(weekRangeText)
+        // Always in the bar. A large title would have to shrink as the week is scrolled, and the
+        // bar cannot see a list inside the sideways pager: told by the list instead, the title
+        // growing and shrinking moved the list, which took that for scrolling, and so on.
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
         .toolbar { weekToolbar }
     }
 
+    /// A new task on a day opened from the week.
+    private func addTask(on day: Date) {
+        AudioHapticEngine.shared.playSelectionTick()
+        editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
+    }
+
     @ToolbarContentBuilder
     private var weekToolbar: some ToolbarContent {
-        // A title, so it sits on the bar with no glass capsule of its own.
-        if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .topBarLeading) { weekTitle }
-                .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .topBarLeading) { weekTitle }
-        }
         // Back to this week, when another is on screen: the same text action as on Today.
         if !Calendar.current.isDate(selectedDate, equalTo: Date(), toGranularity: .weekOfYear) {
             ToolbarItem(placement: .topBarTrailing) { todayButton }
@@ -590,22 +641,9 @@ struct RootShellView: View {
         .tint(TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable())
     }
 
-    /// "Week", with its dates beneath: the same two lines as Today's title, so the bar keeps its shape.
-    private var weekTitle: some View {
-        let days = WeekCirclesView.days(of: selectedDate, calendar: .current)
-        let range = (days.first ?? selectedDate)..<(days.last ?? selectedDate)
-        return VStack(alignment: .leading, spacing: 0) {
-            Text("Week")
-                .font(.title3.weight(.bold))
-                .foregroundStyle(PlannerTheme.inkPrimary)
-            Text(range.formatted(.interval.day().month(.wide)))
-                .font(.caption)
-                .foregroundStyle(PlannerTheme.inkSecondary)
-        }
-        .lineLimit(1)
-        .fixedSize()
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+    /// The dates of the week on screen, beneath its title.
+    private var weekRangeText: String {
+        WeekCirclesView.rangeText(WeekCirclesView.days(of: selectedDate, calendar: .current), calendar: .current)
     }
 
     /// The ••• menu: the places visited now and then.
@@ -640,7 +678,7 @@ struct RootShellView: View {
     }
 
     /// The tab drawn as selected in the bottom bar: the screen actually showing, which a drag can
-    /// switch without changing tabs (see `compactContent`).
+    /// switch without changing tabs (see `tabContent`).
     private var displayedTab: RootTab {
         if isInboxDragInFlight { return .timeline }
         if dragCoordinator.isInboxRevealedForTimelineDrag && selectedTab == .timeline { return .inbox }
@@ -712,51 +750,11 @@ struct RootShellView: View {
         }
     }
 
-    private var regularSplitContent: some View {
-        NavigationSplitView {
-            inboxScreen
-                .navigationTitle("Inbox")
-        } detail: {
-            NavigationStack {
-                timelineWorkspace
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button {
-                                showSettings = true
-                            } label: {
-                                Label("Settings", systemImage: "gearshape")
-                            }
-                        }
-                    }
-            }
-        }
-    }
-
     private var timelineWorkspace: some View {
         let calendar = Calendar.current
         let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
 
         return VStack(spacing: 0) {
-
-            if perspective == .daily {
-                WeekHeaderStripView(
-                    selectedDate: Binding(
-                        get: { selectedDate },
-                        set: { newDate in
-                            let forward = calendar.startOfDay(for: newDate) >= calendar.startOfDay(for: selectedDate)
-                            dateTransitionForward = forward
-                            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
-                                selectedDate = newDate
-                            }
-                        }
-                    ),
-                    allTasks: allTasks,
-                    dragCoordinator: dragCoordinator,
-                    copiedDaySourceKey: $copiedDayTasksSourceKey,
-                    onOpenCatchUp: { showCatchUpSheet = true },
-                    onPasteDay: pasteCopiedDay
-                )
-            }
 
             Group {
                 switch perspective {
@@ -786,7 +784,9 @@ struct RootShellView: View {
                             onOpenEnergy: { showEnergySheet = true },
                             onAddTask: {
                                 editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
-                            }
+                            },
+                            onChromeChange: { chrome in setChrome(chrome) },
+                            scrollToTop: dayScrollToTop
                         )
                     }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
@@ -795,29 +795,94 @@ struct RootShellView: View {
                     EmptyView()
                 }
             }
+            // Over the days, not above them: folding it away does not move what is being read.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                // Away while the day is scrolled down (back for a task being carried, which may be
+                // dropped on another day), so the list has the room.
+                if perspective == .daily && (!dayFolded || dragCoordinator.isDragging || horizontalSizeClass == .regular) {
+                    WeekHeaderStripView(
+                        selectedDate: Binding(
+                            get: { selectedDate },
+                            set: { newDate in
+                                let forward = calendar.startOfDay(for: newDate) >= calendar.startOfDay(for: selectedDate)
+                                dateTransitionForward = forward
+                                PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+                                    selectedDate = newDate
+                                }
+                            }
+                        ),
+                        allTasks: allTasks,
+                        dragCoordinator: dragCoordinator,
+                        copiedDaySourceKey: $copiedDayTasksSourceKey,
+                        onOpenCatchUp: { showCatchUpSheet = true },
+                        onPasteDay: pasteCopiedDay
+                    )
+                    .background(PlannerTheme.paperCanvas)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
         }
+        // The neighbouring days and weeks wait just off each side. On iPad the sidebar is glass
+        // over the screen's edge, so they are cut at the sides, never at the top or bottom where
+        // the list runs on under the bars.
+        .clipShape(SidesOnlyClip())
         .background(PlannerTheme.paperCanvas.ignoresSafeArea())
-        // A real navigation bar: the system supplies Liquid Glass, 44pt targets and the
-        // scroll-edge effect instead of the old hand-built header row.
+        // The system's title, as on Week and Inbox: which day in words, large, with its date
+        // beneath. Its menu chooses another day.
+        .navigationTitle(dayTitle)
+        .plannerSubtitle(daySubtitle)
+        // Always in the bar, as the week's (see weekWorkspace).
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarTitleMenu { dateMenu }
         .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
         .toolbar { timelineToolbar(accent: accent) }
+        // Away while the day is scrolled down, for the most room; back as it is scrolled up.
+        .toolbarVisibility(dayBarHidden ? .hidden : .visible, for: .navigationBar)
+        // With the bar away, the list fades out under the clock and battery instead of running
+        // beneath them, as in Safari.
+        .overlay(alignment: .top) {
+            if dayBarHidden {
+                GeometryReader { proxy in
+                    LinearGradient(
+                        stops: [
+                            .init(color: PlannerTheme.paperCanvas, location: 0),
+                            .init(color: PlannerTheme.paperCanvas, location: 0.65),
+                            .init(color: PlannerTheme.paperCanvas.opacity(0), location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: proxy.safeAreaInsets.top + 18)
+                }
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
     }
 
     @ToolbarContentBuilder
     private func timelineToolbar(accent: Color) -> some ToolbarContent {
-        // Leading: the date title (opens the calendar). It is a title, so it shouldn't sit in a glass capsule.
-        if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .topBarLeading) { dateTitleButton(accent: accent) }
-                .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .topBarLeading) { dateTitleButton(accent: accent) }
-        }
-
         // Trailing: the text action stays apart from the symbol actions (HIG toolbar grouping).
         if !Calendar.current.isDateInToday(selectedDate) {
             ToolbarItem(placement: .topBarTrailing) { todayButton }
             // Today is a text action: its own capsule, apart from the symbol buttons.
+            if #available(iOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
+        }
+
+        // The day's dial, small, while the big one is scrolled out of sight: a tap brings it back.
+        if dayFolded, horizontalSizeClass != .regular {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    dayScrollToTop += 1
+                } label: {
+                    MiniDayDial(date: selectedDate, allTasks: allTasks)
+                }
+                .accessibilityLabel("Show the Dial")
+            }
             if #available(iOS 26.0, *) {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
@@ -901,48 +966,34 @@ struct RootShellView: View {
         return selectedDate.formatted(style)
     }
 
-    private func dateTitleButton(accent: Color) -> some View {
-        Button {
-            AudioHapticEngine.shared.playSelectionTick()
-            showMonthCalendarSheet = true
-        } label: {
-            HStack(spacing: 6) {
-                // The day view says which day in words, with its date beneath. Week and month
-                // say the month, with the year beside it in the quieter ink.
-                if perspective == .daily {
-                    // The title is swapped as the system swaps a changing title: the old one
-                    // blurs away as the new one sharpens in. With Reduce Motion, it fades.
-                    ZStack(alignment: .leading) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(dayTitle)
-                                .font(.title3.weight(.bold))
-                                .foregroundStyle(PlannerTheme.inkPrimary)
-                            Text(daySubtitle)
-                                .font(.caption)
-                                .foregroundStyle(PlannerTheme.inkSecondary)
-                        }
-                        .id(DayKeyFormatter.string(from: selectedDate))
-                        .transition(reduceMotion ? AnyTransition.opacity : AnyTransition(.blurReplace))
-                    }
-                    .lineLimit(1)
-                    // A toolbar title gets only the leftover width and would truncate to "…".
-                    .fixedSize()
-                } else {
-                    Text("\(Text(selectedDate.formatted(.dateTime.month(.wide))).foregroundStyle(PlannerTheme.inkPrimary)) \(Text(selectedDate.formatted(.dateTime.year())).foregroundStyle(PlannerTheme.inkSecondary))")
-                        .font(.title3.weight(.bold))
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(PlannerTheme.inkSecondary)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Choose date, currently \(selectedDate.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))")
+    /// The day's bars follow its list (see ScrollChrome).
+    private func setChrome(_ chrome: ScrollChrome) {
+        guard selectedTab == .timeline else { return }
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { dayChrome = chrome }
     }
 
+    /// Today's bar is away while the day is scrolled down on a phone, but never while a task is
+    /// carried (its tabs and days are where it may be dropped).
+    private var dayBarHidden: Bool {
+        dayChrome == .hidden && horizontalSizeClass != .regular && !dragCoordinator.isDragging
+    }
+
+    /// The title's menu: another day, chosen on the calendar, or back to today.
+    @ViewBuilder
+    private var dateMenu: some View {
+        Button("Choose a Date", systemImage: "calendar") {
+            AudioHapticEngine.shared.playSelectionTick()
+            showMonthCalendarSheet = true
+        }
+        if !Calendar.current.isDateInToday(selectedDate) {
+            Button("Go to Today", systemImage: "arrow.uturn.backward") {
+                AudioHapticEngine.shared.playSelectionTick()
+                let today = Calendar.current.startOfDay(for: Date())
+                dateTransitionForward = today >= selectedDate
+                PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { selectedDate = today }
+            }
+        }
+    }
 
     /// "Moved to 08:00 · Undo" after a drop or delete, above the bar.
     @ViewBuilder
@@ -967,24 +1018,6 @@ struct RootShellView: View {
         }
     }
 
-    private var floatingChromeOverlay: some View {
-        Group {
-            if horizontalSizeClass == .regular {
-                VStack {
-                    Spacer()
-                    undoToastView
-                    HStack {
-                        Spacer(minLength: 0)
-                        floatingActionFAB
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                }
-            }
-            // On iPhone the undo line and the + live in the Now bar.
-        }
-    }
-
     private var hasLiquidGlass: Bool {
         if #available(iOS 26.0, *) { return true }
         return false
@@ -1005,91 +1038,6 @@ struct RootShellView: View {
         }
     }
 
-    private var floatingActionFAB: some View {
-        let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor
-        let isTrash = dragCoordinator.isDraggingExistingTask
-        let hoveringTrash = dragCoordinator.isHoveringTrash
-
-        let fabColor = isTrash ? PlannerTheme.destructiveRed : accent
-        // Only iPad shows this +; on iPhone it is in the Now bar.
-        let fabSize: CGFloat = 56
-        // Hovering the trash grows it by scale only, never by frame, so the bar beside it stays put.
-        let fabMotion: Animation? = reduceMotion ? nil : PlannerMotion.bouncy
-        return Button(action: createTaskFromPlus) {
-            if #available(iOS 26.0, *) {
-                Image(systemName: isTrash ? "trash.fill" : "plus")
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: fabSize, height: fabSize)
-                    // Interactive glass gives the press response.
-                    .glassEffect(.regular.tint(fabColor).interactive(), in: .circle)
-                    .scaleEffect(hoveringTrash ? 1.14 : 1.0)
-                    // Inside the bar's glass container, coming and going melts into the tab capsule.
-                    .glassEffectID("fab", in: chromeNamespace)
-            } else {
-                ZStack {
-                    Circle()
-                        .fill(isTrash ? (hoveringTrash ? PlannerTheme.destructiveRed : PlannerTheme.destructiveRed.opacity(0.85)) : accent)
-                        .frame(width: fabSize, height: fabSize)
-                        .shadow(
-                            color: fabColor.opacity(0.32),
-                            radius: hoveringTrash ? 16 : 10,
-                            y: 4
-                        )
-
-                    Image(systemName: isTrash ? "trash.fill" : "plus")
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.white)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .scaleEffect(hoveringTrash ? 1.14 : 1.0)
-            }
-        }
-        .buttonStyle(.pressScale(0.92))
-        .animation(fabMotion, value: isTrash)
-        .animation(fabMotion, value: hoveringTrash)
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { newFrame in
-            dragCoordinator.fabTrashFrame = newFrame
-        }
-        .onDisappear {
-            // No + on screen, so no trash to drop on.
-            dragCoordinator.fabTrashFrame = .zero
-        }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 10, coordinateSpace: .global)
-                .onChanged { drag in
-                    fabDragStarted = true
-                    if !dragCoordinator.isDragging {
-                        plusFABTip.invalidate(reason: .actionPerformed)
-                        dragCoordinator.beginFABDrag(at: drag.location, inboxOnly: selectedTab == .inbox)
-                    } else {
-                        dragCoordinator.updateDrag(
-                            to: drag.location,
-                            onSwitchDay: switchDayDuringDrag,
-                            onOpenInbox: {}
-                        )
-                    }
-                }
-                .onEnded { _ in
-                    if dragCoordinator.isDragging, let result = dragCoordinator.endDrag() {
-                        handleDropResult(result)
-                    } else {
-                        dragCoordinator.cancelDrag()
-                    }
-                    // The button may report its tap just after this; let it see the flag first.
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(300))
-                        fabDragStarted = false
-                    }
-                }
-        )
-        .accessibilityLabel("Add task")
-        .accessibilityHint("Or hold and drag it onto the day.")
-    }
-
 
     private func createTaskFromPlus() {
         guard !fabDragStarted, !dragCoordinator.isDragging else { return }
@@ -1098,15 +1046,18 @@ struct RootShellView: View {
         if selectedTab == .inbox {
             editorPresentation = TaskEditorPresentation(prefilledInbox: true)
         } else {
-            editorPresentation = TaskEditorPresentation(
-                prefilledDayKey: DayKeyFormatter.string(from: selectedDate)
-            )
+            // On Week no day is marked as chosen, so this week's + means today, whichever day was
+            // last looked at on Today.
+            let isThisWeek = Calendar.current.isDate(selectedDate, equalTo: Date(), toGranularity: .weekOfYear)
+            let day = selectedTab == .week && isThisWeek ? Date() : selectedDate
+            editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
         }
     }
 
     private func handleDropResult(_ result: (ActiveDragPayload, DragDropTarget)) {
         let (payload, target) = result
-        let targetDayKey = DayKeyFormatter.string(from: selectedDate)
+        // The day on screen: one opened from the week, or the one Today shows.
+        let targetDayKey = DayKeyFormatter.string(from: openedDay ?? selectedDate)
 
         switch payload {
         case .creatingFromFAB:
@@ -1220,34 +1171,7 @@ struct RootShellView: View {
             if task.recurrence != .none && !includeRecurring { return false }
             return true
         }
-        for item in matching {
-            let copy = PlannerTask(
-                title: item.title,
-                notes: item.notes,
-                iconName: item.iconName,
-                category: item.category,
-                dayKey: targetKey,
-                startMinuteOfDay: item.startMinuteOfDay,
-                durationMinutes: item.durationMinutes,
-                isAllDay: item.isAllDay,
-                recurrence: .none,
-                energyImpact: item.energyImpact,
-                alertOffsets: item.alertOffsets,
-                alertAtEnd: item.alertAtEnd
-            )
-            for sub in item.sortedSubtasks {
-                copy.subtasks.append(
-                    TaskSubtask(
-                        title: sub.title,
-                        isCompleted: false,
-                        sortOrder: sub.sortOrder,
-                        startMinuteOfDay: sub.startMinuteOfDay
-                    )
-                )
-            }
-            modelContext.insert(copy)
-        }
-        try? modelContext.save()
+        TaskQuickActions.paste(matching, from: sourceKey, onto: targetKey, in: modelContext)
         AudioHapticEngine.shared.playCompletionFeedback()
     }
 
@@ -1347,4 +1271,24 @@ private extension View {
 /// Holds the window without making the view redraw when it is set.
 final class WindowBox {
     weak var window: UIWindow?
+}
+
+/// A day opened from the week, which keeps the day it has been swiped to.
+private struct OpenedDay<Content: View>: View {
+    @State private var day: Date
+    private let content: (Binding<Date>) -> Content
+
+    init(day: Date, @ViewBuilder content: @escaping (Binding<Date>) -> Content) {
+        _day = State(initialValue: day)
+        self.content = content
+    }
+
+    var body: some View { content($day) }
+}
+
+/// A clip that cuts only at the left and right edges, leaving whatever runs above or below free.
+private struct SidesOnlyClip: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: 0, dy: -10_000))
+    }
 }

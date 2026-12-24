@@ -3,9 +3,8 @@ import Foundation
 /// What a screen says about a time the timing engine offers. The engine gives keys (which rating
 /// led, whether it speaks for or against, which entry built the strain); the words are here.
 ///
-/// A reason names things, not labels: "After 3 hours of Cricket", "During Train to work", "A heavy
-/// day for you already". Never a score, and never a judgement of the person. Where a reason rests
-/// on a guess, it says what it rests on.
+/// A reason is short and names things, not labels: "After 3 hours of Cricket", "During Train to
+/// work", "You usually do this in the evening". Never a score, and never a judgement of the person.
 nonisolated enum TaskTimingWords {
     typealias Answer = TaskTimingGatherer.Answer
 
@@ -42,12 +41,10 @@ nonisolated enum TaskTimingWords {
         }
     }
 
-    /// What speaks for the option, or against it, in a line. Nil when nothing is known either way.
-    /// `examples` gives tasks of theirs on a rung, so a pattern is said in their own names.
-    static func reason(
-        for option: TaskTiming.Option, in answer: Answer, calendar: Calendar = .current,
-        examples: (TaskTiming.Rung) -> [String] = { _ in [] }
-    ) -> String? {
+    /// What speaks for the option, or against it, in a few words. Nil when nothing is known either way.
+    /// The counts behind a pattern are in Settings: here it only says what the person usually does.
+    static func reason(for option: TaskTiming.Option, in answer: Answer, calendar: Calendar = .current) -> String? {
+        let time = option.time
         switch option.reason {
         case nil:
             return nil
@@ -55,38 +52,56 @@ nonisolated enum TaskTimingWords {
             return late(minutes)
         case .caution(.learned):
             // A caution rests only on a pattern the person said yes to.
-            return option.time.learnedAgainst.map { "\(counted($0, examples: examples($0.pattern.rung), calendar: calendar)). You said so" }
+            return time.learnedAgainst.map { "You avoid this \(shortWhen($0.pattern.fact, calendar: calendar))" }
         case .favours(.learned):
-            if let found = option.time.learnedFor {
-                return counted(found, examples: examples(found.pattern.rung), calendar: calendar)
-            }
-            // The time is put first because the next free time is of a sort they pass over.
-            return answer.first?.learnedAgainst.map { avoiding($0, examples: examples($0.pattern.rung), calendar: calendar) }
+            return time.learnedFor.map { usually($0, calendar: calendar) }
         case .caution(let rating):
-            return against(rating, option.time, in: answer)
+            return against(rating, time)
         case .favours(let rating):
-            return favouring(rating, option.time, in: answer, calendar: calendar)
+            return favouring(rating, time, in: answer, calendar: calendar)
         }
+    }
+
+    /// The line under the time put forward.
+    static func line(for option: TaskTiming.Option, in answer: Answer, calendar: Calendar = .current) -> String {
+        if let reason = reason(for: option, in: answer, calendar: calendar) { return reason }
+        if option.time.host == nil, option.label == .asNow || option.label == .nextFreeTime { return "The soonest free time" }
+        return place(of: option.time, in: answer, calendar: calendar)
+    }
+
+    /// The line under the same time in the list of other times, where the soonest one says so.
+    static func rowLine(for option: TaskTiming.Option, in answer: Answer, calendar: Calendar = .current) -> String {
+        let line = line(for: option, in: answer, calendar: calendar)
+        guard option.label == .nextFreeTime, isCaution(option) else { return line }
+        return "Soonest, but \(line.prefix(1).lowercased() + line.dropFirst())"
+    }
+
+    /// "You usually do this in the evening", or "often" when it is less than half the time.
+    static func usually(_ found: TaskTiming.Found, calendar: Calendar = .current) -> String {
+        let often = found.open > 0 && found.taken * 2 < found.open ? "often" : "usually"
+        let what = found.pattern.rung.level == .name ? "do this" : "do tasks like this"
+        return "You \(often) \(what) \(shortWhen(found.pattern.fact, calendar: calendar))"
+    }
+
+    /// The times a fact covers, with an hour said as one time: "around 19:00".
+    static func shortWhen(_ fact: TaskTiming.Fact, calendar: Calendar = .current) -> String {
+        guard fact.family == .hour, let hour = Int(fact.value) else { return when(fact, calendar: calendar) }
+        return "around \(DayKeyFormatter.formatTime(minuteOfDay: hour * 60, calendar: calendar))"
     }
 
     // MARK: Against
 
-    private static func against(_ rating: TaskTiming.Rating, _ time: TaskTiming.Candidate, in answer: Answer) -> String? {
+    private static func against(_ rating: TaskTiming.Rating, _ time: TaskTiming.Candidate) -> String? {
         switch rating {
         case .strain:
-            guard let cause = time.cause else { return "After a lot already" }
-            var words = after(cause)
-            if cause.isGuessed {
-                words += ", which looks \(heavy(on: cause.carried))"
-            }
-            return words
+            return time.cause.map(after) ?? "After a lot already"
         case .forward:
-            return time.strains.map { "Leaves little rest before \($0)" } ?? "Leaves little rest before what follows"
+            return time.strains.map { "Little rest before \($0)" } ?? "Little rest before what follows"
         case .dayLoad:
-            return "A heavy day for you already"
+            return "A heavy day"
         case .dueRoom:
             return "Close to when it is due"
-        case .sooner, .keepsLongStretch, .noSliver, .alongside, .learned:
+        case .sooner, .keepsLongStretch, .noSliver, .alongside, .hours, .learned:
             return nil
         }
     }
@@ -98,31 +113,31 @@ nonisolated enum TaskTimingWords {
         switch rating {
         case .strain:
             // What the next free time follows is what this one leaves room after.
-            if let cause = first?.cause {
-                return "Leaves a break after \(cause.title)"
-            }
-            return "Leaves more rest first"
+            return first?.cause.map { "Leaves a break after \($0.title)" } ?? "Leaves more rest first"
         case .forward:
-            if let follows = first?.strains {
-                return "Leaves rest before \(follows)"
-            }
-            return "Leaves rest before what follows"
+            return first?.strains.map { "Leaves rest before \($0)" } ?? "Leaves rest before what follows"
         case .dayLoad:
-            if let first, first.daysAway != time.daysAway {
-                return "\(dayName(first.daysAway, in: answer, capitalised: true, calendar: calendar)) is a heavy day for you already"
+            guard let first, first.daysAway != time.daysAway else { return "Keeps the day lighter" }
+            let day = dayName(first.daysAway, in: answer, capitalised: true, calendar: calendar)
+            // The entry that makes the day heavy says more than that it is.
+            if let kind = answer.profile.topKind,
+               let most = answer.day(first.daysAway)?.blocks
+                   .filter({ $0.profile[kind].share > 0 && $0.end - $0.start >= 60 })
+                   .max(by: { $0.profile[kind].share * Double($0.end - $0.start) < $1.profile[kind].share * Double($1.end - $1.start) }) {
+                return "\(day) already has \(EnergyDay.hours(most.end - most.start)) of \(most.title)"
             }
-            return "Keeps the day lighter"
+            return "\(day) is a heavy day already"
         case .alongside:
-            guard let host = time.host else { return nil }
-            let block = answer.day(time.daysAway)?.blocks.first { $0.title == host }
-            switch block?.room {
-            // The line above already says "During Train to work".
-            case .callsAndListening: return "You said it has room for calls"
-            case .lightTasks: return "You said it has room for light tasks"
-            default: return "You said it has room for this"
-            }
+            return time.host.map { "During \($0)" }
         case .dueRoom:
             return "Before it is due"
+        case .hours:
+            switch answer.facts.usualHours {
+            case .shops: return "When most shops are open"
+            case .office: return "During office hours"
+            case .calls: return "A better hour to call"
+            case nil: return nil
+            }
         case .sooner, .keepsLongStretch, .noSliver, .learned:
             return nil
         }
@@ -167,15 +182,6 @@ nonisolated enum TaskTimingWords {
         }
     }
 
-    /// "heavy on the body", "heavy on the mind", "like a lot of time with people".
-    static func heavy(on kind: TaskTiming.Kind) -> String {
-        switch kind {
-        case .body: "heavy on the body"
-        case .mind: "heavy on the mind"
-        case .people: "like a lot of time with people"
-        }
-    }
-
     /// What a task is taken to take, in a few words: "Mind heavy, People light", "Nothing much",
     /// or "Not sure" when nothing is known.
     static func summary(of profile: TaskTiming.Profile) -> String {
@@ -184,22 +190,6 @@ nonisolated enum TaskTimingWords {
             .filter { profile[$0].isKnown && profile[$0].level > 0 }
             .map { "\(name($0)) \(name(ofLevel: profile[$0].level).lowercased())" }
         return parts.isEmpty ? "Nothing much" : parts.joined(separator: ", ")
-    }
-
-    /// Where what a task takes came from, and what changing it does.
-    static func source(of profile: TaskTiming.Profile, asks: Bool) -> String {
-        if TaskTiming.Kind.allCases.allSatisfy({ profile[$0].source.isThePersonsWord }) {
-            return "You set this. It is used for tasks with the same name."
-        }
-        if profile.isAllUnknown {
-            return asks
-                ? "Nothing in the name says what this takes, and it would change the time suggested. Set it if you like."
-                : "Nothing in the name says what this takes. Set it if you like."
-        }
-        if asks {
-            return "Guessed from its name. If it is wrong the time suggested would change, so check it if you like."
-        }
-        return "Guessed from its name. Change it if it is wrong."
     }
 
     // MARK: Questions
@@ -359,47 +349,32 @@ nonisolated enum TaskTimingWords {
         }
     }
 
-    /// What was counted, as a plain fact about their own record. The count is never left out:
-    /// "You put tasks with “call” in the name in the evening 9 of the 11 times you could".
-    static func counted(_ found: TaskTiming.Found, examples: [String] = [], calendar: Calendar = .current) -> String {
-        let tasks = tasks(on: found.pattern.rung, examples: examples)
-        let when = when(found.pattern.fact, calendar: calendar)
-        // Their own word, with nothing counted yet.
-        guard found.open > 0 else {
-            return found.amount < 0 ? "You said you do not put \(tasks) \(when)" : "You said you put \(tasks) \(when)"
+    /// The question put once a task is planned, in a line.
+    static func question(_ question: TimingQuestion, calendar: Calendar = .current) -> String {
+        switch question {
+        case .ride(let title):
+            return rideQuestion(title)
+        case .pattern(let asked):
+            let rung = asked.found.pattern.rung
+            let what = rung.level == .word
+                ? "\u{201C}\(rung.value)\u{201D} tasks"
+                : tasks(on: rung, examples: asked.example.map { [$0] } ?? [])
+            let how = asked.again == true ? "Do you still plan" : asked.found.amount < 0 ? "Do you avoid planning" : "Do you usually plan"
+            return "\(how) \(what) \(shortWhen(asked.found.pattern.fact, calendar: calendar))?"
         }
-        if found.amount < 0 {
-            if found.taken == 0 {
-                return "The \(times(found.open)) \(tasks) could have gone \(when), you chose another time"
-            }
-            return "You put \(tasks) \(when) only \(found.taken) of the \(times(found.open)) you could"
-        }
-        return "You put \(tasks) \(when) \(found.taken) of the \(times(found.open)) you could"
     }
 
-    /// Why a time is put ahead of the next free one, when the next free one is of a sort they pass
-    /// over: "Not straight after Cricket: you put tasks like this elsewhere 9 of 9 times".
-    static func avoiding(_ found: TaskTiming.Found, examples: [String] = [], calendar: Calendar = .current) -> String {
-        let when = when(found.pattern.fact, calendar: calendar)
-        guard found.open > 0 else { return "Not \(when): you said so" }
-        let tasks = tasks(on: found.pattern.rung, examples: examples)
-        return "Not \(when): you put \(tasks) elsewhere \(found.open - found.taken) of \(times(found.open))"
-    }
-
-    /// The question: what was counted, and whether that sounds right. It never asks what they like.
-    static func patternQuestion(_ question: TaskTiming.PatternQuestion, calendar: Calendar = .current) -> String {
-        let examples = question.example.map { [$0] } ?? []
-        if question.again == true {
-            // They said yes to it once, and the last weeks have gone the other way.
-            return "\(counted(question.found, examples: examples, calendar: calendar)). Lately it has gone differently. Is that still how you do it?"
+    /// What the question rests on, or what a yes does.
+    static func questionNote(_ question: TimingQuestion) -> String {
+        switch question {
+        case .ride:
+            return "If so, calls can be suggested during it."
+        case .pattern(let asked):
+            if asked.again == true { return "Lately it has gone differently." }
+            let found = asked.found
+            guard found.open > 0 else { return "Your answer shapes the times suggested." }
+            return "You chose that \(found.amount < 0 ? "only " : "")\(found.taken) of the \(times(found.open)) you could."
         }
-        return "\(counted(question.found, examples: examples, calendar: calendar)). Does that sound right?"
-    }
-
-    /// "Only Call mum", for the answer that moves a pattern down to one task.
-    static func onlyThisOne(_ question: TaskTiming.PatternQuestion) -> String? {
-        guard question.again != true, question.found.pattern.rung.level != .name, let example = question.example else { return nil }
-        return "Only \(example)"
     }
 
     /// "Also tasks that take thought", for the answer that moves a pattern up a rung.

@@ -49,6 +49,9 @@ struct NowBar: View {
             }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .padding(.horizontal, 16)
+        // A bar of fixed height above the tabs, as the tab bar itself: its words stop growing
+        // where the bar would no longer hold them. VoiceOver reads it in full.
+        .railTextSize()
         .animation(reduceMotion ? nil : PlannerMotion.quick, value: dragCoordinator.isDragging)
         .animation(reduceMotion ? nil : PlannerMotion.quick, value: UndoCenter.shared.entry?.id)
         .onChange(of: UndoCenter.shared.entry?.id) { old, new in

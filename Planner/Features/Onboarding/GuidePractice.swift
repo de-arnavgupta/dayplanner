@@ -129,7 +129,8 @@ struct GuideGlidePage: View {
                 sleepMinute: GuideSample.sleep,
                 diameter: Self.diameter,
                 onMove: moved,
-                onHold: held
+                onHold: held,
+                face: .day24
             ) { move in
                 GuideSample.center(move != nil ? "Move to" : "Walk", minute: move?.startMinute ?? walkStart)
             }
@@ -346,7 +347,8 @@ struct GuideCarryPage: View {
                 diameter: Self.diameter,
                 onMove: { id, start in if id == "walk" { walkStart = start } },
                 onHold: held,
-                onCarry: carry
+                onCarry: carry,
+                face: .day24
             ) { _ in
                 GuideSample.center("Walk", minute: walkStart)
                     .opacity(walkGone ? 0 : 1)
@@ -638,7 +640,8 @@ struct GuideAddPage: View {
                 wakeMinute: GuideSample.wake,
                 sleepMinute: GuideSample.sleep,
                 diameter: Self.diameter,
-                arriving: arrival
+                arriving: arrival,
+                face: .day24
             ) { _ in
                 if let arrival {
                     GuideSample.center("Add at", minute: arrival.startMinute)
@@ -942,7 +945,7 @@ extension DayDialPill {
     static func degrees(atMinute minute: Double, among pills: [DayDialPill]) -> Double {
         DayDialLayout(tasks: pills.map {
             DayDialLayout.Task(id: $0.id, start: Double($0.startMinute), end: Double(max($0.endMinute, $0.startMinute + 1)))
-        }).resting().angle(at: minute)
+        }, face: .day24).resting().angle(at: minute)
     }
 }
 
@@ -974,7 +977,7 @@ struct GuideTickPage: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            DayDial(pills: pills, wakeMinute: GuideSample.wake, sleepMinute: GuideSample.sleep, diameter: Self.diameter) { _ in
+            DayDial(pills: pills, wakeMinute: GuideSample.wake, sleepMinute: GuideSample.sleep, diameter: Self.diameter, face: .day24) { _ in
                 VStack(spacing: 2) {
                     Text("\(ticked.count) of 3")
                         .font(.title3.weight(.semibold))

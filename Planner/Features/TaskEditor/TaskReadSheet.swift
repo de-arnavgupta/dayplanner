@@ -2,9 +2,11 @@ import SwiftData
 import SwiftUI
 
 /// A task opens to read (MAJ-4.1): the whole title, when it is, its steps to tick and its notes,
-/// at half height. Edit is one tap away and opens the form over it, as Calendar does, so Cancel
-/// comes back here; the More menu holds the moves the row's hold menu has. Focus shows only while
-/// the task can be focused on. It acts on the day it was opened from, for a repeating task too (B1).
+/// at half height. Beside when it is, a small dial of its day shows where it sits among the rest.
+/// Edit is one tap away and opens the form over it, as Calendar does, so Cancel comes back here;
+/// the More menu holds the moves the row's hold menu has, and the commonest are buttons at the
+/// bottom: to the next day, Duplicate, and Focus while the task can be focused on. It acts on the
+/// day it was opened from, for a repeating task too (B1).
 struct TaskReadSheet: View {
     let presentation: TaskEditorPresentation
     var onSaved: ((_ dayKey: String?) -> Void)?
@@ -16,6 +18,8 @@ struct TaskReadSheet: View {
 
     /// Just this task, not every task in the store.
     @Query private var tasks: [PlannerTask]
+    /// The rest of the store, for the day's dial.
+    @Query private var allTasks: [PlannerTask]
 
     @State private var isEditing = false
     @State private var isFocusing = false
@@ -91,14 +95,18 @@ struct TaskReadSheet: View {
             .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
 
             Section {
-                LabeledContent("When") {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        ForEach(whenLines(task), id: \.self) { Text($0) }
+                if let day = dialDay(task) {
+                    whenWithDial(task, on: day)
+                } else {
+                    LabeledContent("When") {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            ForEach(whenLines(task), id: \.self) { Text($0) }
+                        }
+                        .monospacedDigit()
                     }
-                    .monospacedDigit()
+                    // Read as one: "When, Today, 18 December, 9:00 to 10:30".
+                    .accessibilityElement(children: .combine)
                 }
-                // Read as one: "When, Today, 18 December, 9:00 to 10:30".
-                .accessibilityElement(children: .combine)
                 if let place = task.location {
                     LabeledContent("Place", value: place)
                 }
@@ -137,7 +145,86 @@ struct TaskReadSheet: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(PlannerTheme.paperCanvas)
-        .safeAreaInset(edge: .bottom) {
+        .sheetFooterBar {
+            quickButtons(task, style: style)
+        }
+    }
+
+    /// The day on the dial: a task with a time on a day. An all-day one is not on the line, and
+    /// one in the Inbox has no day.
+    private func dialDay(_ task: PlannerTask) -> Date? {
+        guard let dayKey, !task.isInbox, !task.isAllDay, task.startMinuteOfDay != nil else { return nil }
+        return DayKeyFormatter.date(from: dayKey)
+    }
+
+    /// When, as the day's dial with this task picked out, and beside it the day and the time.
+    private func whenWithDial(_ task: PlannerTask, on day: Date) -> some View {
+        let lines = whenLines(task)
+        return HStack(spacing: 16) {
+            MiniDayDial(date: day, allTasks: allTasks, diameter: 76, highlight: task.id)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(lines.first ?? "")
+                    .font(.body.weight(.semibold))
+                ForEach(lines.dropFirst(), id: \.self) { line in
+                    Text(line)
+                        .foregroundStyle(PlannerTheme.inkSecondary)
+                        .monospacedDigit()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 4)
+        // The line beneath starts at the row's edge, as under the rows below, not at the words.
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        // Read as one: "When, Today, 18 December, 9:00 to 10:30".
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("When")
+        .accessibilityValue(lines.joined(separator: ", "))
+    }
+
+    /// The commonest moves, a tap away: to the next day, Duplicate, and Focus while the task can
+    /// be focused on, the one that stands out. Not for the Inbox (no day) or Wake Up and Bedtime.
+    /// The first two in words, or, when the words do not fit (large text), in symbols.
+    @ViewBuilder
+    private func quickButtons(_ task: PlannerTask, style: TaskColorStyle) -> some View {
+        if let dayKey, !task.isInbox, !task.isBookendAnchor {
+            ViewThatFits(in: .horizontal) {
+                quickRow(task, on: dayKey, style: style, compact: false)
+                quickRow(task, on: dayKey, style: style, compact: true)
+            }
+            .lineLimit(1)
+            .controlSize(.large)
+            .tint(Color.plannerAppTint)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 8)
+        }
+    }
+
+    private func quickRow(_ task: PlannerTask, on dayKey: String, style: TaskColorStyle, compact: Bool) -> some View {
+        HStack(spacing: 10) {
+            Group {
+                if let nextKey = Self.dayAfter(dayKey) {
+                    Button {
+                        TaskQuickActions.move(task, from: dayKey, toDay: nextKey, in: modelContext)
+                        AudioHapticEngine.shared.playSelectionTick()
+                        dismiss()
+                    } label: {
+                        Label(TaskQuickActions.dayName(nextKey), systemImage: "arrow.right")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .accessibilityLabel("Move to \(TaskQuickActions.dayName(nextKey))")
+                }
+                Button {
+                    TaskQuickActions.duplicate(task, on: dayKey, in: modelContext)
+                    AudioHapticEngine.shared.playSelectionTick()
+                    dismiss()
+                } label: {
+                    Label("Duplicate", systemImage: "plus.square.on.square")
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .nativeSecondaryButton()
+            .labelStyle(QuickButtonLabelStyle(compact: compact))
             if canFocus(task) {
                 Button {
                     FocusSessionStore.shared.open(task, present: false)
@@ -147,10 +234,16 @@ struct TaskReadSheet: View {
                         .frame(maxWidth: .infinity)
                 }
                 .nativeProminentButton(tint: style.badgeColor.fillUnderWhite)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 8)
+                .labelStyle(.titleAndIcon)
             }
         }
+    }
+
+    /// The day after the one the task was opened on.
+    static func dayAfter(_ dayKey: String) -> String? {
+        DayKeyFormatter.date(from: dayKey)
+            .flatMap { Calendar.current.date(byAdding: .day, value: 1, to: $0) }
+            .map { DayKeyFormatter.string(from: $0) }
     }
 
     /// The task's symbol in its pill, the whole title, its kind, and its tick.
@@ -401,5 +494,18 @@ struct TaskReadSheet: View {
         try? modelContext.save()
         AudioHapticEngine.shared.playDeleteFeedback()
         dismiss()
+    }
+}
+
+/// A quick button's words, or, when they do not fit, its symbol.
+private struct QuickButtonLabelStyle: LabelStyle {
+    let compact: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        if compact {
+            configuration.icon
+        } else {
+            configuration.title
+        }
     }
 }

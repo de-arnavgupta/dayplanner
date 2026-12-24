@@ -122,22 +122,60 @@ private nonisolated final class ChimePlayer: @unchecked Sendable {
     private var node: AVAudioPlayerNode?
     private var buffers: [Chime: AVAudioPCMBuffer] = [:]
 
+    init() {
+        // iOS stops the engine on its own when the audio route or format changes (headphones,
+        // a call, Siri, an alarm): stop the node too, so the next chime starts both again.
+        NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.queue.async { self.node?.stop() }
+        }
+        // After the phone's media services restart, the old engine can no longer play: make a new one.
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.queue.async {
+                self.node?.stop()
+                self.engine?.stop()
+                self.engine = nil
+                self.node = nil
+            }
+        }
+    }
+
     func warmUp() {
         queue.async { self.setUpIfNeeded() }
     }
 
+    /// A chime is a nicety: when the engine cannot run (another app or a call holds the audio,
+    /// or the app is coming back from the background) it is skipped, never forced. Telling the
+    /// node to play on a stopped engine raises an Objective-C exception that Swift cannot catch,
+    /// which closed the app on a tester's iPhone in 1.1 (12) (22 Dec 2026).
     func play(_ chime: Chime) {
         queue.async {
             self.setUpIfNeeded()
             guard let engine = self.engine, let node = self.node, let buffer = self.buffer(for: chime) else { return }
-            if !engine.isRunning {
-                try? engine.start()
-            }
+            guard self.startIfNeeded(engine) else { return }
             node.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
             if !node.isPlaying {
                 node.play()
             }
         }
+    }
+
+    /// Whether the engine is running once this returns. Tries once more after making the audio
+    /// session active again, since an interruption can leave it inactive.
+    private func startIfNeeded(_ engine: AVAudioEngine) -> Bool {
+        if engine.isRunning { return true }
+        do {
+            try engine.start()
+        } catch {
+            try? AVAudioSession.sharedInstance().setActive(true)
+            try? engine.start()
+        }
+        return engine.isRunning
     }
 
     private func setUpIfNeeded() {
@@ -153,7 +191,8 @@ private nonisolated final class ChimePlayer: @unchecked Sendable {
 
             let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
             engine.connect(node, to: engine.mainMixerNode, format: format)
-            try engine.start()
+            // Kept even when it cannot start now: each chime tries again and skips if it still can't.
+            try? engine.start()
 
             self.engine = engine
             self.node = node

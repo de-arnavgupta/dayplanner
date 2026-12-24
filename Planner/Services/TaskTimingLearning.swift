@@ -130,6 +130,8 @@ nonisolated extension TaskTiming {
         var learnedThrough: Int? = nil
         /// Entries the person was asked about as a place for calls, by name: a `Room`, 0 for no.
         var rooms: [String: Int] = [:]
+        /// Rides the person put the question about away without an answer.
+        var ridesLeft: Set<String>? = nil
         /// Each of those names as it is written on the entry, for the list of what was learned.
         var roomTitles: [String: String]? = nil
         /// Tasks already asked about, by name, and how many such questions were waved away in a row.
@@ -176,6 +178,12 @@ nonisolated extension TaskTiming {
                 person.highIsOwn = true
             }
             return person
+        }
+
+        func ridesPassedOver(_ name: String) -> Bool { ridesLeft?.contains(name) == true }
+
+        mutating func passOverRide(named title: String) {
+            ridesLeft = (ridesLeft ?? []).union([TaskTiming.nameKey(title)])
         }
 
         /// Where a pattern stands with the person.

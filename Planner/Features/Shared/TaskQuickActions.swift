@@ -48,6 +48,22 @@ enum TaskQuickActions {
         AudioHapticEngine.shared.playSelectionTick()
     }
 
+    /// Copies tasks, as they are on `sourceKey`, to another day at the same times, none of them done.
+    static func paste(_ tasks: [PlannerTask], from sourceKey: String, onto targetKey: String, in context: ModelContext) {
+        guard !tasks.isEmpty else { return }
+        let copies = tasks.map { task in
+            let copy = oneOff(of: task, on: sourceKey)
+            copy.dayKey = targetKey
+            copy.isCompleted = false
+            copy.subtasks.forEach { $0.isCompleted = false }
+            return copy
+        }
+        copies.forEach(context.insert)
+        try? context.save()
+        let what = copies.count == 1 ? copies[0].title : "\(copies.count) tasks"
+        UndoCenter.shared.record("Pasted \(what) on \(dayName(targetKey))", before: [], inserting: copies.map(\.id))
+    }
+
     /// Tasks that share their time, put one after the other: each starts when the one before it
     /// ends. The first keeps its place; calendar events are never moved, and the rest go after them.
     static func lineUp(_ tasks: [PlannerTask], on dayKey: String, in context: ModelContext) {
@@ -136,6 +152,8 @@ enum TaskQuickActions {
             alertAtEnd: task.alertAtEnd
         )
         copy.location = task.location
+        copy.allDayAlertOn = task.allDayAlertOn
+        copy.allDayAlertMinute = task.allDayAlertMinute
         for sub in task.sortedSubtasks {
             copy.subtasks.append(TaskSubtask(
                 title: sub.title,

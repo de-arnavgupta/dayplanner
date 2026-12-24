@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import WidgetKit
 import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
@@ -20,11 +21,14 @@ struct SettingsView: View {
     /// The guide's tour of the moves, shown again.
     @State private var showsGuide = false
     @State private var backups: [URL] = BackupExportService.listLocalBackups()
-    @State private var statusBanner: String?
+    /// When Calendar and Reminders were last read from here, said under the button that did it.
+    @State private var lastRead: Date?
+    /// Today's tasks, for the two small dials the face is picked from; read once, not watched.
+    @State private var dialTasks: [PlannerTask] = []
+    @State private var confirmsWelcomeAgain = false
     @State private var isSyncing = false
     /// Set when Calendars or Reminders access was refused, so the switch can say how to allow it.
     @State private var deniedAccessSource: String?
-    @State private var pendingRestoreURL: URL?
     @State private var backupStatus: String?
     @State private var confirmsDeleteEverything = false
     /// Whether iOS lets this app's alerts through; nil until read.
@@ -36,10 +40,11 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                // Grouped by what they are about (7.12): your day, how it looks, new tasks,
-                // alerts, calendars, energy, your data, help, and about.
+                // Grouped by what they are about (7.12): your day, how it looks, how it sounds
+                // and feels, new tasks, alerts, calendars, energy, your data, help, and about.
                 daySection
                 lookSection
+                feelSection
                 newTasksSection
                 timingSection
                 alertsSection
@@ -48,28 +53,12 @@ struct SettingsView: View {
                 dataSection
                 helpSection
                 aboutSection
-
-                if let statusBanner {
-                    Section {
-                        Text(statusBanner)
-                            .plannerText(.caption, weight: .semibold)
-                            .foregroundStyle(PlannerTheme.accentText)
-                    }
-                }
             }
             // Same canvas as the day so the sheet doesn't jump to another background.
             .scrollContentBackground(.hidden)
             .background(PlannerTheme.paperCanvas)
-            .task(id: statusBanner) {
-                // A status line is news, not a setting: let it go after a few seconds.
-                guard statusBanner != nil else { return }
-                try? await Task.sleep(for: .seconds(4))
-                guard !Task.isCancelled else { return }
-                PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
-                    statusBanner = nil
-                }
-            }
             .task { await readAlertStatus() }
+            .task { dialTasks = fetchAllTasks() }
             // Back from iOS Settings: say what it now allows.
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
@@ -100,10 +89,19 @@ struct SettingsView: View {
         Section {
             DatePicker("Wake Up", selection: dayTimeBinding(\.wakeMinuteOfDay), displayedComponents: .hourAndMinute)
             DatePicker("Bedtime", selection: dayTimeBinding(\.sleepMinuteOfDay), displayedComponents: .hourAndMinute)
+            // Picked by sight, as Light and Dark are in the iPhone's own Settings: today's
+            // tasks drawn on each face.
+            dialFacePicker
+                .onChange(of: preferences.dialFace) {
+                    // The widget draws the same dial.
+                    WidgetCenter.shared.reloadAllTimelines()
+                }
         } header: {
             Text("Your Day").settingsNote()
         } footer: {
-            Text("The two ends of every day on the dial. You can still plan a task outside them; the app points it out.")
+            Text(preferences.dialFace == .twelve
+                ? "Wake Up and Bedtime are the ends of each day. 12 Hours is a clock face: the morning on the outer ring, the rest of the day inside."
+                : "Wake Up and Bedtime are the ends of each day. 24 Hours puts the whole day on one circle, midnight at the top.")
                 .settingsNote()
         }
     }
@@ -139,6 +137,9 @@ struct SettingsView: View {
                     .accessibilityHidden(true)
                 }
             }
+            // Hiding the colour dots took the row's name with them; it is said again here.
+            .accessibilityLabel("Categories")
+            .accessibilityHint("The color and symbol of each kind of task")
         } header: {
             Text("Look").settingsNote()
         } footer: {
@@ -192,7 +193,7 @@ struct SettingsView: View {
 
     private var alertsSection: some View {
         Section {
-            LabeledContent("Allowed by iOS", value: alertStatusWords)
+            LabeledContent("Notifications", value: alertStatusWords)
             if alertStatus == .denied {
                 // Where the person is looking, not under the bar (B23).
                 VStack(alignment: .leading, spacing: 8) {
@@ -211,10 +212,18 @@ struct SettingsView: View {
                 Text("Unfinished Tasks")
                 Text("An hour before Bedtime, if any are left")
             }
+        } header: {
+            Text("Alerts").settingsNote()
+        }
+    }
+
+    /// What the app plays and taps when you tick, glide or drop: not alerts, so not with them.
+    private var feelSection: some View {
+        Section {
             Toggle("Sound Effects", isOn: $audioHaptics.soundEffectsEnabled)
             Toggle("Haptics", isOn: $audioHaptics.hapticsEnabled)
         } header: {
-            Text("Alerts").settingsNote()
+            Text("Sounds & Haptics").settingsNote()
         }
     }
 
@@ -264,11 +273,19 @@ struct SettingsView: View {
                 Button {
                     Task {
                         await sync()
-                        statusBanner = "Up to date with Calendar and Reminders."
+                        lastRead = .now
                     }
                 } label: {
                     HStack {
-                        Text(isSyncing ? "Reading\u{2026}" : "Read Them Now")
+                        // What happened, under the button that did it, not out of sight below.
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(isSyncing ? "Checking\u{2026}" : "Check for Changes")
+                            if let lastRead, !isSyncing {
+                                Text("Up to date at \(lastRead.formatted(date: .omitted, time: .shortened))")
+                                    .font(.footnote)
+                                    .foregroundStyle(PlannerTheme.inkSecondary)
+                            }
+                        }
                         Spacer()
                         if isSyncing { ProgressView() }
                     }
@@ -278,7 +295,7 @@ struct SettingsView: View {
         } header: {
             Text("Calendars").settingsNote()
         } footer: {
-            Text("Events and reminders are copied in. Events stay in step both ways: moving or renaming one here changes it in Calendar, and a change there comes here. Deleting one here asks whether to delete it in Calendar too; one deleted there goes, unless you ticked it.")
+            Text("Events and reminders are copied in. Events stay in step both ways: a change here is made in Calendar, and a change there comes here.")
                 .settingsNote()
         }
     }
@@ -313,41 +330,12 @@ struct SettingsView: View {
                 described("Export My Data", "A file of your tasks, to keep or open elsewhere.")
             }
 
-            Button {
-                createBackupNow()
+            // Each restore point has a Restore of its own, up to 30 of them: a page, not here.
+            NavigationLink {
+                BackupsView(backups: $backups, fetchAllTasks: fetchAllTasks)
             } label: {
-                described("Back Up Now", "A copy this app can restore. One is also made every day.")
-            }
-
-            ForEach(backups, id: \.self) { url in
-                Button {
-                    pendingRestoreURL = url
-                } label: {
-                    // Restoring replaces every task, so these rows don't look like the plain
-                    // actions above them: ink text, with what a tap does spelled out.
-                    HStack {
-                        Label(BackupExportService.displayName(for: url), systemImage: "clock.arrow.circlepath")
-                            .foregroundStyle(PlannerTheme.inkPrimary)
-                        Spacer()
-                        Text("Restore")
-                            .foregroundStyle(PlannerTheme.destructiveRed)
-                    }
-                }
-                .accessibilityHint("Restores this backup after asking for confirmation")
-                .confirmationDialog(
-                    "Restore this backup?",
-                    isPresented: Binding(
-                        get: { pendingRestoreURL == url },
-                        set: { if !$0 { pendingRestoreURL = nil } }
-                    ),
-                    titleVisibility: .visible
-                ) {
-                    Button("Replace My Tasks", role: .destructive) {
-                        restore(from: url)
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("Your current tasks will be replaced by \"\(BackupExportService.displayName(for: url))\". Calendar and Reminders items are kept. A copy of your current tasks is saved first, so you can switch back from this list.")
+                LabeledContent("Backups") {
+                    Text(backups.isEmpty ? "None" : "\(backups.count)")
                 }
             }
 
@@ -368,8 +356,8 @@ struct SettingsView: View {
         } footer: {
             if let backupStatus {
                 Text(backupStatus).settingsNote()
-            } else if !backups.isEmpty {
-                Text("Restoring replaces your current tasks. You are asked first, and a copy is kept.")
+            } else {
+                Text("A backup is made every day, and before anything is replaced or deleted.")
                     .settingsNote()
             }
         }
@@ -381,7 +369,13 @@ struct SettingsView: View {
                 showsGuide = true
             }
             Button("Show the Welcome Tour Again") {
-                preferences.hasCompletedOnboarding = false
+                confirmsWelcomeAgain = true
+            }
+            .confirmationDialog("Show the welcome tour again?", isPresented: $confirmsWelcomeAgain, titleVisibility: .visible) {
+                Button("Show the Tour") { preferences.hasCompletedOnboarding = false }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Settings closes and the first-launch steps start again. Your tasks are kept.")
             }
         } header: {
             Text("Help").settingsNote()
@@ -414,9 +408,9 @@ struct SettingsView: View {
 
     private var alertStatusWords: String {
         switch alertStatus {
-        case .authorized, .provisional, .ephemeral: "Yes"
-        case .denied: "No"
-        case .notDetermined: "Asked at your first alert"
+        case .authorized, .provisional, .ephemeral: "On"
+        case .denied: "Off"
+        case .notDetermined: "Asked at the first alert"
         default: ""
         }
     }
@@ -449,7 +443,7 @@ struct SettingsView: View {
     private func deleteEverything() {
         do {
             try BackupExportService.deleteEverythingSafely(in: modelContext)
-            backupStatus = "Deleted. The copy saved just before is at the top of this list."
+            backupStatus = "Deleted. The copy saved just before is the newest in Backups."
             AudioHapticEngine.shared.playCompletionFeedback()
         } catch {
             backupStatus = "Nothing was deleted: the copy could not be saved (\(error.localizedDescription))."
@@ -498,6 +492,113 @@ struct SettingsView: View {
         isSyncing = false
     }
 
+    // MARK: - Dial face
+
+    private var dialFacePicker: some View {
+        HStack(spacing: 12) {
+            ForEach(DialFace.allCases, id: \.self) { face in
+                let chosen = preferences.dialFace == face
+                Button {
+                    AudioHapticEngine.shared.playSelectionTick()
+                    preferences.dialFace = face
+                } label: {
+                    VStack(spacing: 8) {
+                        MiniDayDial(date: .now, allTasks: dialTasks, diameter: 72, face: face)
+                            .frame(width: 72, height: 72)
+                        Text(face == .day24 ? "24 Hours" : "12 Hours")
+                            .font(.subheadline)
+                            .foregroundStyle(PlannerTheme.inkPrimary)
+                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .foregroundStyle(chosen ? Color.plannerAppTint : Color(.systemGray3))
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(face == .day24 ? "24-hour dial" : "12-hour dial")
+                .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+    }
+}
+
+/// Settings › Backups: the restore points, newest first, each with its own Restore, and a way to
+/// make one now.
+private struct BackupsView: View {
+    @Binding var backups: [URL]
+    let fetchAllTasks: () -> [PlannerTask]
+
+    @Environment(\.modelContext) private var modelContext
+    @State private var preferences = AppPreferences.shared
+    @State private var pendingRestoreURL: URL?
+    @State private var backupStatus: String?
+
+    var body: some View {
+        List {
+            Section {
+                Button {
+                    createBackupNow()
+                } label: {
+                    Label("Back Up Now", systemImage: "arrow.down.doc")
+                }
+            } footer: {
+                if let backupStatus {
+                    Text(backupStatus).settingsNote()
+                }
+            }
+
+            if !backups.isEmpty {
+                Section {
+                    ForEach(backups, id: \.self) { url in
+                        Button {
+                            pendingRestoreURL = url
+                        } label: {
+                            // Restoring replaces every task, so these rows don't look like the
+                            // plain action above them: ink text, with what a tap does spelled out.
+                            HStack {
+                                Label(BackupExportService.displayName(for: url), systemImage: "clock.arrow.circlepath")
+                                    .foregroundStyle(PlannerTheme.inkPrimary)
+                                Spacer()
+                                Text("Restore")
+                                    .foregroundStyle(PlannerTheme.destructiveRed)
+                            }
+                        }
+                        .accessibilityHint("Restores this backup after asking for confirmation")
+                        .confirmationDialog(
+                            "Restore this backup?",
+                            isPresented: Binding(
+                                get: { pendingRestoreURL == url },
+                                set: { if !$0 { pendingRestoreURL = nil } }
+                            ),
+                            titleVisibility: .visible
+                        ) {
+                            Button("Replace My Tasks", role: .destructive) {
+                                restore(from: url)
+                            }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("Your current tasks will be replaced by \"\(BackupExportService.displayName(for: url))\". Calendar and Reminders items are kept. A copy of your current tasks is saved first, so you can switch back from this list.")
+                        }
+                    }
+                } header: {
+                    Text("Restore").settingsNote()
+                } footer: {
+                    Text("Restoring replaces your current tasks. You are asked first, and a copy is kept.")
+                        .settingsNote()
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(PlannerTheme.paperCanvas)
+        .navigationTitle("Backups")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { backups = BackupExportService.listLocalBackups() }
+    }
+
     private func restore(from url: URL) {
         do {
             try BackupExportService.restoreBackupSafely(
@@ -505,7 +606,7 @@ struct SettingsView: View {
                 into: modelContext,
                 retentionCount: preferences.backupRetentionCount
             )
-            backupStatus = "Restored \"\(BackupExportService.displayName(for: url))\". Your previous tasks were saved to the list above."
+            backupStatus = "Restored \"\(BackupExportService.displayName(for: url))\". Your previous tasks were saved to the list below."
             AudioHapticEngine.shared.playCompletionFeedback()
         } catch {
             backupStatus = "Couldn't restore backup: \(error.localizedDescription)"

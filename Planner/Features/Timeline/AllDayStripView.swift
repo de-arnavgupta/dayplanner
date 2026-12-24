@@ -36,6 +36,8 @@ struct AllDayStripView<MenuItems: View>: View {
                         Text("All-day")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(PlannerTheme.inkSecondary)
+                            // A label in the strip's margin: the chips beside it keep growing.
+                            .railTextSize()
                             .padding(.trailing, 2)
 
                         ForEach(allDayTasks) { task in

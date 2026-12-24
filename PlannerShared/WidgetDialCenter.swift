@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// "Now", the title and "until 17:30"; or "Next" and "at 18:00"; or Free.
+/// "Now", the title and "until 17:30"; or "Next" and "at 18:00"; or, with nothing ahead, the same
+/// words as the app's circle: "Nothing planned" or "3 of 5 done".
 struct DialCenter: View {
     let snapshot: WidgetDaySnapshot
     let date: Date
@@ -10,12 +11,15 @@ struct DialCenter: View {
         let running = snapshot.running(at: date)
         let next = snapshot.next(at: date)
         let shown = running ?? next
-        let left = snapshot.notOver(at: date).filter { !$0.isCompleted }.count
+        let dayTasks = snapshot.isFor(date) ? snapshot.upcomingBlocks : []
+        let done = dayTasks.filter(\.isCompleted).count
 
         VStack(spacing: 1) {
-            Text(running != nil ? "Now" : next != nil ? "Next" : "Free")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
+            if shown != nil {
+                Text(running != nil ? "Now" : "Next")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
             if let shown, let start = shown.startMinute {
                 Text(shown.title)
                     .font((compact ? Font.footnote : .subheadline).weight(.semibold))
@@ -29,8 +33,11 @@ struct DialCenter: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             } else {
-                Text(left == 0 ? "All done" : "\(left) left")
+                Text(dayTasks.isEmpty ? "Nothing planned" : "\(done) of \(dayTasks.count) done")
                     .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.8)
             }
         }
         .lineLimit(1)

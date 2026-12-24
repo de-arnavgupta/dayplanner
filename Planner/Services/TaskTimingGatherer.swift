@@ -166,15 +166,18 @@ enum TaskTimingGatherer {
 
     /// The times to show for `task`.
     ///
-    /// With no `chosenDay` the app picks the day, from today and the six days after. With one, the
-    /// person picked it: only that day is rated, and the six days after it are there for the one
-    /// "another day" the engine adds when that day's best time carries a caution.
+    /// With no `chosenDay` the app picks the day, from today and the six days after.
+    /// With a `chosenDay` the person picked it: only that day is rated, and the six days after it
+    /// are there for the one "another day" the engine adds when that day's best carries a caution.
+    /// `asking: false` leaves out working out whether a question would change the answer, which
+    /// takes several times as long as the answer itself.
     static func suggest(
         for task: PlannerTask,
         among tasks: [PlannerTask],
         chosenDay: Date? = nil,
         now: Date = Date(),
         store: TaskTimingStore = .shared,
+        asking: Bool = true,
         fallbackWake: Int? = nil,
         fallbackSleep: Int? = nil,
         calendar: Calendar = .current
@@ -229,7 +232,10 @@ enum TaskTimingGatherer {
         let activity = facts(for: task)
         let profile = TaskTiming.describe(activity, corrections: memory.corrections)
         let words = TaskTiming.readWords(task.title)
-        let facts = TaskTiming.TaskFacts(name: task.title, length: length, profile: profile, need: words.need, needWasRead: words.need != nil)
+        let facts = TaskTiming.TaskFacts(
+            name: task.title, length: length, profile: profile, need: words.need, needWasRead: words.need != nil,
+            usualHours: TaskTiming.usualHours(task.title)
+        )
 
         let personChose = chosenDay != nil
         let allowed = personChose ? Array(answer.days.prefix(1)) : answer.days
@@ -251,7 +257,7 @@ enum TaskTimingGatherer {
         // not asked about before, and the last two such questions were not waved away.
         let name = TaskTiming.nameKey(task.title)
         let theirOwnWord = TaskTiming.Kind.allCases.allSatisfy { profile[$0].source.isThePersonsWord }
-        if !theirOwnWord, !memory.askedTasks.contains(name), memory.wavedAway < 2 {
+        if asking, !theirOwnWord, !memory.askedTasks.contains(name), memory.wavedAway < 2 {
             answer.asks = TaskTiming.shouldAsk(
                 task: facts, allowed: allowed, personChoseDay: personChose,
                 dayBefore: dayBefore, now: minute, person: person
@@ -262,7 +268,7 @@ enum TaskTimingGatherer {
         if facts.need == .voiceAndEars {
             for day in allowed {
                 let from = day.daysAway == 0 ? minute : 0
-                if let ride = day.blocks.first(where: { $0.mayHaveRoom && $0.end - max($0.start, from) >= length }) {
+                if let ride = day.blocks.first(where: { $0.mayHaveRoom && !memory.ridesPassedOver(TaskTiming.nameKey($0.title)) && $0.end - max($0.start, from) >= length }) {
                     answer.rideToAskAbout = ride.title
                     break
                 }
@@ -272,6 +278,13 @@ enum TaskTimingGatherer {
         if answer.rideToAskAbout != nil { answer.asks = false }
         return answer
     }
+}
+
+/// Something worth asking the person, put after a task is planned and never while they choose.
+nonisolated enum TimingQuestion: Equatable, Sendable {
+    /// Whether an entry on their days is a good time for calls.
+    case ride(String)
+    case pattern(TaskTiming.PatternQuestion)
 }
 
 /// What the Plan sheet asks of the timing engine for one task, and what it tells it back.
@@ -289,9 +302,12 @@ final class TaskTimingAdvisor {
     }
 
     /// The times for the day the person picked, or for the days the app looks at when nil.
-    func answer(chosenDay: Date? = nil) -> TaskTimingGatherer.Answer {
-        TaskTimingGatherer.suggest(for: task, among: everything(), chosenDay: chosenDay, now: now(), store: store)
+    func answer(chosenDay: Date? = nil, asking: Bool = true) -> TaskTimingGatherer.Answer {
+        TaskTimingGatherer.suggest(for: task, among: everything(), chosenDay: chosenDay, now: now(), store: store, asking: asking)
     }
+
+    /// Too few times have been chosen for anything to have been learned from them.
+    var isNew: Bool { store.memory.episodes.count < 5 }
 
     /// The person set what this task takes: Body, Mind, People, each 0 to 3.
     func setEffort(_ levels: [Int]) {
@@ -327,47 +343,47 @@ final class TaskTimingAdvisor {
         store.change { $0.setRoom(hasRoom, forEntryNamed: title) }
     }
 
+    /// What to ask once this task is planned: about a ride that could have held it, or a pattern
+    /// found in tasks like it. One at most, and never about another sort of task.
+    func question(after answer: TaskTimingGatherer.Answer) -> TimingQuestion? {
+        if let ride = answer.rideToAskAbout { return .ride(ride) }
+        guard let waiting = patternQuestion else { return nil }
+        let rungs = TaskTiming.rungs(name: answer.facts.name, shares: answer.facts.profile.shares)
+        return rungs.contains(waiting.found.pattern.rung) ? .pattern(waiting) : nil
+    }
+
+    /// Yes, no, or nil when it was put away without an answer.
+    func answer(_ question: TimingQuestion, _ reply: Bool?) {
+        switch question {
+        case .ride(let title):
+            if let reply {
+                setRoom(reply, forEntryNamed: title)
+            } else {
+                store.change { $0.passOverRide(named: title) }
+            }
+        case .pattern(let asked):
+            answerPattern(reply.map { $0 ? .yes : .no }, to: asked.found.pattern)
+        }
+    }
+
     /// The pattern question waiting to be put, if any.
     var patternQuestion: TaskTiming.PatternQuestion? { store.memory.question }
-
-    /// The broader rung "more than that" would move the question's pattern to, if there is one.
-    func wider(than question: TaskTiming.PatternQuestion) -> TaskTiming.Rung? {
-        store.memory.wider(than: question.found.pattern, example: question.example)
-    }
-
-    /// Tasks of theirs on a rung, for saying it in their own names.
-    func examples(on rung: TaskTiming.Rung) -> [String] {
-        store.memory.examples(on: rung)
-    }
 
     func answerPattern(_ answer: TaskTiming.PatternAnswer?, to pattern: TaskTiming.Pattern) {
         let week = TaskTiming.week(of: now())
         store.change { $0.answer(answer, to: pattern, week: week) }
     }
 
-    /// "Only this one": the pattern holds for the task named and not for the others like it.
-    func narrow(_ question: TaskTiming.PatternQuestion) {
-        guard let example = question.example else { return }
-        let week = TaskTiming.week(of: now())
-        store.change { $0.narrow(question.found.pattern, to: example, week: week) }
-    }
-
-    /// "More than that": the pattern holds for the broader rung too.
-    func widen(_ question: TaskTiming.PatternQuestion) {
-        let week = TaskTiming.week(of: now())
-        store.change { $0.widen(question.found.pattern, example: question.example, week: week) }
-    }
-
-    func doNotUse(_ pattern: TaskTiming.Pattern) {
-        store.change { $0.doNotUse(pattern) }
-    }
-
     /// The person planned the task at `minute` of `day`. What they chose among the times that were
     /// open is kept as an episode, with how the time came to be chosen: the first suggestion simply
     /// taken counts a quarter, another listed time three quarters, and a time set by hand counts whole.
-    func picked(day: Date, minute: Int, in answer: TaskTimingGatherer.Answer, calendar: Calendar = .current) {
+    /// `offered` are times the sheet showed besides the engine's own options.
+    func picked(
+        day: Date, minute: Int, in answer: TaskTimingGatherer.Answer, offered: [TaskTiming.Candidate] = [], calendar: Calendar = .current
+    ) {
         let daysAway = calendar.dateComponents([.day], from: answer.today, to: calendar.startOfDay(for: day)).day ?? 0
-        let listed = answer.options.firstIndex { $0.time.daysAway == daysAway && $0.time.start == minute }
+        let shown = answer.options.map(\.time) + offered
+        let listed = shown.firstIndex { $0.daysAway == daysAway && $0.start == minute }
         let how: TaskTiming.Episode.How = listed == nil ? .byHand : (listed == 0 ? .firstSuggestion : .otherSuggestion)
         let moment = now()
         var rated = answer.rated
@@ -391,7 +407,7 @@ final class TaskTimingAdvisor {
         }
         let episode = TaskTiming.episode(
             from: rated, days: answer.days, chosenDaysAway: daysAway, chosenStart: minute, task: answer.facts,
-            shown: answer.options.map(\.time), how: how, week: TaskTiming.week(of: moment), at: moment.timeIntervalSinceReferenceDate,
+            shown: shown, how: how, week: TaskTiming.week(of: moment), at: moment.timeIntervalSinceReferenceDate,
             taskID: task.id.uuidString
         )
         guard let episode else { return }

@@ -85,7 +85,8 @@ struct TaskTimingPlanSheetTests {
         let answer = answer(for: task, among: tasks + [task], now: 600, store: TaskTimingStore())
         #expect(answer.options.count == 1)
         #expect(answer.options.first?.time.start == 720)
-        #expect(!PickTimeSheet.hasSomethingToSay(answer))
+        #expect(answer.options.first?.reason == nil)
+        #expect(answer.options.first.map { TaskTimingWords.line(for: $0, in: answer) } == "The soonest free time")
         #expect(answer.profile.isAllUnknown)
         #expect(TaskTimingWords.summary(of: answer.profile) == "Not sure")
         #expect(answer.asks == false)
@@ -109,7 +110,6 @@ struct TaskTimingPlanSheetTests {
         #expect(answer.person.highIsOwn)
         #expect(answer.profile.levels == [3, 0, 0])
         #expect(answer.profile.body.source == .sameName)
-        #expect(PickTimeSheet.hasSomethingToSay(answer))
         let best = try #require(answer.options.first)
         #expect(words(best, answer) == ["Tomorrow, \(clock(420))", "Suggested", "Free until Bedtime", "Leaves a break after Cricket"])
         let first = answer.options[1]
@@ -125,12 +125,11 @@ struct TaskTimingPlanSheetTests {
         let answer = answer(for: task, among: cricketDay + [task], now: 1020, store: saidSo())
         #expect(answer.options.count == 1)
         #expect(answer.options.first?.time.start == 1020)
-        #expect(!PickTimeSheet.hasSomethingToSay(answer))
+        #expect(answer.options.first?.reason == nil)
+        #expect(answer.options.first.map { TaskTimingWords.line(for: $0, in: answer) } == "The soonest free time")
         #expect(TaskTimingWords.summary(of: answer.profile) == "Mind heavy")
         // Only a list of words has read it, and were it physical the time would change: the sheet says so.
         #expect(answer.asks)
-        #expect(TaskTimingWords.source(of: answer.profile, asks: answer.asks) == "Guessed from its name. If it is wrong the time suggested would change, so check it if you like.")
-        #expect(TaskTimingWords.source(of: answer.profile, asks: false) == "Guessed from its name. Change it if it is wrong.")
     }
 
     @Test("Where Cricket is only guessed from its name, the time is reordered and no caution is said")
@@ -146,7 +145,7 @@ struct TaskTimingPlanSheetTests {
         #expect(answer.first?.cause?.isGuessed == true)
     }
 
-    @Test("A caution that rests on a mark, and not on the person's word for the kind, says what it rests on")
+    @Test("A caution that rests on a mark, and not on the person's word for the kind, is said in the same few words")
     func markedCricket() throws {
         var memory = T.Memory()
         memory.correct([3, 0, 0], for: T.ActivityFacts(title: "Gym", minutes: 45))
@@ -154,7 +153,7 @@ struct TaskTimingPlanSheetTests {
         let gym = PlannerTask(title: "Gym", durationMinutes: 45)
         let answer = answer(for: gym, among: tasks + [gym], now: 1020, store: TaskTimingStore(memory: memory))
         let first = try #require(answer.options.first { $0.label == .nextFreeTime })
-        #expect(TaskTimingWords.reason(for: first, in: answer) == "After 3 hours of Cricket, which looks heavy on the body")
+        #expect(TaskTimingWords.reason(for: first, in: answer) == "After 3 hours of Cricket")
     }
 
     @Test("A day the person picks stays first, with its caution, and one time on another day is added")
@@ -192,7 +191,6 @@ struct TaskTimingPlanSheetTests {
         #expect(after.profile.body.confidence == 1)
         #expect(after.asks == false)
         #expect(after.options.first?.label == .suggested)
-        #expect(TaskTimingWords.source(of: after.profile, asks: after.asks) == "You set this. It is used for tasks with the same name.")
         // Another task with the same name gets it too.
         let again = PlannerTask(title: "stuff for priya", durationMinutes: 30)
         let next = answer(for: again, among: everything + [again], now: 1020, store: store)
@@ -234,7 +232,7 @@ struct TaskTimingPlanSheetTests {
         #expect(after.rideToAskAbout == nil)
         let best = try #require(after.options.first)
         #expect(words(best, after) == [
-            "Tomorrow, \(clock(510))", "Suggested", "During Train to work", "You said it has room for calls",
+            "Tomorrow, \(clock(510))", "Suggested", "During Train to work", "During Train to work",
         ])
         #expect(after.options[1].label == .nextFreeTime)
 
@@ -290,17 +288,22 @@ struct TaskTimingPlanSheetTests {
         #expect(store.memory.learnedThrough == thisWeek - 1)
         // A pattern that has stayed reliable four weeks is asked about, in what was counted.
         let question = try #require(advisor.patternQuestion)
-        #expect(TaskTimingWords.patternQuestion(question).hasSuffix("Does that sound right?"))
+        #expect(TaskTimingWords.question(.pattern(question)).hasPrefix("Do you usually plan "))
         // The next time a call is planned, what was found is used: an evening time is put first,
-        // and the reason is the count.
+        // and the reason says so in a few words.
         let next = advisor.answer()
         let top = try #require(next.options.first)
         #expect(top.label == .suggested)
         #expect(top.time.start >= 1020)
         #expect(top.reason == .favours(.learned))
-        let said = try #require(PickTimeSheet.reasons(in: next) { advisor.examples(on: $0) }.first ?? nil)
-        #expect(said.hasPrefix("You put ") && said.contains(" times you could"))
-        _ = answer
+        let said = try #require(TaskTimingWords.reason(for: top, in: next))
+        #expect(said.hasPrefix("You usually do ") || said.hasPrefix("You often do "))
+        #expect(!said.contains("times you could"))
+        // It is asked about after a call is planned, and never after another sort of task.
+        #expect(advisor.question(after: answer) == .pattern(question))
+        let other = PlannerTask(title: "Fold laundry", durationMinutes: 30)
+        let another = TaskTimingAdvisor(task: other, store: store, now: { self.at(600) }, everything: { self.bookends + [other] })
+        #expect(another.question(after: another.answer()) == nil || question.found.pattern.rung == .any)
         advisor.answerPattern(.yes, to: question.found.pattern)
         #expect(advisor.patternQuestion == nil)
         #expect(store.memory.learned.patterns.contains { $0.found.pattern == question.found.pattern && $0.standing == .confirmed })

@@ -26,6 +26,10 @@ struct DayDialDayView: View {
     var onOpenEnergy: (() -> Void)? = nil
     /// Opens a new task on this day, from the invitation on a day with nothing planned.
     var onAddTask: (() -> Void)? = nil
+    /// Told how much of the top the bars may have as the list is scrolled (see ScrollChrome).
+    var onChromeChange: ((ScrollChrome) -> Void)? = nil
+    /// Raised to bring the list back to its top, where the dial is.
+    var scrollToTop = 0
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -44,8 +48,18 @@ struct DayDialDayView: View {
     @State private var flashedBlockID: UUID?
     /// A late task whose Move menu asked to pick a time.
     @State private var pickingLate: LateTask?
+    /// The list is scrolled down: the All-day row folds away with the strip above it.
+    @State private var chrome = ScrollChrome.top
+    /// The room the bars, the week strip and the All-day row take at the top, given to the list
+    /// as a margin (see the list's ignoresSafeArea). It stays the same while they come and go, so
+    /// the list never moves: they slide over it, and at its top it is already below them.
+    @State private var topRoom: CGFloat = 0
+    /// The room last measured, applied to `topRoom` once it has settled.
+    @State private var measuredRoom: CGFloat = 0
 
     private var preferences: AppPreferences { .shared }
+    /// The row at the very top of the list.
+    private var topMark: String { "top-\(topRoom)" }
     private var calendar: Calendar { .current }
 
     /// The list's sections, as Reminders names the parts of a day.
@@ -63,13 +77,50 @@ struct DayDialDayView: View {
             case .evening: minute >= 17 * 60
             }
         }
+
+        static func of(_ minute: Int) -> DayPart {
+            allCases.first { $0.contains(minute) } ?? .evening
+        }
+
+        var symbol: String {
+            switch self {
+            case .morning: "sunrise.fill"
+            case .afternoon: "sun.max.fill"
+            case .evening: "moon.stars.fill"
+            }
+        }
+
+        var tint: Color {
+            switch self {
+            case .morning: PlannerTheme.morningTint
+            case .afternoon: PlannerTheme.afternoonTint
+            case .evening: PlannerTheme.eveningTint
+            }
+        }
+
+        /// A card's background: the surface with a faint wash of the part's colour, so the
+        /// morning, afternoon and evening cards tell apart at a glance.
+        var cardBackground: Color {
+            switch self {
+            case .morning: PlannerTheme.morningCard
+            case .afternoon: PlannerTheme.afternoonCard
+            case .evening: PlannerTheme.eveningCard
+            }
+        }
     }
 
     /// The dial is as wide as the screen lets it be, up to 340 points. At that size a pill is 31
     /// points thick, over the 28 points the system asks of anything that is touched.
     private var dialDiameter: CGFloat {
-        width > 0 ? min(340, max(240, width - 56)) : 340
+        if isWide { return min(480, max(320, wideColumnWidth - 44)) }
+        return width > 0 ? min(340, max(240, width - 56)) : 340
     }
+
+    /// A wide window (iPad, or a Mac-sized one): the dial takes a column of its own on the left,
+    /// larger, and the day's list sits beside it. Narrower windows keep the iPhone layout.
+    private var isWide: Bool { width >= 700 }
+
+    private var wideColumnWidth: CGFloat { min(560, width * 0.5) }
 
     var body: some View {
         let dayKey = DayKeyFormatter.string(from: date, calendar: calendar)
@@ -87,48 +138,54 @@ struct DayDialDayView: View {
         )
 
         VStack(spacing: 0) {
-            AllDayStripView(
-                date: date,
-                allDayTasks: allDayTasks,
-                dragCoordinator: dragCoordinator,
-                isCurrent: isCurrent,
-                onTapTask: onTapTask,
-                onToggleComplete: { toggleCompleted($0, on: dayKey) },
-                onDropComplete: onDropComplete,
-                menuItems: { moveMenu($0, dayKey: dayKey) }
-            )
-
-            // One clock for the day: twice a minute is often enough for color to keep pace.
-            TimelineView(.periodic(from: .now, by: 30)) { context in
+            // One clock for the day, on the minute: the time in the dial's middle and its hand change
+            // as the phone's clock does, and color keeps pace with them.
+            TimelineView(.everyMinute) { context in
                 let relation = TimelineLayoutEngine.dayRelation(for: date, relativeTo: context.date, calendar: calendar)
                 let nowSecond = DayKeyFormatter.secondOfDay(from: context.date, calendar: calendar)
 
+                HStack(alignment: .top, spacing: 0) {
+                if isWide {
+                    dial(blocks, tasksByID: tasksByID, window: window, relation: relation, nowSecond: nowSecond)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 36)
+                        .padding(.leading, 12)
+                        .frame(width: wideColumnWidth)
+                }
+
                 ScrollViewReader { proxy in
                 List {
-                    Section {
-                        dial(blocks, tasksByID: tasksByID, window: window, relation: relation, nowSecond: nowSecond)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
-                            // The time now sits in the corner the circle leaves empty, on today
-                            // only: it belongs to the dial, and takes no row of its own.
-                            .overlay(alignment: .topTrailing) {
-                                if relation == .today {
-                                    DayClock()
-                                        .fixedSize()
-                                        .padding(.trailing, 8)
-                                }
-                            }
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets())
+                    if !isWide {
+                        Section {
+                            // The very top of the list, which "Show the Dial" goes back to, and
+                            // the room kept there for the bars and strips (see topRoom). A row,
+                            // not the header: going to a header's mark stops at its first row.
+                            // Its mark changes with its height, which makes it a new row: a day opened
+                            // from the week learns its room after its first layout, and there the
+                            // list kept the old row's height, with the dial behind the title bar.
+                            Color.clear.frame(height: topRoom).id(topMark)
+                                .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                                .accessibilityHidden(true)
+                            dial(blocks, tasksByID: tasksByID, window: window, relation: relation, nowSecond: nowSecond)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 4)
+                                .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                        }
                     }
 
-                    // Left undone on earlier days: one row, on today, that opens them all (MED-11.1).
-                    if relation == .today, let onOpenUnfinished {
-                        let earlier = LateTasks.earlier(from: allTasks, before: context.date, calendar: calendar)
-                        if !earlier.isEmpty {
-                            Section {
-                                linkRow("\(earlier.count) not done from earlier", systemImage: "arrow.uturn.forward", hint: "Opens Unfinished Tasks", open: onOpenUnfinished)
-                            }
+                    // Left undone on earlier days, on today: a quiet link beside the first heading
+                    // that opens them all (MED-11.1). With no heading to sit beside, a row.
+                    let earlierCount = relation == .today && onOpenUnfinished != nil
+                        ? LateTasks.earlier(from: allTasks, before: context.date, calendar: calendar).count
+                        : 0
+                    let firstPart = DayPart.allCases.first { part in blocks.contains { part.contains($0.startMinute) } }
+                    if earlierCount > 0, firstPart == nil, let onOpenUnfinished {
+                        Section {
+                            linkRow("\(earlierCount) not done from earlier", systemImage: "arrow.uturn.forward", hint: "Opens Unfinished Tasks", open: onOpenUnfinished)
                         }
                     }
 
@@ -164,10 +221,24 @@ struct DayDialDayView: View {
                             )
                         }
                     } else if !blocks.isEmpty {
+                        // Two or more not done in their time: one Move for them all, above the list,
+                        // in place of a Move on every row. One alone keeps its Move on its row.
+                        let lates: [LateTask] = blocks.compactMap { block in
+                            guard !block.isBookendAnchor, let task = tasksByID[block.taskID],
+                                  case .missed = Self.state(of: block, relation: relation, nowSecond: nowSecond) else { return nil }
+                            return LateTask(task: task, dayKey: dayKey)
+                        }
+                        let movesTogether = lates.count > 1
+                        if movesTogether {
+                            Section {
+                                lateRow(lates, relation: relation)
+                            }
+                        }
+
                         ForEach(DayPart.allCases) { part in
                             let rows = blocks.filter { part.contains($0.startMinute) }
                             if !rows.isEmpty {
-                                Section(part.rawValue) {
+                                Section {
                                     ForEach(rows) { block in
                                         let task = tasksByID[block.taskID]
                                         if let task, !task.subtasks.isEmpty, !block.isBookendAnchor {
@@ -175,12 +246,36 @@ struct DayDialDayView: View {
                                             DisclosureGroup(isExpanded: stepsOpen(task.id)) {
                                                 ForEach(task.sortedSubtasks) { step in
                                                     stepRow(step)
+                                                        .listRowBackground(part.cardBackground)
                                                 }
                                             } label: {
-                                                row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond, overlap: overlaps[block.id], tasksByID: tasksByID)
+                                                row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond, overlap: overlaps[block.id], tasksByID: tasksByID, movesAlone: !movesTogether)
                                             }
+                                            // The group is the list's row here, so it carries the tint.
+                                            .listRowBackground(
+                                                Group {
+                                                    if block.id == flashedBlockID {
+                                                        TaskColorStyle(token: block.colorToken).badgeColor.opacity(0.2)
+                                                    } else {
+                                                        part.cardBackground
+                                                    }
+                                                }
+                                            )
                                         } else {
-                                            row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond, overlap: overlaps[block.id], tasksByID: tasksByID)
+                                            row(block, task: task, dayKey: dayKey, relation: relation, nowSecond: nowSecond, overlap: overlaps[block.id], tasksByID: tasksByID, movesAlone: !movesTogether)
+                                        }
+                                    }
+                                } header: {
+                                    HStack(alignment: .firstTextBaseline) {
+                                        // In the part's colour, with its sun or moon, so the day
+                                        // scans by when.
+                                        Label(part.rawValue, systemImage: part.symbol)
+                                            .labelStyle(.titleAndIcon)
+                                            .fontWeight(.semibold)
+                                            .foregroundStyle(part.tint)
+                                        Spacer(minLength: 8)
+                                        if part == firstPart, earlierCount > 0, let onOpenUnfinished {
+                                            earlierLink(earlierCount, open: onOpenUnfinished)
                                         }
                                     }
                                 }
@@ -200,9 +295,35 @@ struct DayDialDayView: View {
                 }
                 .listStyle(.insetGrouped)
                 .listSectionSpacing(.compact)
+                // The dial's section has no header, and takes no room for one.
+                .environment(\.defaultMinListHeaderHeight, 0)
                 .scrollContentBackground(.hidden)
-                .contentMargins(.top, 0, for: .scrollContent)
+                // On a phone the room is the dial's header, so going to the top goes above it; on
+                // an iPad, with the dial beside the list, a margin.
+                .contentMargins(.top, isWide ? topRoom : 0, for: .scrollContent)
+                .contentMargins(.top, topRoom, for: .scrollIndicators)
                 .contentMargins(.bottom, 96, for: .scrollContent)
+                // On a phone the bars, the week strip and the All-day row make way as the list goes
+                // down; nothing does on an iPad.
+                .reportsScrollChrome(
+                    Binding(get: { chrome }, set: { new in
+                        withAnimation(reduceMotion ? nil : PlannerMotion.quick) { chrome = new }
+                    }),
+                    hides: !isWide,
+                    room: topRoom
+                )
+                .onChange(of: chrome) { _, new in
+                    guard isCurrent else { return }
+                    onChromeChange?(new)
+                }
+                // A day swiped to says where its own list is.
+                .onChange(of: isCurrent) { _, current in
+                    if current { onChromeChange?(chrome) }
+                }
+                .onChange(of: scrollToTop) {
+                    guard isCurrent else { return }
+                    goToTop(proxy)
+                }
                 .task(id: revealTaskID.wrappedValue) {
                     guard let id = revealTaskID.wrappedValue,
                           let block = blocks.first(where: { $0.taskID == id }) else { return }
@@ -220,6 +341,45 @@ struct DayDialDayView: View {
                     try? await Task.sleep(for: .seconds(1.6))
                     withAnimation(.easeOut(duration: 0.6)) { flashedBlockID = nil }
                 }
+                // To the top of the screen whatever is over it, with the room the bars and strips
+                // take given back as a margin. Left to the safe area, the list itself moved down
+                // and up as they came and went, and what was being read jolted.
+                .ignoresSafeArea(.container, edges: .top)
+                // Measured only with everything shown, and then left alone while the bars come and
+                // go: changed, it nudged the list, which read as scrolling, and the bars flickered.
+                // It grows at once, but shrinks (a day's last all-day task gone) only once settled:
+                // while the strips slide back in it reads short for a moment.
+                .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { room in
+                    guard chrome == .top || isWide else { return }
+                    measuredRoom = room
+                    if room > topRoom { topRoom = room }
+                }
+                .task(id: measuredRoom) {
+                    guard measuredRoom < topRoom else { return }
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled, chrome == .top || isWide else { return }
+                    withAnimation(reduceMotion ? nil : PlannerMotion.quick) { topRoom = measuredRoom }
+                }
+                }
+                }
+            }
+            // Over the list, not above it: folding it away does not move what is being read.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                // Away while the list is scrolled down, but back for a task being carried, which
+                // may be dropped on it.
+                if chrome == .top || dragCoordinator.isDragging || isWide {
+                    AllDayStripView(
+                        date: date,
+                        allDayTasks: allDayTasks,
+                        dragCoordinator: dragCoordinator,
+                        isCurrent: isCurrent,
+                        onTapTask: onTapTask,
+                        onToggleComplete: { toggleCompleted($0, on: dayKey) },
+                        onDropComplete: onDropComplete,
+                        menuItems: { moveMenu($0, dayKey: dayKey) }
+                    )
+                    .background(PlannerTheme.paperCanvas)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
         }
@@ -304,7 +464,7 @@ struct DayDialDayView: View {
         // Something carried onto the dial from outside it (the +, or a task from the Inbox).
         let restingScale = DayDialLayout(tasks: pills.map {
             DayDialLayout.Task(id: $0.id, start: Double($0.startMinute), end: Double(max($0.endMinute, $0.startMinute + 1)))
-        }).resting()
+        }, face: AppPreferences.shared.dialFace).resting()
         let carried = carriedThing()
         let arrival = dragCoordinator.isDragging
             ? dragCoordinator.dialDropMinute.map {
@@ -343,7 +503,8 @@ struct DayDialDayView: View {
             },
             onHold: { isHolding = $0 },
             arriving: arrival,
-            onCarry: { carry in carryOffDial(carry, tasksByID: tasksByID) }
+            onCarry: { carry in carryOffDial(carry, tasksByID: tasksByID) },
+            now: relation == .today ? Double(nowSecond) / 60 : nil
         ) { move in
             let moving = move.flatMap { move in blocks.first { $0.taskID.uuidString == move.id } }
             let done = tasks.filter(\.isCompleted).count
@@ -351,6 +512,44 @@ struct DayDialDayView: View {
             let session = FocusSessionStore.shared.session.flatMap { $0.dayKey == dayKey ? $0 : nil }
             let focusing = session.flatMap { session in blocks.first { $0.taskID == session.taskID } }
 
+            if relation == .today, arrival == nil, moving == nil, focusing == nil {
+                // Today, at rest: the time the hand points at, and in one line what is under way
+                // or what comes next.
+                VStack(spacing: 3) {
+                    Text(DayKeyFormatter.formatTime(minuteOfDay: nowMinute))
+                        .font(.system(.title, design: .rounded, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Group {
+                        if let running {
+                            // What is under way, then until when, each on its own line: run
+                            // together, the time was left alone on the last line.
+                            let until = DayKeyFormatter.formatTime(minuteOfDay: (running.startMinute + running.durationMinutes) % 1440)
+                            VStack(spacing: 0) {
+                                if underWay.count > 1 {
+                                    Text("\(underWay.count) under way")
+                                } else {
+                                    Text("Now: \(Text(running.title).fontWeight(.semibold).foregroundStyle(.primary))")
+                                        .lineLimit(2)
+                                }
+                                Text("until \(until)")
+                                    .lineLimit(1)
+                            }
+                        } else if let next {
+                            Text("Next: \(Text(next.title).fontWeight(.semibold).foregroundStyle(.primary)) at \(DayKeyFormatter.formatTime(minuteOfDay: next.startMinute))")
+                        } else {
+                            Text(tasks.isEmpty ? "Nothing planned" : "\(done) of \(tasks.count) done")
+                        }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(PlannerTheme.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.8)
+                }
+            } else {
             VStack(spacing: 2) {
                 Group {
                     if arrival != nil {
@@ -364,7 +563,10 @@ struct DayDialDayView: View {
                     } else if next != nil {
                         Text("Next")
                     } else {
-                        Text(tasks.isEmpty ? "Nothing planned" : "\(done) of \(tasks.count) done")
+                        // A day ahead with nothing ticked yet is counted as Week counts it: "3 tasks".
+                        Text(tasks.isEmpty ? "Nothing planned"
+                             : relation == .future && done == 0 ? (tasks.count == 1 ? "1 task" : "\(tasks.count) tasks")
+                             : "\(done) of \(tasks.count) done")
                     }
                 }
                 .font(.footnote.weight(.semibold))
@@ -411,8 +613,9 @@ struct DayDialDayView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             }
+            }
         }
-        // Tell the drag coordinator where the dial is and how it is stretched, so a task carried
+        // Tell the drag coordinator where the dial is and its face, so a task carried
         // onto it lands at the time under the finger.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
             dialFrame = frame
@@ -436,11 +639,14 @@ struct DayDialDayView: View {
             if dragCoordinator.dialOwner == dayKey { dragCoordinator.dialFrame = .zero }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("The day on a 24-hour circle")
+        .accessibilityLabel(AppPreferences.shared.dialFace == .twelve
+            ? "The day on a 12-hour clock face, morning outside, afternoon and evening inside"
+            : "The day on a 24-hour circle")
         .accessibilityValue(
-            tasks.isEmpty
+            (relation == .today ? "It is \(DayKeyFormatter.formatTime(minuteOfDay: nowMinute)). " : "")
+            + (tasks.isEmpty
                 ? "Nothing planned"
-                : "\(tasks.count) tasks, \(tasks.filter(\.isCompleted).count) done. The tasks are listed below."
+                : "\(tasks.count) tasks, \(tasks.filter(\.isCompleted).count) done. The tasks are listed below.")
         )
     }
 
@@ -463,7 +669,8 @@ struct DayDialDayView: View {
         relation: DayRelation,
         nowSecond: Int,
         overlap: Overlap? = nil,
-        tasksByID: [UUID: PlannerTask] = [:]
+        tasksByID: [UUID: PlannerTask] = [:],
+        movesAlone: Bool = true
     ) -> some View {
         let style = TaskColorStyle(token: block.colorToken)
         // The others it shares time with, by name: "Dinner", "Dinner and Call".
@@ -487,14 +694,15 @@ struct DayDialDayView: View {
         return Button {
             if let task { onTapTask(task) }
         } label: {
-            HStack(spacing: 12) {
+            TaskRowStack {
                 // The same symbol the task's pill carries on the dial, always in its own color.
                 Image(systemName: block.iconName)
                     .font(.footnote.weight(.semibold))
+                    .taskRowPillSymbol()
                     .foregroundStyle(style.onBadgeColor(colorScheme: colorScheme))
                     .frame(width: 30, height: 40)
                     .background(style.badgeColor.opacity(isDone ? 0.5 : 1), in: .capsule)
-
+            } words: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(block.title)
                         .font(.body.weight(.medium))
@@ -502,7 +710,7 @@ struct DayDialDayView: View {
                         .foregroundStyle(isDone ? PlannerTheme.inkSecondary : PlannerTheme.inkPrimary)
                         .strikethrough(isDone)
 
-                    HStack(spacing: 4) {
+                    TaskRowDetails {
                         if late != nil {
                             Text("Not done")
                                 .fontWeight(.semibold)
@@ -534,21 +742,21 @@ struct DayDialDayView: View {
                                 .accessibilityLabel("Overlaps \(sharesWith)")
                         }
                         if block.subtaskCount > 0 {
-                            Image(systemName: "checklist")
-                                .padding(.leading, 4)
-                                .accessibilityHidden(true)
-                            Text("\(block.completedSubtaskCount)/\(block.subtaskCount)")
-                                .monospacedDigit()
-                                .accessibilityLabel("\(block.completedSubtaskCount) of \(block.subtaskCount) steps done")
+                            HStack(spacing: 4) {
+                                Image(systemName: "checklist")
+                                    .accessibilityHidden(true)
+                                Text("\(block.completedSubtaskCount)/\(block.subtaskCount)")
+                                    .monospacedDigit()
+                                    .accessibilityLabel("\(block.completedSubtaskCount) of \(block.subtaskCount) steps done")
+                            }
+                            .padding(.leading, 4)
                         }
                     }
                     .font(.caption)
                     .foregroundStyle(PlannerTheme.inkSecondary)
                 }
-
-                Spacer(minLength: 0)
-
-                if let late {
+            } controls: {
+                if let late, movesAlone {
                     LateMoveButton(late: late, allTasks: allTasks) { pickingLate = $0 }
                 }
 
@@ -570,7 +778,15 @@ struct DayDialDayView: View {
             }
             .contentShape(Rectangle())
         }
-        .listRowBackground(block.id == flashedBlockID ? style.badgeColor.opacity(0.2) : nil)
+        .listRowBackground(
+            Group {
+                if block.id == flashedBlockID {
+                    style.badgeColor.opacity(0.2)
+                } else {
+                    DayPart.of(block.startMinute).cardBackground
+                }
+            }
+        )
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if canTick, let task {
                 Button {
@@ -667,6 +883,69 @@ struct DayDialDayView: View {
 
     /// A row that opens somewhere else: "7 not done from earlier" at the top of today, opening
     /// Unfinished Tasks, and "3 waiting in Inbox" at its end.
+    /// The tasks left undone on earlier days, as a small link at the end of the first heading.
+    private func earlierLink(_ count: Int, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: 3) {
+                Text("\(count) from earlier")
+                Image(systemName: "chevron.forward")
+                    .font(.caption.weight(.semibold))
+                    .imageScale(.small)
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(PlannerTheme.accentText)
+            .textCase(nil)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(count) not done from earlier")
+        .accessibilityHint("Opens Unfinished Tasks")
+    }
+
+    /// The tasks not done in their time, counted, with one Move for them all: each into its own
+    /// free time, so none lands on another, with one Undo. Each row's touch-and-hold menu still
+    /// moves one alone, a picked time included.
+    private func lateRow(_ lates: [LateTask], relation: DayRelation) -> some View {
+        let anyTimed = lates.contains { !$0.task.isAllDay && $0.task.startMinuteOfDay != nil }
+        let beforeEvening = relation == .today && DayKeyFormatter.minuteOfDay(from: .now) < LateMove.eveningMinute
+        return HStack(spacing: 12) {
+            Image(systemName: "clock.badge.exclamationmark")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(PlannerTheme.inkSecondary)
+                .frame(width: 30, height: 30)
+                .accessibilityHidden(true)
+            Text(relation == .today ? "\(lates.count) not done yet" : "\(lates.count) not done")
+                .font(.body)
+                .foregroundStyle(PlannerTheme.inkPrimary)
+            Spacer(minLength: 0)
+            Menu {
+                Button(relation == .today && anyTimed ? "Next Free Time" : "Today", systemImage: "clock") {
+                    TaskQuickActions.moveAll(lates, .nextFreeTime, among: allTasks, in: modelContext)
+                }
+                if anyTimed && beforeEvening {
+                    Button("This Evening", systemImage: "moon") {
+                        TaskQuickActions.moveAll(lates, .thisEvening, among: allTasks, in: modelContext)
+                    }
+                }
+                Button("Tomorrow", systemImage: "arrow.right") {
+                    TaskQuickActions.moveAll(lates, .tomorrow, among: allTasks, in: modelContext)
+                }
+                Button("Inbox", systemImage: "tray") {
+                    TaskQuickActions.moveAll(lates, .inbox, among: allTasks, in: modelContext)
+                }
+            } label: {
+                Text("Move All")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.plannerChipText)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .tint(Color.plannerAppTint)
+            .accessibilityLabel("Move all \(lates.count) not done")
+        }
+    }
+
     private func linkRow(_ text: String, systemImage: String, hint: String, open: @escaping () -> Void) -> some View {
         Button(action: open) {
             HStack(spacing: 12) {
@@ -813,6 +1092,13 @@ struct DayDialDayView: View {
     }
 
     // MARK: Actions
+
+    /// Back to the top, where the dial is ("Show the Dial", or the top reached by hand).
+    private func goToTop(_ proxy: ScrollViewProxy) {
+        withAnimation(reduceMotion ? nil : PlannerMotion.settle) {
+            proxy.scrollTo(topMark, anchor: .top)
+        }
+    }
 
     private func toggleCompleted(_ task: PlannerTask, on dayKey: String) {
         PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {

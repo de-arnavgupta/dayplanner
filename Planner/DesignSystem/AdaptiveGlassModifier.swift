@@ -106,6 +106,20 @@ extension View {
     func nativeSecondaryButton() -> some View {
         modifier(NativeSecondaryButtonModifier())
     }
+
+    /// Buttons at the foot of a sheet (a stage's Next, a task's quick moves). On iOS 26 they sit in
+    /// the system's own bar, which fades what scrolls beneath it; before that, on the sheet's
+    /// paper, so words passing under them at large text sizes never show through.
+    @ViewBuilder
+    func sheetFooterBar<Bar: View>(@ViewBuilder _ bar: @escaping () -> Bar) -> some View {
+        if #available(iOS 26.0, *) {
+            safeAreaBar(edge: .bottom, content: bar)
+        } else {
+            safeAreaInset(edge: .bottom) {
+                bar().background(PlannerTheme.paperCanvas)
+            }
+        }
+    }
 }
 
 /// The confirming button of every sheet (Add, Done, Plan): one look everywhere (W-10). On iOS 26

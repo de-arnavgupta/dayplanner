@@ -231,9 +231,9 @@ struct OnboardingDayPreview: View, Animatable {
         let awake = "Awake from \(DayKeyFormatter.formatTime(minuteOfDay: wakeMinute)) to \(DayKeyFormatter.formatTime(minuteOfDay: sleepMinute % 1440))."
         guard showsSamples else {
             let titles = real.sorted { $0.start < $1.start }.map(\.title)
-            return "Your day on a 24-hour circle. \(awake) " + (titles.isEmpty ? "Nothing planned yet." : "On it: \(titles.joined(separator: ", ")).")
+            return "Your day on the dial. \(awake) " + (titles.isEmpty ? "Nothing planned yet." : "On it: \(titles.joined(separator: ", ")).")
         }
-        var words = "A sample day on a 24-hour circle. \(awake)"
+        var words = "A sample day on the dial. \(awake)"
         if let running { words += " \(running.title) is under way now." }
         if let next { words += " \(next.title) is next." }
         if showsCalendarEvent { words += " A calendar event is later on." }

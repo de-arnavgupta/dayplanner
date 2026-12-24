@@ -236,6 +236,15 @@ nonisolated extension TaskTiming {
         return reading
     }
 
+    /// The hours a task with this name usually needs, or nil when the name says nothing of it.
+    static func usualHours(_ title: String) -> UsualHours? {
+        let text = lowered(title)
+        let isCall = matches(callPattern, text)
+        if matches(officePattern, text) { return .office }
+        if isCall { return .calls }
+        return matches(shopPattern, text) ? .shops : nil
+    }
+
     /// Somewhere one stays put for its length: a flight, an exam hall, a ceremony, a long dinner.
     static func staysPut(_ title: String) -> Bool {
         matches(stayPattern, lowered(title))
@@ -266,6 +275,12 @@ nonisolated extension TaskTiming {
     }
 
     private static let callPattern = pattern(["call", "phone", "ring", "facetime", "video call", "catch up with"])
+    private static let officePattern = pattern([
+        "bank", "post office", "doctor", "dentist", "gp", "vet", "optician", "council", "embassy", "passport office", "landlord", "insurance",
+    ])
+    private static let shopPattern = pattern([
+        "shopping", "groceries", "grocery", "supermarket", "farmers'? market", "pharmacy", "chemist", "haircut", "barber", "salon", "dry cleaning",
+    ])
     private static let ridePattern = pattern(["train", "bus", "metro", "tube", "tram", "commute", "cab", "taxi", "flight", "ferry", "coach"])
     private static let stayPattern = pattern([
         "flight", "fly to", "exam", "exams", "ceremony", "wedding", "funeral", "reception", "dinner", "conference", "seminar",
