@@ -161,8 +161,12 @@ struct TaskTimingPlanSheetTests {
     func chosenDay() throws {
         let gym = PlannerTask(title: "Gym", durationMinutes: 45)
         let answer = answer(for: gym, among: cricketDay + [gym], chosenDay: today, now: 1020, store: saidSo())
+        // Of the times today the one with most rest behind it comes first, and it is still
+        // after a lot by this person's own days, so it says so.
         let first = try #require(answer.options.first)
-        #expect(words(first, answer) == ["Today, \(clock(1020))", "Next free time", "Free until Bedtime", "After 3 hours of Cricket"])
+        #expect(words(first, answer) == ["Today, \(clock(1335))", "Suggested", "Free until Bedtime", "After 3 hours of Cricket"])
+        let next = try #require(answer.options.dropFirst().first)
+        #expect(words(next, answer) == ["Today, \(clock(1020))", "Next free time", "Free until Bedtime", "After 3 hours of Cricket"])
         let other = try #require(answer.options.last)
         #expect(TaskTimingWords.label(other.label) == "Another day")
         #expect(other.time.daysAway == 1)

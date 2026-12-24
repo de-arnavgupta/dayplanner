@@ -367,6 +367,10 @@ nonisolated extension TaskTiming {
         var general: Double
         /// Of that, what each of the ratings whose weight may be fitted gave.
         var parts: [Double]? = nil
+        /// What was spent and not yet back at its start, of each kind, against the person's high,
+        /// and the same as one number. Nil in a record kept before tiredness was counted this way.
+        var spent: [Double]? = nil
+        var spentOne: Double? = nil
 
         /// Its mark with the person's own weights for those ratings.
         func mark(with weights: [Double]) -> Double {
@@ -446,6 +450,8 @@ nonisolated extension TaskTiming {
                     && time.carried.count == Kind.allCases.count && time.carried.allSatisfy(\.isFinite)
                     && time.one.isFinite && time.wait.isFinite && time.general.isFinite
                     && (time.parts.map { $0.count == Rating.fitted.count && $0.allSatisfy(\.isFinite) } ?? true)
+                    && (time.spent.map { $0.count == Kind.allCases.count && $0.allSatisfy(\.isFinite) } ?? true)
+                    && (time.spentOne?.isFinite ?? true)
             }
         }
     }
@@ -489,7 +495,8 @@ nonisolated extension TaskTiming {
             let general = time.mark - time.share(.learned) - weighed.reduce(0, +) + parts.reduce(0, +)
             times.append(OpenTime(
                 day: day, start: time.start, host: time.host, carried: time.carried.map(rounded), one: rounded(time.carriedOne),
-                wait: rounded(time.waitHours), general: rounded(general), parts: parts.map(rounded)
+                wait: rounded(time.waitHours), general: rounded(general), parts: parts.map(rounded),
+                spent: time.spent.map(rounded), spentOne: rounded(time.spentOne)
             ))
         }
         return Episode(

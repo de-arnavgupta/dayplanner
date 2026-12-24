@@ -170,6 +170,8 @@ nonisolated extension TaskTiming {
             if let spread = TaskTiming.spread(of: history) {
                 person.high = spread.high
                 person.highOne = spread.highOne
+                person.spentHigh = spread.spentHigh
+                person.spentHighOne = spread.spentHighOne
                 person.heavyDay = spread.heavyDay
                 person.highIsOwn = true
             }
@@ -536,12 +538,19 @@ nonisolated extension TaskTiming {
     // MARK: One number or three kinds
 
     /// How likely the choices are when tiredness is counted by kind: the sum over episodes of the
-    /// log of the chance of the time chosen, where a time's pull is what strain and waiting leave of it.
+    /// log of the chance of the time chosen, where a time's pull is what tiredness and waiting
+    /// leave of it. A record kept before tiredness was counted as it is now is read as it was then.
     static func likelihood(of episodes: [Episode]) -> Double {
         var total = 0.0
         for episode in episodes where (episode.shares.max() ?? 0) > 0 && episode.times.indices.contains(episode.chosen) {
             let pulls = episode.times.map { time in
-                Rating.strain.weight * strainValue(strain(shares: episode.shares, carried: time.carried, table: Table.start).strain) - Number.waitCost * time.wait
+                let value: Double
+                if let spent = time.spent, spent.count == Kind.allCases.count, episode.shares.count == Kind.allCases.count {
+                    value = tiredness(shares: episode.shares, spent: spent, table: Table.start).value
+                } else {
+                    value = strainValue(strain(shares: episode.shares, carried: time.carried, table: Table.start).strain)
+                }
+                return Rating.strain.weight * value - Number.waitCost * time.wait
             }
             total += episode.how.weight * logChance(of: episode.chosen, among: pulls)
         }
@@ -553,7 +562,10 @@ nonisolated extension TaskTiming {
         var total = 0.0
         for episode in episodes where (episode.shares.max() ?? 0) > 0 && episode.times.indices.contains(episode.chosen) {
             let top = episode.shares.max() ?? 0
-            let pulls = episode.times.map { Rating.strain.weight * strainValue(top * $0.one) - Number.waitCost * $0.wait }
+            let pulls = episode.times.map { time in
+                let value = time.spentOne.map { tirednessOne(top: top, spent: $0) } ?? strainValue(top * time.one)
+                return Rating.strain.weight * value - Number.waitCost * time.wait
+            }
             total += episode.how.weight * logChance(of: episode.chosen, among: pulls)
         }
         return total
