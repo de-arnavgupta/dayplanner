@@ -2500,3 +2500,27 @@ func inboxTasksFollowSettings() {
     #expect(task.alertAtEnd == preferences.defaultAlertAtEnd)
     #expect(task.location == "Pure Gym")
 }
+
+@MainActor
+@Test("Pasting a day copies places, starts everything undone and has one Undo")
+func pastingADayCanBeUndone() throws {
+    let schema = Schema([PlannerTask.self, TaskSubtask.self])
+    let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+    let context = container.mainContext
+    let gym = PlannerTask(title: "Gym", dayKey: "2026-12-24", startMinuteOfDay: 600, isCompleted: true)
+    gym.location = "Pure Gym"
+    let plants = PlannerTask(title: "Water plants", dayKey: "2026-12-24", isAllDay: true)
+    plants.allDayAlertOn = true
+    context.insert(gym)
+    context.insert(plants)
+
+    TaskQuickActions.paste([gym, plants], from: "2026-12-24", onto: "2026-12-26", in: context)
+    let pasted = try context.fetch(FetchDescriptor<PlannerTask>()).filter { $0.dayKey == "2026-12-26" }
+    #expect(pasted.count == 2)
+    #expect(pasted.first { $0.title == "Gym" }?.location == "Pure Gym")
+    #expect(pasted.allSatisfy { !$0.isCompleted })
+    #expect(pasted.first { $0.title == "Water plants" }?.allDayAlertOn == true)
+
+    UndoCenter.shared.undo(in: context)
+    #expect(try context.fetch(FetchDescriptor<PlannerTask>()).count == 2)
+}
