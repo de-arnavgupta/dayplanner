@@ -84,6 +84,8 @@ struct RootShellView: View {
     @State private var showSettings = false
     /// Calendar was asked for from an empty day, and refused.
     @State private var calendarWasDenied = false
+    /// It was allowed, and has been read: the empty day says so until the app is next opened.
+    @State private var calendarJustConnected = false
     /// Where the Now bar's + is on screen.
     @State private var plusFrame = CGRect.zero
     /// The present minute, so the Now bar comes and goes as tasks start and end.
@@ -753,6 +755,7 @@ struct RootShellView: View {
                                 editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
                             },
                             onConnectCalendar: connectCalendar,
+                            calendarJustConnected: calendarJustConnected,
                             onChromeChange: { chrome in setChrome(chrome) },
                             scrollToTop: dayScrollToTop
                         )
@@ -1028,6 +1031,8 @@ struct RootShellView: View {
             preferences.importCalendarsEnabled = allowed
             if allowed {
                 await refreshExternalAndNotifications()
+                calendarJustConnected = true
+                AccessibilityNotification.Announcement("Calendar is on.").post()
             } else {
                 calendarWasDenied = true
             }

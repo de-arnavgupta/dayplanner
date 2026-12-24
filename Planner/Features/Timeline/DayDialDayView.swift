@@ -29,6 +29,8 @@ struct DayDialDayView: View {
     var onAddTask: (() -> Void)? = nil
     /// Copies today's events in from Calendar, offered on that same invitation while it is not on.
     var onConnectCalendar: (() -> Void)? = nil
+    /// Calendar was just turned on from that invitation, and has been read.
+    var calendarJustConnected = false
     /// Told how much of the top the bars may have as the list is scrolled (see ScrollChrome).
     var onChromeChange: ((ScrollChrome) -> Void)? = nil
     /// Raised to bring the list back to its top, where the dial is.
@@ -110,6 +112,7 @@ struct DayDialDayView: View {
             .sorted { $0.allDayOrder < $1.allDayOrder }
         let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: date, calendar: calendar)
             .sorted { ($0.startMinute, $0.durationMinutes) < ($1.startMinute, $1.durationMinutes) }
+        let keepsAllDayRow = !allDayTasks.isEmpty || blocks.contains { !$0.isBookendAnchor }
         let tasksByID = Dictionary(allTasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let window = SpatialDragCoordinator.dayWindow(
             in: TimelineLayoutEngine.buildSlots(blocks: blocks, includeGaps: false),
@@ -195,7 +198,7 @@ struct DayDialDayView: View {
                     let invites = relation != .past && onAddTask != nil && !blocks.contains { !$0.isBookendAnchor }
                     if invites, let onAddTask {
                         Section {
-                            invitation(onAddTask, named: relation == .today)
+                            invitation(onAddTask, named: relation == .today, hasAllDay: !allDayTasks.isEmpty)
                         }
                     }
 
@@ -345,9 +348,10 @@ struct DayDialDayView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 // Away while the list is scrolled down, but back for a task being carried, which
                 // may be dropped on it.
-                // With no all-day tasks it takes no room, and the circle moves up. It comes for
-                // anything carried, over the clear margin above the circle.
-                if (chrome == .top || isWide) && !allDayTasks.isEmpty || dragCoordinator.isDragging {
+                // On a day with no task at all it takes no room, and the circle moves up. With a
+                // task on the circle its room stays, even empty: a pill pulled straight up has to
+                // be off the circle by the time it is here (see carryRadius).
+                if (chrome == .top || isWide) && keepsAllDayRow || dragCoordinator.isDragging {
                     AllDayStripView(
                         date: date,
                         allDayTasks: allDayTasks,
@@ -389,7 +393,7 @@ struct DayDialDayView: View {
     /// its own words.
     /// "Nothing planned" is said once: here on today, whose dial tells the time, and in the dial's
     /// middle on other days.
-    private func invitation(_ add: @escaping () -> Void, named: Bool) -> some View {
+    private func invitation(_ add: @escaping () -> Void, named: Bool, hasAllDay: Bool) -> some View {
         let isFirst = !allTasks.contains { !$0.isBookendAnchor }
         return ContentUnavailableView {
             if named {
@@ -409,6 +413,12 @@ struct DayDialDayView: View {
             if !preferences.importCalendarsEnabled, let onConnectCalendar {
                 Button("Add Events from Calendar", action: onConnectCalendar)
                     .buttonStyle(.borderless)
+                    .padding(.top, 4)
+            } else if calendarJustConnected, preferences.importCalendarsEnabled {
+                // In the button's place, so an empty calendar does not look like a tap that failed.
+                Text(named && !hasAllDay ? "Calendar is on. Nothing in it today." : "Calendar is on.")
+                    .font(.subheadline)
+                    .foregroundStyle(PlannerTheme.inkSecondary)
                     .padding(.top, 4)
             }
         }
