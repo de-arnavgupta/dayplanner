@@ -12,6 +12,8 @@ struct MiniDayDial: View {
     /// One task picked out, in a task's details: it is in its colour and thicker, whatever the
     /// time, and the rest of the day is gray around it.
     var highlight: UUID? = nil
+    /// A face to draw instead of the one chosen in Settings: for picking between the two there.
+    var face: DialFace? = nil
 
     private var calendar: Calendar { .current }
 
@@ -20,7 +22,7 @@ struct MiniDayDial: View {
             let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: date, calendar: calendar)
             let relation = TimelineLayoutEngine.dayRelation(for: date, relativeTo: context.date, calendar: calendar)
             let nowSecond = DayKeyFormatter.secondOfDay(from: context.date, calendar: calendar)
-            let face = AppPreferences.shared.dialFace
+            let face = self.face ?? AppPreferences.shared.dialFace
             let marks = blocks.map { block in
                 let state = DayDialDayView.state(of: block, relation: relation, nowSecond: nowSecond)
                 let lit: Bool = switch state {
