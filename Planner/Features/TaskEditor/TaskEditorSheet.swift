@@ -209,6 +209,10 @@ struct TaskEditorSheet: View {
             followTypedWords(parsed)
         }
         .onChange(of: selectedDate) { _, _ in refreshDay() }
+        .onChange(of: durationMinutes) { _, _ in findFreeTime() }
+        .onChange(of: scheduleMode) { _, mode in
+            if mode == .timeline { findFreeTime() }
+        }
         .onChange(of: recurrence) { _, newValue in
             // Every Week starts on the day the task is on; more days can be added.
             if newValue.takesWeekdays && repeatWeekdays.isEmpty {
@@ -392,6 +396,8 @@ struct TaskEditorSheet: View {
             takingWordsOut = true
             title = parsed.cleanedTitle
         }
+        // A time typed is a time chosen: a new day or length does not move it.
+        if appliedParse?.startMinute != nil { userPickedTime = true }
         appliedParse = nil
         beforeParse = nil
         path = [.when]
@@ -830,11 +836,15 @@ struct TaskEditorSheet: View {
             selectedDate = day
             if scheduleMode == .inbox { scheduleMode = .timeline }
         }
-        // A new task whose time was not set by hand takes the first free stretch on the new day.
-        if isNew, !userPickedTime, appliedParse?.startMinute == nil, scheduleMode == .timeline {
-            let all = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
-            startTime = Self.dateForMinute(FreeTime.start(length: Int(durationMinutes), on: day, among: all))
-        }
+        findFreeTime()
+    }
+
+    /// A new task whose time was not chosen takes the first stretch of its day that is free for all
+    /// of its length: again when the day or the length changes.
+    private func findFreeTime() {
+        guard hasLoaded, isNew, !userPickedTime, appliedParse?.startMinute == nil, scheduleMode == .timeline else { return }
+        let all = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
+        startTime = Self.dateForMinute(FreeTime.start(length: Int(durationMinutes), on: selectedDate, among: all))
     }
 
     private var startMinute: Int { DayKeyFormatter.minuteOfDay(from: startTime) }
@@ -1268,6 +1278,10 @@ struct TaskEditorSheet: View {
             energyImpact = existing.energyImpact
             location = existing.location ?? ""
         } else {
+            // Whatever kind it starts as, its length is there if it is given a time.
+            durationMinutes = Double(max(5, presentation.prefilledDuration))
+            // Dropped on a time, it was put there on purpose.
+            userPickedTime = presentation.prefilledStartMinute != nil
             if presentation.prefilledInbox {
                 scheduleMode = .inbox
             } else if presentation.prefilledAllDay {
@@ -1284,7 +1298,6 @@ struct TaskEditorSheet: View {
                     among: (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
                 )
                 startTime = Self.dateForMinute(startMin)
-                durationMinutes = Double(max(5, presentation.prefilledDuration))
             }
             if let prefilledTitle = presentation.prefilledTitle {
                 title = prefilledTitle
