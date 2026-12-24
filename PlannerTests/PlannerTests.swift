@@ -2489,3 +2489,14 @@ func typedTitlesAreReadRightOrLeftAlone() {
     #expect(read("Friday call Sam")?.dayOffset == 1)
     #expect(read("Gym this Friday")?.cleanedTitle == "Gym")
 }
+
+@MainActor
+@Test("A task typed in the Inbox takes its length and alerts from Settings, and keeps its place")
+func inboxTasksFollowSettings() {
+    let preferences = AppPreferences.shared
+    let task = InboxActions.newTask(titled: "Gym", reading: InboxActions.reading(of: "Gym at Pure Gym"))
+    #expect(task.durationMinutes == preferences.defaultTaskMinutes)
+    #expect(task.alertOffsets == preferences.defaultAlertOffsets.sorted())
+    #expect(task.alertAtEnd == preferences.defaultAlertAtEnd)
+    #expect(task.location == "Pure Gym")
+}
