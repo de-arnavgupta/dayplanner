@@ -618,6 +618,40 @@ nonisolated enum TaskTiming {
         return strongest.map { .favours($0.rating) }
     }
 
+    /// A rated time as a finished option: what built its tiredness is worked out and what is
+    /// said of it is settled, exactly as for the options `suggest` returns. For a screen that
+    /// lets the person look at times `suggest` did not list.
+    ///
+    /// - Parameters:
+    ///   - time: One of the `rated` times of a suggestion.
+    ///   - set: The times it was chosen among: one day's, or the week's.
+    ///   - days: The days the suggestion looked at, and `dayBefore` the day before the first.
+    ///   - first: The suggestion's next free time.
+    /// - Returns: The option. Its label is `.nextFreeTime` for the next free time, `.suggested`
+    ///   for the best of `set`, and `.otherDay` for any other.
+    static func option(
+        for time: Candidate, among set: [Candidate], task: TaskFacts, days: [Day], dayBefore: Day? = nil,
+        first: Candidate?, person: Person
+    ) -> Option {
+        var time = time
+        if time.strainedBy != nil, let day = days.first(where: { $0.daysAway == time.daysAway }) {
+            // Only the days up to its own bear on what is carried into it.
+            let through = days.filter { $0.daysAway <= time.daysAway }
+            if let load = dayLoads(for: through, dayBefore: dayBefore)[time.daysAway] {
+                time.cause = cause(of: time, task: task, on: day, load: load, person: person)
+            }
+        }
+        let label: Label
+        if first?.isSameTime(as: time) == true {
+            label = .nextFreeTime
+        } else if best(of: set.filter(\.maySuggest))?.isSameTime(as: time) == true {
+            label = .suggested
+        } else {
+            label = .otherDay
+        }
+        return Option(label: label, time: time, reason: reason(for: time, first: first))
+    }
+
     // MARK: Asking about a task
 
     /// Whether to ask what the task takes: its profile is unsure, and the answer would change the

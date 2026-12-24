@@ -287,6 +287,67 @@ struct TaskTimingTests {
         #expect(suggestion.first?.cause?.title == "Cricket")
     }
 
+    // MARK: Any rated time as a row
+
+    @Test("Any rated time can be finished as a row the way the engine finishes its own: the same cause, the same reason")
+    func finishedRow() throws {
+        let task = T.TaskFacts(length: 45, profile: profile(3, 0, 0))
+        let days = week([cricket])
+        let suggestion = T.suggest(task: task, allowed: days, personChoseDay: false, now: 1020, person: known)
+        #expect(suggestion.options.count >= 2)
+        for option in suggestion.options {
+            // As it is among the rated times: what built its tiredness is not worked out yet.
+            let plain = try #require(suggestion.rated.first { $0.isSameTime(as: option.time) })
+            #expect(plain.cause == nil)
+            let made = T.option(for: plain, among: suggestion.rated, task: task, days: days, first: suggestion.first, person: known)
+            #expect(made.time == option.time)
+            #expect(made.reason == option.reason)
+        }
+        // The best of the week and the next free time are named as such.
+        let best = try #require(T.best(of: suggestion.rated))
+        #expect(T.option(for: best, among: suggestion.rated, task: task, days: days, first: suggestion.first, person: known).label == .suggested)
+        let next = try #require(suggestion.first)
+        #expect(T.option(for: next, among: suggestion.rated, task: task, days: days, first: suggestion.first, person: known).label == .nextFreeTime)
+
+        // A time the engine did not list, looked at among today's times only: 19:00, two hours after Cricket.
+        let today = suggestion.rated.filter { $0.daysAway == 0 }
+        let seven = try #require(today.first { $0.start == 1140 })
+        let row = T.option(for: seven, among: today, task: task, days: days, first: suggestion.first, person: known)
+        #expect(row.label == .otherDay)
+        #expect(row.reason == .caution(.strain))
+        #expect(row.time.cause?.title == "Cricket")
+        #expect(row.time.cause?.endedBefore == 120)
+        // Of today's times the last has most rest behind it, and is the best of that set.
+        let last = try #require(T.best(of: today))
+        #expect(last.start == 1335)
+        #expect(T.option(for: last, among: today, task: task, days: days, first: suggestion.first, person: known).label == .suggested)
+        // A time with nothing against it has no cause, and nothing is made up for it.
+        let morning = try #require(suggestion.rated.first { $0.daysAway == 3 && $0.start == 600 })
+        #expect(T.option(for: morning, among: suggestion.rated, task: task, days: days, first: suggestion.first, person: known).time.cause == nil)
+    }
+
+    @Test("Every open time of the week stays among the rated times, each with whether it may be suggested and its caution: the screens search them")
+    func ratedKeepsEveryOpenTime() {
+        let task = T.TaskFacts(length: 45, profile: profile(3, 0, 0))
+        let rated = T.suggest(task: task, allowed: week([cricket]), personChoseDay: false, now: 1020, person: known).rated
+        // Today from 17:00 to the last quarter hour that fits before Bedtime, and six whole days.
+        let today = (1335 - 1020) / 15 + 1
+        let whole = (1335 - 420) / 15 + 1
+        #expect(rated.count == today + 6 * whole)
+        for daysAway in 0..<7 {
+            #expect(rated.filter { $0.daysAway == daysAway }.count == (daysAway == 0 ? today : whole))
+        }
+        #expect(Set(rated.map { $0.daysAway * 1440 + $0.start }).count == rated.count)
+        #expect(rated.allSatisfy { $0.maySuggest })
+        // A time with a caution is kept, not dropped: straight after Cricket, and for a while after.
+        let cautioned = rated.filter { $0.caution == .strain }
+        #expect(cautioned.contains { $0.daysAway == 0 && $0.start == 1020 })
+        #expect(cautioned.count > 1)
+        #expect(cautioned.allSatisfy { $0.daysAway == 0 })
+        // The winners are among them, not apart from them.
+        #expect(rated.contains { $0.daysAway == 1 && $0.start == 420 && $0.caution == nil })
+    }
+
     @Test("After Cricket a task that takes thought is offered at once: tiredness has kinds")
     func kindsDiffer() throws {
         let task = T.TaskFacts(length: 60, profile: profile(0, 3, 0))

@@ -171,6 +171,27 @@ struct TaskTimingPlanSheetTests {
         #expect(other.time.daysAway == 1)
     }
 
+    @Test("Any time the sheet lets the person look at is said the way the engine says its own")
+    func anyTimeAsARow() throws {
+        let gym = PlannerTask(title: "Gym", durationMinutes: 45)
+        let answer = answer(for: gym, among: cricketDay + [gym], now: 1020, store: saidSo())
+        // The engine's own options come out the same when made from the rated times.
+        for option in answer.options {
+            let plain = try #require(answer.rated.first { $0.isSameTime(as: option.time) })
+            let made = answer.option(for: plain, among: answer.rated)
+            #expect(made.time.cause == option.time.cause)
+            #expect(made.reason == option.reason)
+        }
+        // A time it did not list, among today's times: 19:00, two hours after Cricket.
+        let today = answer.rated.filter { $0.daysAway == 0 }
+        let seven = try #require(today.first { $0.start == 1140 })
+        #expect(seven.cause == nil)
+        let row = answer.option(for: seven, among: today)
+        #expect(row.time.cause?.title == "Cricket")
+        #expect(row.time.cause?.endedBefore == 120)
+        #expect(TaskTimingWords.reason(for: row, in: answer)?.contains("Cricket") == true)
+    }
+
     // MARK: What the person says
 
     @Test("Setting what a task takes is the person's word: it is used at once, kept for the name, and not asked about again")
