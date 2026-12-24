@@ -2454,6 +2454,108 @@ struct DialFaceTests {
     }
 }
 
+@Test("Decimals, ranges and words that only look like times are read right or left in the name")
+func typedTitlesAreReadRightOrLeftAlone() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    // Thursday 24 December 2026, 15:00.
+    let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 15))!
+    func read(_ text: String) -> ParsedTaskDetails? {
+        TaskTitleParser.parse(text, readsPlace: true, now: now, calendar: calendar)
+    }
+
+    let walk = read("Walk 1.5h")
+    #expect(walk?.cleanedTitle == "Walk" && walk?.durationMinutes == 90)
+
+    let ranges: [(String, Int, Int)] = [
+        ("Gym 6-7pm", 18 * 60, 60),
+        ("Gym 6pm to 7pm", 18 * 60, 60),
+        ("Gym 18:00-19:30", 18 * 60, 90),
+        ("Gym from 11 to 1pm", 11 * 60, 120),
+        ("Gym 10pm-1am", 22 * 60, 180)
+    ]
+    for (text, start, length) in ranges {
+        let parsed = read(text)
+        #expect(parsed?.cleanedTitle == "Gym" && parsed?.startMinute == start && parsed?.durationMinutes == length, "\(text)")
+    }
+
+    for text in ["Read pages 6-7", "Dentist next Friday", "Gym every Monday", "Report by Friday", "Plan Friday party",
+                 "Sunday roast", "Buy Today newspaper", "Water every 2 hours", "Call in 30 min", "100m sprint",
+                 "50m swim", "Review 9:16 crop", "Email bob@acme.com", "Look at Figma file", "Run 2.5-3.5 km"] {
+        #expect(read(text) == nil, "\(text)")
+    }
+    let monday = read("Gym every Monday at 6pm")
+    #expect(monday?.cleanedTitle == "Gym every Monday" && monday?.dayOffset == nil && monday?.startMinute == 18 * 60)
+    #expect(read("Friday call Sam")?.dayOffset == 1)
+    #expect(read("Gym this Friday")?.cleanedTitle == "Gym")
+}
+
+@Test("Words kept in the name stay kept while the rest of it changes")
+func keptWordsStayKept() {
+    let kept = TaskTitleParser.parse("Haircut 7am")?.matchedText ?? [:]
+    #expect(TaskTitleParser.parse("Haircut 7am", keeping: kept) == nil)
+    #expect(TaskTitleParser.parse("Haircut 7am Sam", keeping: kept) == nil)
+    let later = TaskTitleParser.parse("Haircut 7am tomorrow", keeping: kept)
+    #expect(later?.cleanedTitle == "Haircut 7am" && later?.dayOffset == 1 && later?.startMinute == nil)
+    #expect(TaskTitleParser.parse("Haircut 8am", keeping: kept)?.startMinute == 8 * 60)
+}
+
+@MainActor
+@Test("A task typed in the Inbox takes its length and alerts from Settings, and keeps its place")
+func inboxTasksFollowSettings() {
+    let preferences = AppPreferences.shared
+    let task = InboxActions.newTask(titled: "Gym", reading: InboxActions.reading(of: "Gym at Pure Gym"))
+    #expect(task.durationMinutes == preferences.defaultTaskMinutes)
+    #expect(task.alertOffsets == preferences.defaultAlertOffsets.sorted())
+    #expect(task.alertAtEnd == preferences.defaultAlertAtEnd)
+    #expect(task.location == "Pure Gym")
+}
+
+@MainActor
+@Test("A weekly repeat moves with the task's day, unless its days were picked by hand")
+func weeklyRepeatMovesWithTheDay() {
+    let calendar = Calendar.current
+    let thursday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 24))!
+    let saturday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 26))!
+    #expect(TaskEditorSheet.weekdays([5], movedFrom: thursday, to: saturday) == [7])
+    #expect(TaskEditorSheet.weekdays([2, 5], movedFrom: thursday, to: saturday) == [2, 5])
+    #expect(TaskEditorSheet.weekdays([], movedFrom: thursday, to: saturday) == [])
+}
+
+@MainActor
+@Test("Pasting a day copies places, starts everything undone and has one Undo")
+func pastingADayCanBeUndone() throws {
+    let schema = Schema([PlannerTask.self, TaskSubtask.self])
+    let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+    let context = container.mainContext
+    let gym = PlannerTask(title: "Gym", dayKey: "2026-12-24", startMinuteOfDay: 600, isCompleted: true)
+    gym.location = "Pure Gym"
+    let plants = PlannerTask(title: "Water plants", dayKey: "2026-12-24", isAllDay: true)
+    plants.allDayAlertOn = true
+    context.insert(gym)
+    context.insert(plants)
+
+    TaskQuickActions.paste([gym, plants], from: "2026-12-24", onto: "2026-12-26", in: context)
+    let pasted = try context.fetch(FetchDescriptor<PlannerTask>()).filter { $0.dayKey == "2026-12-26" }
+    #expect(pasted.count == 2)
+    #expect(pasted.first { $0.title == "Gym" }?.location == "Pure Gym")
+    #expect(pasted.allSatisfy { !$0.isCompleted })
+    #expect(pasted.first { $0.title == "Water plants" }?.allDayAlertOn == true)
+
+    UndoCenter.shared.undo(in: context)
+    #expect(try context.fetch(FetchDescriptor<PlannerTask>()).count == 2)
+}
+
+@MainActor
+@Test("A list pasted as the name is told apart from Return")
+func pastedListIsNotReturn() {
+    #expect(TaskEditorSheet.pastedLines(from: "", to: "Milk\nEggs\nBread") == ["Milk", "Eggs", "Bread"])
+    // Over a longer name, too.
+    #expect(TaskEditorSheet.pastedLines(from: "Haircut 0:30 Sam", to: "Milk\nEggs\nBread")?.count == 3)
+    #expect(TaskEditorSheet.pastedLines(from: "Gym", to: "Gym\n") == nil)
+    #expect(TaskEditorSheet.pastedLines(from: "Buy milk", to: "Buy\n milk") == nil)
+}
+
 @Suite("Inbox groups by age")
 struct InboxAgeTests {
     private let calendar: Calendar = {

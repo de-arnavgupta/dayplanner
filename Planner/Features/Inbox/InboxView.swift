@@ -356,9 +356,11 @@ struct InboxView: View {
     /// beneath before Return, so where the task will go is never a surprise (MED-8.1).
     private var captureRow: some View {
         let accent = TaskColorStyle(token: AppPreferences.shared.defaultColorToken).badgeColor
-        let parse = TaskTitleParser.parse(quickCaptureText)
+        let parse = InboxActions.reading(of: quickCaptureText)
         let landing = InboxActions.landing(for: parse)
         let hasText = !quickCaptureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let length = parse?.durationMinutes ?? AppPreferences.shared.defaultTaskMinutes
+        let passed = InboxActions.hasPassed(landing, length: length)
 
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
@@ -371,6 +373,11 @@ struct InboxView: View {
                     .lineLimit(1...4)
                     .focused($isCaptureFocused)
                     .submitLabel(.next)
+                    // Return on a keyboard with real keys submits rather than starting a new line.
+                    .onSubmit {
+                        guard hasText else { return }
+                        takeLines(quickCaptureText + "\n")
+                    }
                     .onChange(of: quickCaptureText) { _, typed in
                         takeLines(typed)
                     }
@@ -392,16 +399,28 @@ struct InboxView: View {
             if hasText, let words = landing.words {
                 HStack(spacing: 5) {
                     Image(systemName: "calendar")
-                    Text("Goes to \(words)")
+                    Text(passed ? "Goes to \(words), which has passed" : "Goes to \(words)")
                 }
                 .font(.caption.weight(.medium))
-                .foregroundStyle(accent.readable())
+                .foregroundStyle(passed ? PlannerTheme.inkPrimary : accent.readable())
                 .padding(.leading, 30)
                 .transition(.opacity)
             } else if hasText, let length = parse?.durationMinutes {
                 HStack(spacing: 5) {
                     Image(systemName: "timer")
                     Text(DayKeyFormatter.formatDuration(minutes: length))
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(PlannerTheme.inkSecondary)
+                .padding(.leading, 30)
+                .transition(.opacity)
+            }
+
+            // The place leaves the name as well, so it is shown too.
+            if hasText, let place = parse?.place {
+                HStack(spacing: 5) {
+                    Image(systemName: "mappin.and.ellipse")
+                    Text(place)
                 }
                 .font(.caption.weight(.medium))
                 .foregroundStyle(PlannerTheme.inkSecondary)
@@ -426,7 +445,7 @@ struct InboxView: View {
         }
         keepTyping = true
         PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
-            for line in complete { InboxActions.capture(line, in: modelContext) }
+            InboxActions.capture(lines: complete, in: modelContext)
         }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(600))

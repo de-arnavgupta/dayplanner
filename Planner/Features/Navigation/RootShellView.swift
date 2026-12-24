@@ -1171,34 +1171,7 @@ struct RootShellView: View {
             if task.recurrence != .none && !includeRecurring { return false }
             return true
         }
-        for item in matching {
-            let copy = PlannerTask(
-                title: item.title,
-                notes: item.notes,
-                iconName: item.iconName,
-                category: item.category,
-                dayKey: targetKey,
-                startMinuteOfDay: item.startMinuteOfDay,
-                durationMinutes: item.durationMinutes,
-                isAllDay: item.isAllDay,
-                recurrence: .none,
-                energyImpact: item.energyImpact,
-                alertOffsets: item.alertOffsets,
-                alertAtEnd: item.alertAtEnd
-            )
-            for sub in item.sortedSubtasks {
-                copy.subtasks.append(
-                    TaskSubtask(
-                        title: sub.title,
-                        isCompleted: false,
-                        sortOrder: sub.sortOrder,
-                        startMinuteOfDay: sub.startMinuteOfDay
-                    )
-                )
-            }
-            modelContext.insert(copy)
-        }
-        try? modelContext.save()
+        TaskQuickActions.paste(matching, from: sourceKey, onto: targetKey, in: modelContext)
         AudioHapticEngine.shared.playCompletionFeedback()
     }
 

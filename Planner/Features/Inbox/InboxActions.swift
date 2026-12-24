@@ -116,6 +116,12 @@ enum InboxActions {
         }
     }
 
+    /// Whether a typed line is for a time that has already gone by today.
+    static func hasPassed(_ landing: Landing, length: Int, now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        guard case .timed(let day, let minute) = landing, calendar.isDate(day, inSameDayAs: now) else { return false }
+        return minute + length <= calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
+    }
+
     static func landing(for parse: ParsedTaskDetails?, now: Date = Date(), calendar: Calendar = .current) -> Landing {
         guard let parse else { return .inbox }
         let today = calendar.startOfDay(for: now)
@@ -127,21 +133,52 @@ enum InboxActions {
         return .inbox
     }
 
-    /// Saves a typed line. Returns where it went.
-    @discardableResult
-    static func capture(_ line: String, in context: ModelContext) -> Landing {
-        let parse = TaskTitleParser.parse(line)
-        let title = (parse?.cleanedTitle ?? line).trimmingCharacters(in: .whitespacesAndNewlines)
-        let landing = landing(for: parse)
+    /// What a typed line says, place and all: the Inbox line and what it saves read it alike.
+    static func reading(of line: String) -> ParsedTaskDetails? {
+        TaskTitleParser.parse(line, readsPlace: true)
+    }
+
+    /// A new task from words typed or said, with what Settings › New Tasks gives every new task: its
+    /// length and alerts, and the kind, symbol and energy its title suggests. Every way of adding
+    /// without the add sheet makes its task here, so none has defaults of its own.
+    static func newTask(titled title: String, reading: ParsedTaskDetails?) -> PlannerTask {
+        let preferences = AppPreferences.shared
         // The same guess as the add sheet: a kind and a symbol only when the title suggests one.
         let guessed = IconSuggestionEngine.suggestion(for: title) != nil
         let task = PlannerTask(
             title: title,
             iconName: guessed ? IconSuggestionEngine.suggestSymbol(for: title) : "checklist",
             category: guessed ? TaskCategory.guess(title: title) : .misc,
-            durationMinutes: parse?.durationMinutes ?? 15,
-            energyImpact: AppPreferences.shared.energyImpact(forNewTaskTitled: title)
+            durationMinutes: reading?.durationMinutes ?? preferences.defaultTaskMinutes,
+            energyImpact: preferences.energyImpact(forNewTaskTitled: title),
+            alertOffsets: preferences.defaultAlertOffsets.sorted(),
+            alertAtEnd: preferences.defaultAlertAtEnd
         )
+        task.location = reading?.place
+        return task
+    }
+
+    /// Saves the lines of a pasted list, a task for each, with one Undo for them all.
+    static func capture(lines: [String], in context: ModelContext) {
+        guard lines.count > 1 else {
+            if let line = lines.first { capture(line, in: context) }
+            return
+        }
+        let made = lines.map { insert($0, in: context) }
+        try? context.save()
+        let waiting = made.filter { $0.landing == .inbox }.count
+        let message = waiting == made.count ? "Added \(made.count) tasks to Inbox"
+            : waiting == 0 ? "Added \(made.count) tasks to their days"
+            : "Added \(made.count) tasks, \(waiting) in Inbox"
+        UndoCenter.shared.record(message, before: [], inserting: made.map(\.task.id))
+        AudioHapticEngine.shared.playSelectionTick()
+    }
+
+    private static func insert(_ line: String, in context: ModelContext) -> (task: PlannerTask, landing: Landing) {
+        let parse = reading(of: line)
+        let title = (parse?.cleanedTitle ?? line).trimmingCharacters(in: .whitespacesAndNewlines)
+        let landing = landing(for: parse)
+        let task = newTask(titled: title, reading: parse)
         switch landing {
         case .inbox:
             break
@@ -154,6 +191,13 @@ enum InboxActions {
             task.allDayAlertOn = true
         }
         context.insert(task)
+        return (task, landing)
+    }
+
+    /// Saves a typed line. Returns where it went.
+    @discardableResult
+    static func capture(_ line: String, in context: ModelContext) -> Landing {
+        let (task, landing) = insert(line, in: context)
         try? context.save()
         if let words = landing.words {
             // It leaves the list it was typed into, so say where it went.
