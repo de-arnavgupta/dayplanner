@@ -727,10 +727,9 @@ struct DayDialDayView: View {
                         Text(
                             block.isBookendAnchor
                                 ? DayKeyFormatter.formatTime(minuteOfDay: block.startMinute % 1440)
-                                // Late: "Not done" takes the room the length had, which the times already say.
-                                : late != nil
-                                ? "\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute % 1440))–\(DayKeyFormatter.formatTime(minuteOfDay: (block.startMinute + block.durationMinutes) % 1440))"
-                                : DayKeyFormatter.formatTimeRange(startMinute: block.startMinute, durationMinutes: block.durationMinutes)
+                                // The two times alone: the length in brackets is the gap between them,
+                                // and with it a busy row ran to two lines. The Inbox, with no times, keeps it.
+                                : "\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute % 1440))–\(DayKeyFormatter.formatTime(minuteOfDay: (block.startMinute + block.durationMinutes) % 1440))"
                         )
                         .monospacedDigit()
                         // Shares its time: said in a word after the time it is about, in orange as
