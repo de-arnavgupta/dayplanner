@@ -279,7 +279,7 @@ struct OnboardingView: View {
         case (true, true): "Calendar and Reminders access is off for this app."
         case (true, false): "Calendar access is off for this app."
         case (false, true): "Reminders access is off for this app."
-        case (false, false): "Optional. Changing or deleting an event here does it in Calendar too. Reminders become tasks."
+        case (false, false): "Optional. Moving or renaming an event here changes it in Calendar too. Reminders become tasks."
         }
     }
 
