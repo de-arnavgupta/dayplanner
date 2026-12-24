@@ -2453,3 +2453,39 @@ struct DialFaceTests {
         #expect(DayDialScale.clock(.day24).minute(atDegrees: 90, distanceShare: 0.55) == 360)
     }
 }
+
+@Test("Decimals, ranges and words that only look like times are read right or left in the name")
+func typedTitlesAreReadRightOrLeftAlone() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    // Thursday 24 December 2026, 15:00.
+    let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 15))!
+    func read(_ text: String) -> ParsedTaskDetails? {
+        TaskTitleParser.parse(text, readsPlace: true, now: now, calendar: calendar)
+    }
+
+    let walk = read("Walk 1.5h")
+    #expect(walk?.cleanedTitle == "Walk" && walk?.durationMinutes == 90)
+
+    let ranges: [(String, Int, Int)] = [
+        ("Gym 6-7pm", 18 * 60, 60),
+        ("Gym 6pm to 7pm", 18 * 60, 60),
+        ("Gym 18:00-19:30", 18 * 60, 90),
+        ("Gym from 11 to 1pm", 11 * 60, 120),
+        ("Gym 10pm-1am", 22 * 60, 180)
+    ]
+    for (text, start, length) in ranges {
+        let parsed = read(text)
+        #expect(parsed?.cleanedTitle == "Gym" && parsed?.startMinute == start && parsed?.durationMinutes == length, "\(text)")
+    }
+
+    for text in ["Read pages 6-7", "Dentist next Friday", "Gym every Monday", "Report by Friday", "Plan Friday party",
+                 "Sunday roast", "Buy Today newspaper", "Water every 2 hours", "Call in 30 min", "100m sprint",
+                 "50m swim", "Review 9:16 crop", "Email bob@acme.com", "Look at Figma file", "Run 2.5-3.5 km"] {
+        #expect(read(text) == nil, "\(text)")
+    }
+    let monday = read("Gym every Monday at 6pm")
+    #expect(monday?.cleanedTitle == "Gym every Monday" && monday?.dayOffset == nil && monday?.startMinute == 18 * 60)
+    #expect(read("Friday call Sam")?.dayOffset == 1)
+    #expect(read("Gym this Friday")?.cleanedTitle == "Gym")
+}
