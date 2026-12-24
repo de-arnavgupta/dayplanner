@@ -605,9 +605,7 @@ struct RootShellView: View {
 
     /// The dates of the week on screen, beneath its title.
     private var weekRangeText: String {
-        let days = WeekCirclesView.days(of: selectedDate, calendar: .current)
-        let range = (days.first ?? selectedDate)..<(days.last ?? selectedDate)
-        return range.formatted(.interval.day().month(.wide))
+        WeekCirclesView.rangeText(WeekCirclesView.days(of: selectedDate, calendar: .current), calendar: .current)
     }
 
     /// The ••• menu: the places visited now and then.

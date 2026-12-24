@@ -18,6 +18,8 @@ struct WeekCirclesView: View {
     /// Whether this is the week on screen, of those in the pager.
     var isCurrent = true
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     private var calendar: Calendar { .current }
     private var preferences: AppPreferences { .shared }
 
@@ -38,7 +40,7 @@ struct WeekCirclesView: View {
                     Section {
                         ForEach(run.days) { day in
                             row(day, weekend: run.isWeekend)
-                                .listRowBackground(run.isWeekend ? PlannerTheme.weekendCard : PlannerTheme.elevatedSurface)
+                                .listRowBackground(rowBackground(day.day, weekend: run.isWeekend))
                         }
                     } header: {
                         if run.isWeekend {
@@ -118,9 +120,50 @@ struct WeekCirclesView: View {
         return runs
     }
 
+    private func isPast(_ day: Date) -> Bool { day < calendar.startOfDay(for: .now) }
+
+    /// Today stands out most: its row is washed with the app's colour, on a weekend too.
+    @ViewBuilder
+    private func rowBackground(_ day: Date, weekend: Bool) -> some View {
+        if calendar.isDateInToday(day) {
+            PlannerTheme.elevatedSurface.overlay(PlannerTheme.liveIndicator.opacity(0.14))
+        } else {
+            weekend ? PlannerTheme.weekendCard : PlannerTheme.elevatedSurface
+        }
+    }
+
+    /// The day's name, date and count on one line, or on two where the text is too large for one.
+    private func heading(_ day: DaySummary, isToday: Bool, color: Color) -> some View {
+        let shortDate = day.day.formatted(.dateTime.day().month(.abbreviated))
+        let name = Text(day.day.formatted(.dateTime.weekday(.wide)))
+            .font(.headline)
+            .foregroundStyle(color)
+        let date = Text(isToday ? "Today, \(shortDate)" : shortDate)
+            .font(.subheadline)
+            .foregroundStyle(PlannerTheme.inkSecondary)
+        let count = Text(day.entries.isEmpty ? "" : Self.caption(day, isPast: isPast(day.day)))
+            .font(.footnote)
+            .foregroundStyle(PlannerTheme.inkSecondary)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                name.fixedSize()
+                date.fixedSize()
+                Spacer(minLength: 8)
+                count.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                name
+                date
+                if !day.entries.isEmpty { count }
+            }
+        }
+    }
+
     private func row(_ day: DaySummary, weekend: Bool = false) -> some View {
         let isToday = calendar.isDateInToday(day.day)
-        let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable()
+        // A little darker than on the plain paper, to read as well on today's washed row.
+        let accent = TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable(minimumContrast: 5.5)
 
         return NavigationLink(value: WeekDayRoute(day: day.day)) {
             HStack(alignment: .top, spacing: 14) {
@@ -128,30 +171,14 @@ struct WeekCirclesView: View {
                     .padding(.top, 2)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(day.day.formatted(.dateTime.weekday(.wide)))
-                            .font(.headline)
-                            .foregroundStyle(isToday ? accent : weekend ? PlannerTheme.weekendTint : PlannerTheme.inkPrimary)
-                            .fixedSize()
-                        Text(day.day.formatted(.dateTime.day().month(.abbreviated)))
-                            .font(.subheadline)
-                            .foregroundStyle(PlannerTheme.inkSecondary)
-                        Spacer(minLength: 8)
-                        if !day.entries.isEmpty {
-                            Text(Self.caption(day))
-                                .font(.footnote)
-                                .foregroundStyle(PlannerTheme.inkSecondary)
-                                .lineLimit(1)
-                        }
-                    }
+                    heading(day, isToday: isToday, color: isToday ? accent : weekend ? PlannerTheme.weekendTint : PlannerTheme.inkPrimary)
                     if day.entries.isEmpty {
                         Text("Nothing planned")
                             .font(.subheadline)
                             .foregroundStyle(PlannerTheme.inkSecondary)
                     } else {
-                        names(day.entries)
+                        fittingNames(day.entries)
                             .font(.subheadline)
-                            .lineLimit(2)
                     }
                 }
             }
@@ -165,7 +192,7 @@ struct WeekCirclesView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel((isToday ? "Today, " : "") + day.day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-        .accessibilityValue(([Self.caption(day)] + day.entries.map { $0.isDone ? "\($0.title), done" : $0.title }).joined(separator: ", "))
+        .accessibilityValue(([Self.caption(day, isPast: isPast(day.day))] + day.entries.map { $0.isDone ? "\($0.title), done" : $0.title }).joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
         .accessibilityActions {
             Button("Open on Today") { onOpenOnToday(day.day) }
@@ -173,10 +200,31 @@ struct WeekCirclesView: View {
         }
     }
 
+    /// As many of the day's tasks as fit in two lines, and how many more there are.
+    private func fittingNames(_ entries: [Entry]) -> some View {
+        let lines = typeSize.isAccessibilitySize ? 4 : 2
+        // The full line, cut at the last line allowed, gives the room; over it goes the most that
+        // fits there whole.
+        return names(entries)
+            .lineLimit(lines)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hidden()
+            .overlay(alignment: .topLeading) {
+                ViewThatFits(in: .vertical) {
+                    names(entries)
+                    // Two lines never hold more than a few names, so no more are tried.
+                    ForEach(Array((1..<max(1, min(entries.count, 9))).reversed()), id: \.self) { shown in
+                        names(Array(entries.prefix(shown)), more: entries.count - shown)
+                    }
+                    names(entries).lineLimit(lines)
+                }
+            }
+    }
+
     /// The day's tasks in a line that wraps: each with its symbol in its colour, a done one
     /// struck through and quieter.
-    private func names(_ entries: [Entry]) -> Text {
-        entries.enumerated().reduce(Text(verbatim: "")) { line, item in
+    private func names(_ entries: [Entry], more: Int = 0) -> Text {
+        let line = entries.enumerated().reduce(Text(verbatim: "")) { line, item in
             let (index, entry) = item
             let color = TaskColorStyle(token: entry.colorToken).badgeColor.readable()
             let symbol = Text(Image(systemName: entry.symbol)).foregroundStyle(color.opacity(entry.isDone ? 0.6 : 1))
@@ -189,13 +237,17 @@ struct WeekCirclesView: View {
             let gap = index == 0 ? "" : "\u{2003}"
             return Text("\(line)\(gap)\(symbol)\u{00A0}\(name)")
         }
+        guard more > 0 else { return line }
+        let rest = Text(verbatim: "+\(more)\u{00A0}more").foregroundStyle(PlannerTheme.inkSecondary)
+        return Text("\(line)\u{2003}\(rest)")
     }
 
-    /// "3 of 5 done", "5 tasks", "1 task" or "Nothing planned". The all-day ones count too: they
-    /// are named in the row with the rest.
-    static func caption(_ day: DaySummary) -> String {
+    /// "3 of 5 done", "5 tasks", "1 task" or "Nothing planned"; "5 not done" for a day gone by
+    /// with nothing ticked. The all-day ones count too: they are named in the row with the rest.
+    static func caption(_ day: DaySummary, isPast: Bool = false) -> String {
         if day.tasks == 0 { return "Nothing planned" }
         if day.done > 0 { return "\(day.done) of \(day.tasks) done" }
+        if isPast { return "\(day.tasks) not done" }
         return day.tasks == 1 ? "1 task" : "\(day.tasks) tasks"
     }
 
@@ -208,6 +260,15 @@ struct WeekCirclesView: View {
     }
 
     // MARK: Weeks
+
+    /// "21 Dec – 27 Dec", in the order of day and month used where the person lives, and short
+    /// enough to be read whole beside the bar's buttons, across a new month or year too.
+    static func rangeText(_ days: [Date], calendar: Calendar, locale: Locale = .autoupdatingCurrent) -> String {
+        guard let first = days.first, let last = days.last else { return "" }
+        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        style = style.day().month(.abbreviated)
+        return "\(first.formatted(style)) – \(last.formatted(style))"
+    }
 
     static func days(of date: Date, calendar: Calendar) -> [Date] {
         guard let week = calendar.dateInterval(of: .weekOfYear, for: date) else { return [calendar.startOfDay(for: date)] }

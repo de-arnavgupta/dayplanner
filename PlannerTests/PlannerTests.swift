@@ -680,6 +680,17 @@ struct PlannerDomainTests {
         #expect(!coordinator.isHoveringInboxTab)
     }
 
+    @Test("The week's dates stay short across a new year, in the order of the person's region")
+    func weekRangeText() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Rome"))
+        calendar.firstWeekday = 2
+        let date = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 31)))
+        let days = WeekCirclesView.days(of: date, calendar: calendar)
+        #expect(WeekCirclesView.rangeText(days, calendar: calendar, locale: Locale(identifier: "en_GB")) == "28 Dec – 3 Jan")
+        #expect(WeekCirclesView.rangeText(days, calendar: calendar, locale: Locale(identifier: "en_US")) == "Dec 28 – Jan 3")
+    }
+
     @Test("A week day's caption counts its tasks, all-day ones too, and how many are done")
     func weekDayCaption() {
         func day(_ tasks: Int, _ done: Int) -> WeekCirclesView.DaySummary {
@@ -691,6 +702,9 @@ struct PlannerDomainTests {
         #expect(WeekCirclesView.caption(day(1, 0)) == "1 task")
         #expect(WeekCirclesView.caption(day(5, 0)) == "5 tasks")
         #expect(WeekCirclesView.caption(day(5, 3)) == "3 of 5 done")
+        #expect(WeekCirclesView.caption(day(3, 0), isPast: true) == "3 not done")
+        #expect(WeekCirclesView.caption(day(3, 1), isPast: true) == "1 of 3 done")
+        #expect(WeekCirclesView.caption(day(0, 0), isPast: true) == "Nothing planned")
         #expect(WeekCirclesView.weekTotal([day(0, 0), day(0, 0)]) == "Nothing planned this week")
         #expect(WeekCirclesView.weekTotal([day(1, 0)]) == "1 task this week, 0 done")
         #expect(WeekCirclesView.weekTotal([day(5, 3), day(4, 1)]) == "9 tasks this week, 4 done")
