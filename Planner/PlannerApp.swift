@@ -20,11 +20,13 @@ struct PlannerApp: App {
         // -demoDialGallery: every made-up day the dial is tested on, each on a small dial.
         // -demoNow: any sample day, plus two tasks under way at this moment, sharing their time.
         // -demoCalendar: any sample day, plus made-up calendar events, one under way now.
+        // -demoBusyInbox: the demo with a long Inbox (open and done, some with steps), for scrolling it.
+        // -demoEmptyInbox: the demo with nothing in the Inbox.
         // -demoGuide: the guided tour of the moves on its own, as a first launch shows it after setup.
         // -demoOnboarding: a first launch, every time. Nothing is kept: the tasks are in memory and
         // the settings go to a scratch store (see AppPreferences), so the real ones are untouched.
         let arguments = ProcessInfo.processInfo.arguments
-        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay", "-demoStacked", "-demoDialGallery", "-demoNow", "-demoCalendar", "-demoGuide"]
+        let demo = ["-demoTimeline", "-demoBusyDay", "-demoOverlaps", "-demoQuietDay", "-demoStacked", "-demoDialGallery", "-demoNow", "-demoCalendar", "-demoGuide", "-demoBusyInbox", "-demoEmptyInbox"]
             .contains { arguments.contains($0) }
         let rehearsal = arguments.contains(AppPreferences.onboardingRehearsalFlag)
         #else
@@ -199,8 +201,42 @@ struct PlannerApp: App {
             : stacked
             ? [allDay, rise, windDown, inboxIdea]
             : [allDay, rise, deepWork, review, walk, dinner, reading, windDown, inboxIdea, inboxGroceries]
-        for t in seeded {
+        let emptyInbox = demoArguments.contains("-demoEmptyInbox")
+        for t in seeded where !(emptyInbox && t.dayKey == nil) {
             context.insert(t)
+        }
+        if demoArguments.contains("-demoBusyInbox") {
+            // A long Inbox: ideas added over two weeks, of every length, a few with steps, a few done.
+            let ideas: [(String, String, TaskCategory, Int, Int, Bool, [String])] = [
+                ("Renew passport", "doc.text.fill", .productivity, 60, 13, false, ["Photos", "Form", "Book appointment"]),
+                ("Fix the bike's brakes", "bicycle", .home, 45, 12, false, []),
+                ("Read the climate report", "book.fill", .productivity, 90, 11, false, []),
+                ("Call the bank about the card", "phone.fill", .productivity, 15, 10, false, []),
+                ("Plan the weekend trip", "map.fill", .social, 60, 9, false, ["Trains", "Hotel"]),
+                ("Back up the laptop", "externaldrive.fill", .home, 30, 8, true, []),
+                ("Write thank-you notes", "envelope.fill", .social, 30, 7, false, []),
+                ("Clean out the fridge", "refrigerator.fill", .home, 30, 6, false, []),
+                ("Learn the new chords", "guitars.fill", .leisure, 45, 5, false, []),
+                ("Sort the photos from summer", "photo.on.rectangle", .leisure, 120, 4, false, []),
+                ("Book a haircut", "scissors", .health, 15, 3, true, []),
+                ("Draft the project proposal", "doc.richtext.fill", .productivity, 120, 3, false, ["Outline", "Budget", "Timeline", "Send to team"]),
+                ("Return the library books", "books.vertical.fill", .home, 15, 2, false, []),
+                ("Try the new running route", "figure.run", .health, 45, 2, false, []),
+                ("Order printer ink", "printer.fill", .productivity, 15, 1, true, []),
+                ("Make a doctor's appointment", "stethoscope", .health, 15, 1, false, []),
+                ("Water the balcony plants", "leaf.fill", .home, 15, 0, false, []),
+                ("Reply to Marco's email", "envelope.open.fill", .productivity, 15, 0, false, [])
+            ]
+            for (title, icon, category, length, daysAgo, done, steps) in ideas {
+                let task = PlannerTask(title: title, iconName: icon, category: category, durationMinutes: length, isCompleted: done)
+                task.createdAt = Calendar.current.date(byAdding: .day, value: -daysAgo, to: Date()) ?? Date()
+                context.insert(task)
+                for (index, step) in steps.enumerated() {
+                    let sub = TaskSubtask(title: step, isCompleted: index == 0, sortOrder: index)
+                    context.insert(sub)
+                    task.subtasks.append(sub)
+                }
+            }
         }
         if stacked {
             // A long task with four short ones inside it, two of them at the same minute, and a
