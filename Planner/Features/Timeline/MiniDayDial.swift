@@ -3,7 +3,8 @@ import SwiftUI
 /// A day's dial, small: in the navigation bar while the day is scrolled down and the big dial is
 /// out of sight, beside each day of the week, and in a task's details. At this size symbols cannot
 /// be read, so it is drawn plainly: the line, each task as a short thick stroke on it (gray while
-/// ahead, its color once under way or done, as on the big dial), and on today the hand.
+/// ahead, its color once under way or done, half of it if missed, as on the big dial), and on
+/// today the hand.
 struct MiniDayDial: View {
     let date: Date
     let allTasks: [PlannerTask]
@@ -26,8 +27,11 @@ struct MiniDayDial: View {
                 case .upcoming: false
                 default: true
                 }
+                let missed = if case .missed = state { true } else { false }
                 let picked = highlight != nil && block.taskID == highlight
-                let color: Color = if picked || (highlight == nil && lit) {
+                let color: Color = if highlight == nil && missed {
+                    TaskColorStyle(token: block.colorToken).badgeColor.opacity(0.4)
+                } else if picked || (highlight == nil && lit) {
                     TaskColorStyle(token: block.colorToken).badgeColor
                 } else {
                     Color(highlight == nil ? .systemGray3 : .systemGray4)

@@ -558,11 +558,19 @@ struct RootShellView: View {
                     )
                 },
                 onFocusTask: { task in focus.open(task) },
-                onDropComplete: handleDropResult
+                onDropComplete: handleDropResult,
+                onAddTask: { addTask(on: route.day) }
             )
             .background(PlannerTheme.paperCanvas.ignoresSafeArea())
             .navigationTitle(route.day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Add Task", systemImage: "plus") { addTask(on: route.day) }
+                        .tint(TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable())
+                }
+            }
             .navigationTransition(.zoom(sourceID: route.day, in: weekZoom))
         }
         .background(PlannerTheme.paperCanvas.ignoresSafeArea())
@@ -575,6 +583,12 @@ struct RootShellView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
         .toolbar { weekToolbar }
+    }
+
+    /// A new task on a day opened from the week.
+    private func addTask(on day: Date) {
+        AudioHapticEngine.shared.playSelectionTick()
+        editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
     }
 
     @ToolbarContentBuilder
@@ -605,9 +619,7 @@ struct RootShellView: View {
 
     /// The dates of the week on screen, beneath its title.
     private var weekRangeText: String {
-        let days = WeekCirclesView.days(of: selectedDate, calendar: .current)
-        let range = (days.first ?? selectedDate)..<(days.last ?? selectedDate)
-        return range.formatted(.interval.day().month(.wide))
+        WeekCirclesView.rangeText(WeekCirclesView.days(of: selectedDate, calendar: .current), calendar: .current)
     }
 
     /// The ••• menu: the places visited now and then.
@@ -1010,9 +1022,11 @@ struct RootShellView: View {
         if selectedTab == .inbox {
             editorPresentation = TaskEditorPresentation(prefilledInbox: true)
         } else {
-            editorPresentation = TaskEditorPresentation(
-                prefilledDayKey: DayKeyFormatter.string(from: selectedDate)
-            )
+            // On Week no day is marked as chosen, so this week's + means today, whichever day was
+            // last looked at on Today.
+            let isThisWeek = Calendar.current.isDate(selectedDate, equalTo: Date(), toGranularity: .weekOfYear)
+            let day = selectedTab == .week && isThisWeek ? Date() : selectedDate
+            editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
         }
     }
 
