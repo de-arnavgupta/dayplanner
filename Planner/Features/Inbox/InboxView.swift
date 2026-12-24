@@ -603,8 +603,9 @@ struct InboxView: View {
             AudioHapticEngine.shared.playSelectionTick()
             planningTask = task
         } label: {
+            // The symbol alone: on a long Inbox the word was the same on every row.
             Label("Plan", systemImage: "calendar.badge.plus")
-                .labelStyle(.titleAndIcon)
+                .labelStyle(.iconOnly)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.plannerChipText)
         }
