@@ -277,6 +277,8 @@ struct TaskEditorSheet: View {
         }
         .animation(reduceMotion ? nil : PlannerMotion.quick, value: appliedParse)
         .navigationTitle("New Task")
+        // Add works from here too, so where the task will go is said before it is added.
+        .plannerSubtitle(whenWords)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { editorToolbar(isRoot: true) }
     }
