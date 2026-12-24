@@ -55,6 +55,8 @@ struct InboxView: View {
     /// Set for a moment after a line is added: the list's update takes the field's focus, and this
     /// hands it straight back so the keyboard stays for the next line.
     @State private var keepTyping = false
+    /// Done tasks fold away beneath a heading, as in Reminders; open while looking at them.
+    @State private var showsCompleted = false
 
     private var isSelecting: Bool { editMode.isEditing }
 
@@ -76,6 +78,29 @@ struct InboxView: View {
     }
 
     private var completedTasks: [PlannerTask] { inboxTasks.filter { $0.isCompleted && matches($0) } }
+
+    /// When a task was added, for grouping the list while it is in that order, so what has waited
+    /// longest collects under Earlier instead of looking like what came in a minute ago.
+    enum Age: String, CaseIterable {
+        case today = "Today"
+        case week = "This Week"
+        case earlier = "Earlier"
+
+        static func of(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> Age {
+            if calendar.isDate(date, inSameDayAs: now) { return .today }
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+            return days < 7 ? .week : .earlier
+        }
+    }
+
+    /// The open tasks in groups: by age while in the order they were added, else one group.
+    private func groups(_ open: [PlannerTask]) -> [(age: Age?, tasks: [PlannerTask])] {
+        guard sort == .added else { return open.isEmpty ? [] : [(nil, open)] }
+        return Age.allCases.compactMap { age in
+            let tasks = open.filter { Age.of($0.createdAt) == age }
+            return tasks.isEmpty ? nil : (age, tasks)
+        }
+    }
     private var waitingCount: Int { inboxTasks.filter { !$0.isCompleted }.count }
 
     var body: some View {
@@ -106,37 +131,70 @@ struct InboxView: View {
                 }
 
                 // An empty section still leaves its header's gap, so leave it out.
-                if !open.isEmpty {
+                let grouped = groups(open)
+                ForEach(grouped.indices, id: \.self) { index in
+                    let group = grouped[index]
                     Section {
-                        ForEach(open) { task in
+                        ForEach(group.tasks) { task in
                             row(task)
                                 .tag(task.id)
                         }
+                    } header: {
+                        if let age = group.age {
+                            Text(age.rawValue)
+                        }
                     } footer: {
-                        if !isSelecting && searchText.isEmpty {
-                            // The one way of planning that the row cannot show.
+                        // The one way of planning that the row cannot show, while the Inbox is
+                        // still small: someone new to it. Past that it is only in the way.
+                        if index == grouped.count - 1, !isSelecting, searchText.isEmpty, open.count <= 3 {
                             Text("Plan finds the next free time. You can also hold a task and drag it onto Today.")
                         }
                     }
                 }
 
                 if !completed.isEmpty {
-                    Section("Completed") {
-                        ForEach(completed) { task in
-                            row(task)
-                                .tag(task.id)
+                    // Folded away until asked for (or searched for): it only grows.
+                    let opened = showsCompleted || !searchText.isEmpty || isSelecting
+                    Section {
+                        if opened {
+                            ForEach(completed) { task in
+                                row(task)
+                                    .tag(task.id)
+                            }
                         }
+                    } header: {
+                        Button {
+                            withAnimation(reduceMotion ? nil : PlannerMotion.quick) { showsCompleted.toggle() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text("Completed")
+                                Text("\(completed.count)")
+                                    .foregroundStyle(PlannerTheme.inkTertiary)
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .rotationEffect(.degrees(opened ? 90 : 0))
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!searchText.isEmpty || isSelecting)
+                        .accessibilityLabel("Completed, \(completed.count)")
+                        .accessibilityValue(opened ? "Shown" : "Hidden")
+                        .accessibilityHint(opened ? "Hides them" : "Shows them")
                     }
                 }
             }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
             .environment(\.editMode, $editMode)
             // Swipe the list down to put the keyboard away.
             .scrollDismissesKeyboard(.interactively)
             // Same warm canvas as the timeline so tabs don't jump between backgrounds.
             .scrollContentBackground(.hidden)
             .background(PlannerTheme.paperCanvas)
-            .searchable(text: $searchText, prompt: "Search Inbox")
+            // Nothing to search in an empty Inbox, so no field.
+            .modifier(InboxSearch(text: $searchText, shown: !inboxTasks.isEmpty))
             .navigationTitle(isSelecting && !chosen.isEmpty ? "\(chosen.count) Selected" : "Inbox")
             // Small, as on Today and Week, so the three tabs read alike.
             .navigationBarTitleDisplayMode(.inline)
@@ -193,6 +251,15 @@ struct InboxView: View {
     @ToolbarContentBuilder
     private func toolbar(_ chosen: [PlannerTask]) -> some ToolbarContent {
         if isSelecting {
+            ToolbarItem(placement: .topBarLeading) {
+                let all = Set((openTasks + completedTasks).map(\.id))
+                let everything = !all.isEmpty && all.isSubset(of: selection)
+                Button(everything ? "Deselect All" : "Select All") {
+                    withAnimation(reduceMotion ? nil : PlannerMotion.quick) {
+                        selection = everything ? [] : all
+                    }
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Done") { setSelecting(false) }
                     .fontWeight(.semibold)
@@ -213,12 +280,20 @@ struct InboxView: View {
                 Menu {
                     Button("Select", systemImage: "checkmark.circle") { setSelecting(true) }
                         .disabled(inboxTasks.isEmpty)
-                    Picker(selection: $sort) {
-                        ForEach(InboxSort.allCases) { Text($0.name).tag($0) }
+                    // A submenu whose label carries the order in use under its name, so the menu
+                    // says it without opening.
+                    Menu {
+                        Picker("Sort By", selection: $sort) {
+                            ForEach(InboxSort.allCases) { Text($0.name).tag($0) }
+                        }
+                        .pickerStyle(.inline)
                     } label: {
-                        Label("Sort By", systemImage: "arrow.up.arrow.down")
+                        Button {} label: {
+                            Text("Sort By")
+                            Text(sort.name)
+                            Image(systemName: "arrow.up.arrow.down")
+                        }
                     }
-                    .pickerStyle(.menu)
                     Divider()
                     let done = inboxTasks.filter(\.isCompleted)
                     Button("Delete Completed", systemImage: "trash", role: .destructive) {
@@ -455,14 +530,28 @@ struct InboxView: View {
                     .foregroundStyle(isDone ? PlannerTheme.inkSecondary : PlannerTheme.inkPrimary)
                     .strikethrough(task.isCompleted)
 
-                TaskRowDetails(spacing: 6) {
+                // How long it takes, then Plan, which finds room that long: the two belong
+                // together, and beneath the name they leave it the row's whole width.
+                TaskRowDetails(spacing: 8) {
                     if task.isCompleted || isSelecting {
                         Text(DayKeyFormatter.formatDuration(minutes: task.durationMinutes))
                     } else {
                         lengthChip(task)
                     }
                     if steps > 0 {
-                        Text("^[\(steps) step](inflect: true)")
+                        // As on Today: how far, not only how many.
+                        HStack(spacing: 3) {
+                            Image(systemName: "checklist")
+                                .accessibilityHidden(true)
+                            Text("\(task.subtasks.filter(\.isCompleted).count)/\(steps)")
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(task.subtasks.filter(\.isCompleted).count) of \(steps) steps done")
+                    }
+                    if !task.isCompleted && !isSelecting {
+                        // At the row's end, so the Plans stand in one column down the list.
+                        Spacer(minLength: 4)
+                        planButton(task)
                     }
                 }
                 .font(.caption)
@@ -471,25 +560,6 @@ struct InboxView: View {
             }
         } controls: {
             if !isSelecting {
-                if !task.isCompleted {
-                    Button {
-                        AudioHapticEngine.shared.playSelectionTick()
-                        planningTask = task
-                    } label: {
-                        Text("Plan")
-                            .foregroundStyle(Color.plannerChipText)
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-                    // The app colour, as Move on a late task: the row's one action.
-                    .tint(Color.plannerAppTint)
-                    .disabled(ticked.contains(task.id))
-                    .accessibilityLabel("Plan \(task.title)")
-                    .accessibilityHint("Picks a day and a time")
-                }
-
                 Button {
                     tick(task)
                 } label: {
@@ -506,6 +576,27 @@ struct InboxView: View {
                 .accessibilityLabel(task.isCompleted ? "Mark incomplete" : "Mark complete")
             }
         }
+    }
+
+    /// Plan: picks a day and a time, opening on the next free time that fits.
+    private func planButton(_ task: PlannerTask) -> some View {
+        Button {
+            AudioHapticEngine.shared.playSelectionTick()
+            planningTask = task
+        } label: {
+            Label("Plan", systemImage: "calendar.badge.plus")
+                .labelStyle(.titleAndIcon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.plannerChipText)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.mini)
+        // The app colour, as Move on a late task: the row's one action.
+        .tint(Color.plannerAppTint)
+        .disabled(ticked.contains(task.id))
+        .accessibilityLabel("Plan \(task.title)")
+        .accessibilityHint("Picks a day and a time")
     }
 
     /// "30 min ⌃⌄": how long the task takes, so Plan knows how much room to find (MED-8.2).
@@ -594,5 +685,19 @@ struct InboxView: View {
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
         let minute = FreeTime.start(length: task.durationMinutes, on: tomorrow, among: everything, ignoring: task.id)
         return calendar.date(byAdding: .minute, value: minute, to: tomorrow) ?? tomorrow
+    }
+}
+
+/// The Inbox's search field, left out while there is nothing to search.
+private struct InboxSearch: ViewModifier {
+    @Binding var text: String
+    let shown: Bool
+
+    func body(content: Content) -> some View {
+        if shown {
+            content.searchable(text: $text, prompt: "Search Inbox")
+        } else {
+            content
+        }
     }
 }
