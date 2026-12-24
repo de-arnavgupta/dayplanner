@@ -750,21 +750,28 @@ struct DayDialDayView: View {
                             Image(systemName: "calendar")
                                 .accessibilityLabel("Calendar event")
                         }
-                        Text(
-                            block.isBookendAnchor
-                                ? DayKeyFormatter.formatTime(minuteOfDay: block.startMinute % 1440)
-                                // Late: "Not done" takes the room the length had, which the times already say.
-                                : late != nil
-                                ? "\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute % 1440))–\(DayKeyFormatter.formatTime(minuteOfDay: (block.startMinute + block.durationMinutes) % 1440))"
-                                : DayKeyFormatter.formatTimeRange(startMinute: block.startMinute, durationMinutes: block.durationMinutes)
-                        )
-                        .monospacedDigit()
+                        if block.isBookendAnchor {
+                            Text(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute % 1440))
+                                .monospacedDigit()
+                        } else {
+                            let times = "\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute % 1440))–\(DayKeyFormatter.formatTime(minuteOfDay: (block.startMinute + block.durationMinutes) % 1440))"
+                            // The length is left out where the line has no room for it, which the
+                            // times already say; late, "Not done" takes its room.
+                            ViewThatFits(in: .horizontal) {
+                                if late == nil {
+                                    Text(DayKeyFormatter.formatTimeRange(startMinute: block.startMinute, durationMinutes: block.durationMinutes))
+                                        .lineLimit(1)
+                                }
+                                Text(times)
+                            }
+                            .monospacedDigit()
+                        }
                         // Shares its time: said in a word after the time it is about, in orange as
                         // a caution, like "Not done"; no row of its own. Touch and hold says with what.
                         if let sharesWith {
                             Text("· Overlaps")
                                 .fontWeight(.semibold)
-                                .foregroundStyle(Color(uiColor: .systemOrange))
+                                .foregroundStyle(Color(uiColor: .systemOrange).readable(against: PlannerTheme.elevatedSurface))
                                 .accessibilityLabel("Overlaps \(sharesWith)")
                         }
                         if block.subtaskCount > 0 {
@@ -804,6 +811,7 @@ struct DayDialDayView: View {
             }
             .contentShape(Rectangle())
         }
+        .keepsSwipesFromPages(canTick)
         .listRowBackground(block.id == flashedBlockID ? style.badgeColor.opacity(0.2) : nil)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if canTick, let task {

@@ -66,6 +66,9 @@ struct RootShellView: View {
     private var dayFolded: Bool { dayChrome != .top }
     /// Raised to bring the day back to its top, where the dial is.
     @State private var dayScrollToTop = 0
+    /// The week strip was swiped to a week without the day on screen; Today brings it back.
+    @State private var stripIsAway = false
+    @State private var stripReturn = 0
     @State private var dateTransitionForward: Bool = true
     /// Set while a sideways drag on the day turned out to be a task being moved.
     @State private var perspective: TimelinePerspective = .daily
@@ -360,6 +363,7 @@ struct RootShellView: View {
             set: { tab in
                 if tab == selectedTab, tab == .timeline, perspective == .daily {
                     dayScrollToTop += 1
+                    stripReturn += 1
                 }
                 selectedTab = tab
             }
@@ -597,15 +601,19 @@ struct RootShellView: View {
 
     /// Goes back to today, on whichever tab it sits.
     private var todayButton: some View {
-        Button("Today") {
-            AudioHapticEngine.shared.playSelectionTick()
-            let today = Calendar.current.startOfDay(for: Date())
-            dateTransitionForward = today >= selectedDate
-            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
-                selectedDate = today
-            }
-        }
+        Button("Today", action: goToToday)
         .tint(TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable())
+    }
+
+    private func goToToday() {
+        AudioHapticEngine.shared.playSelectionTick()
+        let today = Calendar.current.startOfDay(for: Date())
+        dateTransitionForward = today >= selectedDate
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+            selectedDate = today
+        }
+        // Already on today, only the strip had moved.
+        stripReturn += 1
     }
 
     /// The dates of the week on screen, beneath its title.
@@ -787,6 +795,8 @@ struct RootShellView: View {
                         allTasks: allTasks,
                         dragCoordinator: dragCoordinator,
                         copiedDaySourceKey: $copiedDayTasksSourceKey,
+                        isAway: $stripIsAway,
+                        returnToDay: stripReturn,
                         onOpenCatchUp: { showCatchUpSheet = true },
                         onPasteDay: pasteCopiedDay
                     )
@@ -848,7 +858,7 @@ struct RootShellView: View {
     @ToolbarContentBuilder
     private func timelineToolbar(accent: Color) -> some ToolbarContent {
         // Trailing: the text action stays apart from the symbol actions (HIG toolbar grouping).
-        if !Calendar.current.isDateInToday(selectedDate) {
+        if !Calendar.current.isDateInToday(selectedDate) || stripIsAway {
             ToolbarItem(placement: .topBarTrailing) { todayButton }
             // Today is a text action: its own capsule, apart from the symbol buttons.
             if #available(iOS 26.0, *) {
@@ -969,13 +979,8 @@ struct RootShellView: View {
             AudioHapticEngine.shared.playSelectionTick()
             showMonthCalendarSheet = true
         }
-        if !Calendar.current.isDateInToday(selectedDate) {
-            Button("Go to Today", systemImage: "arrow.uturn.backward") {
-                AudioHapticEngine.shared.playSelectionTick()
-                let today = Calendar.current.startOfDay(for: Date())
-                dateTransitionForward = today >= selectedDate
-                PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { selectedDate = today }
-            }
+        if !Calendar.current.isDateInToday(selectedDate) || stripIsAway {
+            Button("Go to Today", systemImage: "arrow.uturn.backward", action: goToToday)
         }
     }
 
