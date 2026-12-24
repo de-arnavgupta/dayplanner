@@ -127,7 +127,7 @@ struct TaskTimingPlanSheetTests {
         #expect(answer.options.first?.time.start == 1020)
         #expect(answer.options.first?.reason == nil)
         #expect(answer.options.first.map { TaskTimingWords.line(for: $0, in: answer) } == "The soonest free time")
-        #expect(TaskTimingWords.summary(of: answer.profile) == "Mind heavy")
+        #expect(TaskTimingWords.summary(of: answer.profile) == "Mental heavy")
         // Only a list of words has read it, and were it physical the time would change: the sheet says so.
         #expect(answer.asks)
     }
@@ -309,7 +309,7 @@ struct TaskTimingPlanSheetTests {
 
     @Test("What a task takes is said in a few words")
     func effortWords() {
-        #expect(TaskTimingWords.summary(of: T.Profile(levels: [0, 3, 1])) == "Mind heavy, People light")
+        #expect(TaskTimingWords.summary(of: T.Profile(levels: [0, 3, 1])) == "Mental heavy, Social light")
         #expect(TaskTimingWords.summary(of: T.Profile(levels: [0, 0, 0])) == "Nothing much")
         #expect(TaskTimingWords.summary(of: T.Profile()) == "Not sure")
         #expect(TaskTimingWords.name(ofLevel: 2) == "Moderate")

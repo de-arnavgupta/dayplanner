@@ -272,12 +272,12 @@ private struct PlanChangeSheet: View {
 
                     Section {
                         Picker("How tiring", selection: $tiring) {
-                            ForEach(1..<4, id: \.self) { Text(["Light", "Medium", "Heavy"][$0 - 1]).tag(Int?.some($0)) }
+                            ForEach(1..<4, id: \.self) { Text(TaskTimingWords.name(ofLevel: $0)).tag(Int?.some($0)) }
                         }
                         .pickerStyle(.segmented)
                         if plan.kind == nil, tiring != nil {
                             // The name says nothing of it, so which kind is asked and not guessed.
-                            Picker("Tiring for", selection: $kind) {
+                            Picker("Kind of effort", selection: $kind) {
                                 Text("Choose").tag(TaskTiming.Kind?.none)
                                 ForEach(TaskTiming.Kind.allCases, id: \.rawValue) {
                                     Text(TaskTimingWords.name($0)).tag(TaskTiming.Kind?.some($0))
