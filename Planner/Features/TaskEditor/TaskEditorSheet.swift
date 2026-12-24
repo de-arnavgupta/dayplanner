@@ -109,6 +109,8 @@ struct TaskEditorSheet: View {
     /// The words the person kept in the title instead, by what was read from them. They stay kept
     /// while the rest of the name changes; different words are read again.
     @State private var keptWords: [ParsedTaskDetails.Kind: String] = [:]
+    /// The day the repeat was last set against, to move with the task when its day changes.
+    @State private var repeatAnchor: Date?
     /// Where the controls stood before the title's words moved them, to go back to.
     @State private var beforeParse: ScheduleSnapshot?
     /// The time was set by hand, so a new day keeps it rather than finding the next free time.
@@ -208,7 +210,10 @@ struct TaskEditorSheet: View {
             }
             followTypedWords(parsed)
         }
-        .onChange(of: selectedDate) { _, _ in refreshDay() }
+        .onChange(of: selectedDate) { _, newDay in
+            refreshDay()
+            moveRepeat(to: newDay)
+        }
         .onChange(of: durationMinutes) { _, _ in findFreeTime() }
         .onChange(of: scheduleMode) { _, mode in
             if mode == .timeline { findFreeTime() }
@@ -699,7 +704,9 @@ struct TaskEditorSheet: View {
                 dayChoices
             } footer: {
                 if scheduleMode == .inbox {
-                    Text("In the Inbox until you give it a day.")
+                    Text(recurrence == .none
+                        ? "In the Inbox until you give it a day."
+                        : "In the Inbox until you give it a day. It will not repeat there.")
                 }
             }
 
@@ -845,6 +852,22 @@ struct TaskEditorSheet: View {
         guard hasLoaded, isNew, !userPickedTime, appliedParse?.startMinute == nil, scheduleMode == .timeline else { return }
         let all = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
         startTime = Self.dateForMinute(FreeTime.start(length: Int(durationMinutes), on: selectedDate, among: all))
+    }
+
+    /// A repeat on the task's own weekday moves with it to another day, and an end date the new day
+    /// has gone past moves after it. Weekdays picked by hand stay.
+    private func moveRepeat(to day: Date) {
+        guard let old = repeatAnchor else { return }
+        repeatAnchor = day
+        repeatWeekdays = Self.weekdays(repeatWeekdays, movedFrom: old, to: day)
+        if !endsRepeat || repeatEndDate < Calendar.current.startOfDay(for: day) {
+            repeatEndDate = Calendar.current.date(byAdding: .month, value: 1, to: day) ?? day
+        }
+    }
+
+    static func weekdays(_ weekdays: Set<Int>, movedFrom old: Date, to new: Date, calendar: Calendar = .current) -> Set<Int> {
+        guard weekdays == [calendar.component(.weekday, from: old)] else { return weekdays }
+        return [calendar.component(.weekday, from: new)]
     }
 
     private var startMinute: Int { DayKeyFormatter.minuteOfDay(from: startTime) }
@@ -1318,6 +1341,7 @@ struct TaskEditorSheet: View {
         if !endsRepeat {
             repeatEndDate = Calendar.current.date(byAdding: .month, value: 1, to: selectedDate) ?? selectedDate
         }
+        repeatAnchor = selectedDate
     }
 
     private func appendNewSubtask() {

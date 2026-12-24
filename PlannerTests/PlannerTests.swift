@@ -2512,6 +2512,17 @@ func inboxTasksFollowSettings() {
 }
 
 @MainActor
+@Test("A weekly repeat moves with the task's day, unless its days were picked by hand")
+func weeklyRepeatMovesWithTheDay() {
+    let calendar = Calendar.current
+    let thursday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 24))!
+    let saturday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 26))!
+    #expect(TaskEditorSheet.weekdays([5], movedFrom: thursday, to: saturday) == [7])
+    #expect(TaskEditorSheet.weekdays([2, 5], movedFrom: thursday, to: saturday) == [2, 5])
+    #expect(TaskEditorSheet.weekdays([], movedFrom: thursday, to: saturday) == [])
+}
+
+@MainActor
 @Test("Pasting a day copies places, starts everything undone and has one Undo")
 func pastingADayCanBeUndone() throws {
     let schema = Schema([PlannerTask.self, TaskSubtask.self])
