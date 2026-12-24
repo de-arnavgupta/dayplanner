@@ -14,39 +14,49 @@ struct PlanSheet: View {
     @State private var path: [Page] = []
     @State private var changing = false
     /// The height of what is in the sheet, so that it is no taller than it needs to be.
-    @State private var fitted: CGFloat = 480
-    @State private var detent: PresentationDetent = .height(480)
+    @State private var listHeight: CGFloat = 522
+    @State private var barHeight: CGFloat = 66
+
+    private var fitted: CGFloat { listHeight + barHeight }
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
-                Section { suggestion }
+            // The button is beneath the list and not over it, so the two heights add up.
+            VStack(spacing: 0) {
+                List {
+                    Section { suggestion }
+                        .listRowBackground(PlannerTheme.elevatedSurface)
 
-                Section {
-                    ForEach(plan.others, id: \.time.id) { option in
-                        otherTime(option)
+                    Section {
+                        Group {
+                            ForEach(plan.others, id: \.time.id) { option in
+                                otherTime(option)
+                            }
+                            NavigationLink("Pick another time", value: Page.dial)
+                                .foregroundStyle(PlannerTheme.inkPrimary)
+                        }
+                        .listRowBackground(PlannerTheme.elevatedSurface)
+                    } header: {
+                        if !plan.others.isEmpty { Text("Other times") }
+                    } footer: {
+                        if plan.advisor.isNew { Text("Suggestions get better as you plan more tasks.") }
                     }
-                    NavigationLink("Pick another time", value: Page.dial)
-                        .foregroundStyle(PlannerTheme.inkPrimary)
-                } header: {
-                    if !plan.others.isEmpty { Text("Other times") }
-                } footer: {
-                    if plan.advisor.isNew { Text("Suggestions get better as you plan more tasks.") }
                 }
+                .listStyle(.insetGrouped)
+                .listSectionSpacing(.compact)
+                .contentMargins(.top, 8, for: .scrollContent)
+                .scrollContentBackground(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    (geometry.contentSize.height + geometry.contentInsets.top).rounded(.up)
+                } action: { _, height in
+                    // The first readings come before the rows are laid out.
+                    if height > 200 { listHeight = height }
+                }
+                PlanConfirmBar(plan: plan, action: confirm)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
             }
-            .listStyle(.insetGrouped)
-            .listSectionSpacing(.compact)
-            .contentMargins(.top, 8, for: .scrollContent)
-            .scrollContentBackground(.hidden)
-            .scrollBounceBehavior(.basedOnSize)
             .background(PlannerTheme.paperCanvas)
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                (geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom).rounded(.up)
-            } action: { _, height in
-                guard path.isEmpty, height > 100 else { return }
-                fitted = height
-                detent = .height(height)
-            }
             .navigationTitle(plan.task.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -59,14 +69,13 @@ struct PlanSheet: View {
                 }
                 ToolbarItem(placement: .principal) { PlanTaskTitle(task: plan.task) }
             }
-            .safeAreaInset(edge: .bottom) { PlanConfirmBar(plan: plan, action: confirm) }
             .navigationDestination(for: Page.self) { _ in
                 PlanDialPage(plan: plan, onPlan: confirm)
             }
         }
         .plannerSheetTint()
-        .presentationDetents([.height(fitted), .large], selection: $detent)
-        .onChange(of: path) { detent = path.isEmpty ? .height(fitted) : .large }
+        // As tall as what is in it, and full height for the dial.
+        .sheetHeight(path.isEmpty ? fitted : nil)
         .sheet(isPresented: $changing) { PlanChangeSheet(plan: plan) }
     }
 
@@ -123,7 +132,7 @@ struct PlanSheet: View {
                 Text(TaskTimingWords.title(of: option.time, in: plan.answer))
                     .font(.body.weight(.medium))
                     .foregroundStyle(PlannerTheme.inkPrimary)
-                PlanNote(text: TaskTimingWords.rowLine(for: option, in: plan.answer), isCaution: TaskTimingWords.isCaution(option))
+                PlanNote(text: plan.rowLine(for: option), isCaution: TaskTimingWords.isCaution(option))
                     .font(.footnote)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -239,60 +248,52 @@ private struct PlanChangeSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    ForEach(TaskPlan.Change.allCases, id: \.self) { one in
-                        Button {
-                            change = change == one ? nil : one
-                        } label: {
-                            HStack {
-                                Text(name(one)).foregroundStyle(plan.canChange(one) ? PlannerTheme.inkPrimary : PlannerTheme.inkSecondary)
-                                Spacer()
-                                if change == one {
-                                    Image(systemName: "checkmark").fontWeight(.semibold).accessibilityHidden(true)
+            VStack(spacing: 0) {
+                Form {
+                    Section {
+                        ForEach(TaskPlan.Change.allCases, id: \.self) { one in
+                            Button {
+                                change = change == one ? nil : one
+                            } label: {
+                                HStack {
+                                    Text(name(one)).foregroundStyle(plan.canChange(one) ? PlannerTheme.inkPrimary : PlannerTheme.inkSecondary)
+                                    Spacer()
+                                    if change == one {
+                                        Image(systemName: "checkmark").fontWeight(.semibold).accessibilityHidden(true)
+                                    }
+                                }
+                                .contentShape(.rect)
+                            }
+                            .disabled(!plan.canChange(one))
+                            .accessibilityAddTraits(change == one ? .isSelected : [])
+                        }
+                    }
+                    .listRowBackground(PlannerTheme.elevatedSurface)
+
+                    Section {
+                        Picker("How tiring", selection: $tiring) {
+                            ForEach(1..<4, id: \.self) { Text(["Light", "Medium", "Heavy"][$0 - 1]).tag(Int?.some($0)) }
+                        }
+                        .pickerStyle(.segmented)
+                        if plan.kind == nil, tiring != nil {
+                            // The name says nothing of it, so which kind is asked and not guessed.
+                            Picker("Tiring for", selection: $kind) {
+                                Text("Choose").tag(TaskTiming.Kind?.none)
+                                ForEach(TaskTiming.Kind.allCases, id: \.rawValue) {
+                                    Text(TaskTimingWords.name($0)).tag(TaskTiming.Kind?.some($0))
                                 }
                             }
-                            .contentShape(.rect)
                         }
-                        .disabled(!plan.canChange(one))
-                        .accessibilityAddTraits(change == one ? .isSelected : [])
+                    } header: {
+                        Text("How tiring is \(plan.task.title)?").textCase(nil)
+                    } footer: {
+                        Text("Used for every task called \(plan.task.title).")
                     }
+                    .listRowBackground(PlannerTheme.elevatedSurface)
                 }
-
-                Section {
-                    Picker("How tiring", selection: $tiring) {
-                        ForEach(1..<4, id: \.self) { Text(["Light", "Medium", "Heavy"][$0 - 1]).tag(Int?.some($0)) }
-                    }
-                    .pickerStyle(.segmented)
-                    if plan.kind == nil, tiring != nil {
-                        // The name says nothing of it, so which kind is asked and not guessed.
-                        Picker("Tiring for", selection: $kind) {
-                            Text("Choose").tag(TaskTiming.Kind?.none)
-                            ForEach(TaskTiming.Kind.allCases, id: \.rawValue) {
-                                Text(TaskTimingWords.name($0)).tag(TaskTiming.Kind?.some($0))
-                            }
-                        }
-                    }
-                } header: {
-                    Text("How tiring is \(plan.task.title)?").textCase(nil)
-                } footer: {
-                    Text("Used for every task called \(plan.task.title).")
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(PlannerTheme.paperCanvas)
-            .navigationTitle("What should change?")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if #available(iOS 26.0, *) {
-                        Button("Cancel", systemImage: "xmark", role: .close) { dismiss() }
-                    } else {
-                        Button("Cancel") { dismiss() }
-                    }
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
+                .listSectionSpacing(.compact)
+                .contentMargins(.top, 8, for: .scrollContent)
+                .scrollContentBackground(.hidden)
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
                     PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { plan.change(change, levels: levels) }
@@ -307,6 +308,18 @@ private struct PlanChangeSheet: View {
                 .disabled(change == nil && levels == nil)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
+            }
+            .background(PlannerTheme.paperCanvas)
+            .navigationTitle("What should change?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if #available(iOS 26.0, *) {
+                        Button("Cancel", systemImage: "xmark", role: .close) { dismiss() }
+                    } else {
+                        Button("Cancel") { dismiss() }
+                    }
+                }
             }
         }
         .plannerSheetTint()

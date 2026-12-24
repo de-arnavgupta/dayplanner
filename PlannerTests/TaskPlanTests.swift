@@ -55,6 +55,7 @@ struct TaskPlanTests {
     func others() throws {
         let shop = plan("Buy groceries")
         #expect(!shop.others.contains { shop.isChosen($0) })
+        #expect(shop.others.allSatisfy { shop.rowLine(for: $0) != shop.note(at: shop.minute).text })
         let before = shop.minute
         let other = try #require(shop.others.first)
         shop.choose(other)

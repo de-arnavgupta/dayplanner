@@ -15,32 +15,34 @@ struct PlanDialPage: View {
     var body: some View {
         let times = plan.timesOnDay
 
-        ScrollView {
-            VStack(spacing: 18) {
-                week
-                dial(times)
-                if !times.isEmpty { buttons(times) }
-                Text("Hold \(plan.task.title) and drag it around the dial to set your own time.")
-                    .font(.footnote)
-                    .foregroundStyle(PlannerTheme.inkSecondary)
-                    .multilineTextAlignment(.center)
-                    .accessibilityHidden(true)
-                DatePicker("Day and time", selection: exact, in: calendar.startOfDay(for: .now)...)
-                    .font(.subheadline)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: PlannerTheme.cardCornerRadius))
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 18) {
+                    week
+                    dial(times)
+                    if !times.isEmpty { buttons(times) }
+                    Text("Hold \(plan.task.title) and drag it around the dial to set your own time.")
+                        .font(.footnote)
+                        .foregroundStyle(PlannerTheme.inkSecondary)
+                        .multilineTextAlignment(.center)
+                        .accessibilityHidden(true)
+                    DatePicker("Day and time", selection: exact, in: calendar.startOfDay(for: .now)...)
+                        .font(.subheadline)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(PlannerTheme.elevatedSurface, in: .rect(cornerRadius: PlannerTheme.cardCornerRadius))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .frame(maxWidth: 560)
-            .frame(maxWidth: .infinity)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            PlanConfirmBar(plan: plan, action: onPlan)
         }
         .background(PlannerTheme.paperCanvas)
         .navigationTitle("Pick a Time")
         .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) { PlanConfirmBar(plan: plan, action: onPlan) }
         .onChange(of: plan.day, initial: true) { plan.didShow(plan.timesOnDay) }
     }
 

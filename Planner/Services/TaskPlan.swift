@@ -64,6 +64,15 @@ final class TaskPlan: Identifiable {
         Array(options.filter { !isChosen($0) }.prefix(3))
     }
 
+    /// What a listed time says. What the time put forward says already is not said again: the
+    /// room around this one is said in its place.
+    func rowLine(for option: TaskTiming.Option) -> String {
+        let line = TaskTimingWords.rowLine(for: option, in: answer, calendar: calendar)
+        guard line == note(at: minute).text else { return line }
+        if answer.day(option.time.daysAway)?.blocks.isEmpty == true { return "Nothing else planned" }
+        return TaskTimingWords.place(of: option.time, in: answer, calendar: calendar)
+    }
+
     var daysAway: Int { daysAway(day) }
 
     var dayName: String {

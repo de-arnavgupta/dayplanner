@@ -541,13 +541,18 @@ struct DayDial<Center: View>: View {
             let space = min((piece.to - piece.from) * 0.15, Double(gap / 2 / piece.radius) * 180 / .pi)
             return DayDialArc(from: piece.from + space, to: piece.to - space, radius: piece.radius * scale)
         }
-        let cap = Double((piece.half + gap) / piece.radius) * 180 / .pi
-        let middle = (piece.from + piece.to) / 2
-        let from = min(middle, piece.from + cap)
-        let to = max(middle, piece.to - cap)
+        return capped(from: piece.from, to: piece.to, radius: piece.radius, half: piece.half)
+    }
+
+    /// The middle line of a round-ended pill over a stretch, shortened by its ends.
+    private func capped(from start: Double, to end: Double, radius: CGFloat, half: CGFloat) -> DayDialArc {
+        let cap = Double((half + gap) / radius) * 180 / .pi
+        let middle = (start + end) / 2
+        let from = min(middle, start + cap)
+        let to = max(middle, end - cap)
         // Never quite a point: a line of no length at all is not always drawn, round ends or not.
-        let least = Double(0.6 / max(piece.radius * scale, 1)) * 180 / .pi
-        return DayDialArc(from: from, to: max(to, from + least), radius: piece.radius * scale)
+        let least = Double(0.6 / max(radius * scale, 1)) * 180 / .pi
+        return DayDialArc(from: from, to: max(to, from + least), radius: radius * scale)
     }
 
     /// The line of the day: fainter through the night, and cleared a little way round each pill
@@ -658,9 +663,11 @@ struct DayDial<Center: View>: View {
     private func outline(_ ghost: DayDialArrival, on dayScale: DayDialScale) -> some View {
         let start = Double(ghost.startMinute)
         return ForEach(stretches(from: start, to: start + Double(max(1, ghost.length)), on: dayScale), id: \.ring) { stretch in
+            let radius = lineRadius(ring: stretch.ring)
+            let half = half(lane: DayDialLayout.line, moving: false)
             let shape = DayDialOutline(
-                arc: DayDialArc(from: stretch.from, to: stretch.to, radius: lineRadius(ring: stretch.ring) * scale),
-                width: half(lane: DayDialLayout.line, moving: false) * 2 * scale
+                arc: capped(from: stretch.from, to: stretch.to, radius: radius, half: half),
+                width: half * 2 * scale
             )
             shape.fill(PlannerTheme.paperCanvas)
             shape.stroke(ghost.color, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))

@@ -98,7 +98,7 @@ nonisolated enum TaskTimingWords {
         case .forward:
             return time.strains.map { "Little rest before \($0)" } ?? "Little rest before what follows"
         case .dayLoad:
-            return "A heavy day already"
+            return "A heavy day"
         case .dueRoom:
             return "Close to when it is due"
         case .sooner, .keepsLongStretch, .noSliver, .alongside, .hours, .learned:
