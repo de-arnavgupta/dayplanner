@@ -275,6 +275,7 @@ struct TaskEditorSheet: View {
                     }
                 }
                 readingTags(style: style)
+                landingWarning
             }
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity)
@@ -411,6 +412,29 @@ struct TaskEditorSheet: View {
             .filter { !$0.isEmpty }
         guard lines.count > 1, new.replacingOccurrences(of: "\n", with: "") != old else { return nil }
         return lines
+    }
+
+    /// Before Add, on the first screen too: the time has passed, or something is there already.
+    @ViewBuilder
+    private var landingWarning: some View {
+        let note = landingNote
+        if !titleIsEmpty, scheduleMode == .timeline, note.isWarning {
+            VStack(spacing: 8) {
+                Label(note.text, systemImage: "exclamationmark.triangle")
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                if hasPassed {
+                    Button("Move to Tomorrow") {
+                        if let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: today) {
+                            choose(day: tomorrow)
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.borderless)
+                }
+            }
+            .transition(.opacity)
+        }
     }
 
     private var titleIsEmpty: Bool {
@@ -900,10 +924,17 @@ struct TaskEditorSheet: View {
 
     private var startMinute: Int { DayKeyFormatter.minuteOfDay(from: startTime) }
 
+    private var hasPassed: Bool {
+        Calendar.current.isDateInToday(selectedDate)
+            && startMinute + Int(durationMinutes) <= DayKeyFormatter.minuteOfDay(from: .now)
+    }
+
     /// Free, or what it overlaps, or that the time has passed.
     private var landingNote: (text: String, isWarning: Bool) {
         let start = startMinute
         let end = start + Int(durationMinutes)
+        // First: what else was on then no longer matters.
+        if hasPassed { return ("Has passed", true) }
         let clashes = dayBlocks
             .filter { $0.startMinute < end && start < $0.startMinute + max(1, $0.durationMinutes) }
             .sorted { $0.startMinute < $1.startMinute }
@@ -911,9 +942,6 @@ struct TaskEditorSheet: View {
         if !clashes.isEmpty {
             let names = clashes.count == 1 ? clashes[0] : "\(clashes[0]) and \(clashes.count - 1) more"
             return ("Overlaps \(names)", true)
-        }
-        if Calendar.current.isDateInToday(selectedDate), end <= DayKeyFormatter.minuteOfDay(from: .now) {
-            return ("Has passed", true)
         }
         return ("Free", false)
     }
