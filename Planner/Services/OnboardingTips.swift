@@ -44,7 +44,7 @@ struct GlideTip: Tip {
 /// few showings.
 struct ColorTip: Tip {
     var title: Text { Text("Gray, then color") }
-    var message: Text? { Text("On the circle a task is gray until its time comes. In the list it always has its color.") }
+    var message: Text? { Text("On the circle a task is gray until its time comes. Once you tick it, it fades.") }
     var image: Image? { Image(systemName: "circle.lefthalf.filled") }
     var rules: [Rule] {
         #Rule(MoveTips.$isNewcomer) { $0 == true }

@@ -85,7 +85,7 @@ struct OnboardingDayPreview: View, Animatable {
     }
 
     private func state(start: Int, length: Int) -> DayDialPill.State {
-        shownMinute >= Double(start + length) ? .done
+        shownMinute >= Double(start + length) ? .passed
             : shownMinute > Double(start) ? .running(fraction: (shownMinute - Double(start)) / Double(length))
             : .upcoming
     }

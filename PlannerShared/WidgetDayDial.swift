@@ -47,7 +47,7 @@ struct WidgetDayDial<Center: View>: View {
         }
     }
 
-    private enum State { case upcoming, running, done, missed }
+    private enum State { case upcoming, running, done, passed, missed }
 
     private struct Pill: Identifiable {
         let item: WidgetTaskItem
@@ -107,7 +107,7 @@ struct WidgetDayDial<Center: View>: View {
             let state: State
             if bookendIDs.contains(item.id) {
                 // Wake Up and Bedtime are never ticked: they have happened once their time comes.
-                state = minute >= start ? .done : .upcoming
+                state = minute >= start ? .passed : .upcoming
             } else if item.isCompleted {
                 state = .done
             } else if minute >= end {
@@ -137,13 +137,14 @@ struct WidgetDayDial<Center: View>: View {
         let color = WidgetTheme.badgeColor(for: pill.item.colorToken)
         let fill: Color = switch pill.state {
         case .upcoming: Color(uiColor: .systemGray3)
-        case .running, .done: color
-        case .missed: color.opacity(0.5)
+        case .running, .passed, .missed: color
+        // Faded once ticked, as on the app's dial.
+        case .done: color.opacity(0.5)
         }
         let symbolColor: Color = switch pill.state {
         case .upcoming: WidgetTheme.inkSecondary
-        case .missed: WidgetTheme.inkPrimary
-        case .running, .done: colorScheme == .dark ? Color(red: 0.10, green: 0.09, blue: 0.09) : .white
+        case .done: WidgetTheme.inkPrimary.opacity(0.85)
+        case .running, .passed, .missed: colorScheme == .dark ? Color(red: 0.10, green: 0.09, blue: 0.09) : .white
         }
         let place = point(at: middle, radius: radius, side: side)
 

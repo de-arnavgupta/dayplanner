@@ -7,12 +7,12 @@ struct DayDialPill: Identifiable, Equatable {
         case upcoming
         /// Under way: its own color as far as `fraction` of its length, gray after that.
         case running(fraction: Double)
-        /// Over and done: its own color.
+        /// Ticked: its own color, faded, as its row in the list.
         case done
         /// Wake Up or Bedtime once its time has come: its own color, but never ticked, since it is
         /// a moment of the day and not a task.
         case passed
-        /// Over and not ticked: its own color, muted.
+        /// Over and not ticked: its own color in full, since it still waits.
         case missed
     }
 
@@ -599,11 +599,11 @@ struct DayDial<Center: View>: View {
     }
 
     /// How much of its own color a pill shows over the gray: none while its task is ahead, all of
-    /// it once the task is done, and half when its time has passed and it was not ticked.
+    /// it once its time has come, and half once it is ticked, as the list fades a done row.
     private func colorAmount(_ state: DayDialPill.State) -> Double {
         switch state {
-        case .done, .passed, .running: 1
-        case .missed: 0.5
+        case .missed, .passed, .running: 1
+        case .done: 0.5
         case .upcoming: 0
         }
     }
@@ -690,9 +690,10 @@ struct DayDial<Center: View>: View {
     private func symbolColor(for piece: Piece) -> Color {
         if piece.isHeld { return piece.pill.onColor }
         switch piece.pill.state {
-        case .done, .passed: return piece.pill.onColor
+        case .missed, .passed: return piece.pill.onColor
         case .running(let fraction): return fraction > 0.5 ? piece.pill.onColor : PlannerTheme.inkSecondary
-        case .missed: return PlannerTheme.inkPrimary
+        // Fades with its pill, and still reads on it (over 3:1).
+        case .done: return PlannerTheme.inkPrimary.opacity(0.85)
         case .upcoming: return PlannerTheme.inkSecondary
         }
     }

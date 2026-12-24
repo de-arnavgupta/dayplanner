@@ -976,12 +976,17 @@ struct GuideTickPage: View {
 
     private static let diameter: CGFloat = 220
 
+    /// Breakfast and the walk have had their time and wait in color for a tick, which fades them.
     private var pills: [DayDialPill] {
         [
-            GuideSample.breakfast(lit: ticked.contains("breakfast"), colorScheme),
-            GuideSample.walk(lit: ticked.contains("walk"), colorScheme),
+            GuideSample.breakfast(lit: true, colorScheme),
+            GuideSample.walk(lit: true, colorScheme),
             GuideSample.reading(colorScheme),
-        ]
+        ].map { pill in
+            var pill = pill
+            if ticked.contains(pill.id) { pill.state = .done }
+            return pill
+        }
     }
 
     var body: some View {
@@ -1073,7 +1078,7 @@ struct GuideTickPage: View {
         }
         director.isDone = false
         director.stopHints()
-        director.caption = "When a task is done, tick it. Its pill takes its colour."
+        director.caption = "When a task is done, tick it. Its pill fades, as its row does."
         showing = Task { @MainActor in
             director.isShowing = true
             defer { director.isShowing = false }
