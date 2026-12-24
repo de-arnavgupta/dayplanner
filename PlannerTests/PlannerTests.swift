@@ -2579,3 +2579,72 @@ struct InboxAgeTests {
         #expect(InboxView.Age.of(date(1, 12), now: now, calendar: calendar) == .earlier)
     }
 }
+
+@Suite("Undo puts back everything")
+@MainActor
+struct UndoKeepsEverythingTests {
+    @Test("Undoing a delete keeps the chosen repeat days, the all-day alert and the calendar match")
+    func deleteAndUndo() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        let task = PlannerTask(title: "Bins out", dayKey: "2026-12-21", isAllDay: true, recurrence: .weekly)
+        task.recurrenceWeekdays = [2, 4, 6]
+        task.allDayAlertOn = true
+        task.allDayAlertMinute = 1170
+        task.externalFingerprint = "as Calendar had it"
+        context.insert(task)
+        try context.save()
+
+        let center = UndoCenter()
+        center.record("Deleted", before: [task])
+        context.delete(task)
+        try context.save()
+        #expect(try context.fetch(FetchDescriptor<PlannerTask>()).isEmpty)
+
+        center.undo(in: context)
+        let back = try #require(try context.fetch(FetchDescriptor<PlannerTask>()).first)
+        #expect(back.recurrenceWeekdays == [2, 4, 6])
+        #expect(back.allDayAlertOn)
+        #expect(back.allDayAlertMinute == 1170)
+        #expect(back.externalFingerprint == "as Calendar had it")
+    }
+
+    @Test("Undoing a move that already reached Calendar still counts as a change to write back")
+    func undoneMoveReachesCalendar() throws {
+        let container = try ModelContainerFactory.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        let copy = PlannerTask(title: "Dentist", dayKey: "2026-12-21", startMinuteOfDay: 600, externalSource: .appleCalendar, externalIdentifier: "cal-abc")
+        copy.externalFingerprint = CalendarSync.fingerprint(of: copy)
+        context.insert(copy)
+        try context.save()
+
+        let center = UndoCenter()
+        center.record("Moved to 14:00", before: [copy])
+        copy.startMinuteOfDay = 840
+        // Written to Calendar while the Undo bar is still up.
+        copy.externalFingerprint = CalendarSync.fingerprint(of: copy)
+        center.undo(in: context)
+
+        #expect(copy.startMinuteOfDay == 600)
+        #expect(CalendarSync.changedHere([copy], keptApart: []).map(\.id) == [copy.id])
+    }
+
+    /// Fails when a field is added to the task but not to what Undo stores.
+    @Test("Undo stores every field a task and a subtask have")
+    func everyFieldIsStored() throws {
+        let schema = Schema([PlannerTask.self, TaskSubtask.self])
+        let task = PlannerTask(title: "Pack")
+        task.subtasks = [TaskSubtask(title: "Socks")]
+        let snapshot = PlannerTaskSnapshot(task)
+
+        let taskFields = try #require(schema.entitiesByName["PlannerTask"]).attributes.map(\.name)
+        let storedTask = Set(Mirror(reflecting: snapshot).children.compactMap(\.label))
+        #expect(!taskFields.isEmpty)
+        #expect(taskFields.filter { !storedTask.contains($0) } == [])
+
+        let subtaskFields = try #require(schema.entitiesByName["TaskSubtask"]).attributes.map(\.name)
+        let storedSubtask = Set(Mirror(reflecting: try #require(snapshot.subtasks.first)).children.compactMap(\.label))
+        #expect(!subtaskFields.isEmpty)
+        #expect(subtaskFields.filter { !storedSubtask.contains($0) } == [])
+    }
+}

@@ -28,15 +28,19 @@ struct PlannerTaskSnapshot: Equatable {
     let inboxOrder: Int
     let recurrenceRaw: String
     let recurrenceEndDayKey: String?
+    let recurrenceWeekdays: [Int]
     let excludedDayKeys: [String]
     let completedDayKeys: [String]
     let energyImpactRaw: String
     let alertOffsets: [Int]
     let alertAtEnd: Bool
+    let allDayAlertOn: Bool
+    let allDayAlertMinute: Int?
     let customSoundName: String
     let location: String?
     let externalSourceRaw: String
     let externalIdentifier: String?
+    let externalFingerprint: String?
     let isHiddenLocally: Bool
     let createdAt: Date
     let subtasks: [Subtask]
@@ -58,15 +62,19 @@ struct PlannerTaskSnapshot: Equatable {
         inboxOrder = task.inboxOrder
         recurrenceRaw = task.recurrenceRaw
         recurrenceEndDayKey = task.recurrenceEndDayKey
+        recurrenceWeekdays = task.recurrenceWeekdays
         excludedDayKeys = task.excludedDayKeys
         completedDayKeys = task.completedDayKeys
         energyImpactRaw = task.energyImpactRaw
         alertOffsets = task.alertOffsets
         alertAtEnd = task.alertAtEnd
+        allDayAlertOn = task.allDayAlertOn
+        allDayAlertMinute = task.allDayAlertMinute
         customSoundName = task.customSoundName
         location = task.location
         externalSourceRaw = task.externalSourceRaw
         externalIdentifier = task.externalIdentifier
+        externalFingerprint = task.externalFingerprint
         isHiddenLocally = task.isHiddenLocally
         createdAt = task.createdAt
         subtasks = task.subtasks.map {
@@ -83,6 +91,9 @@ struct PlannerTaskSnapshot: Equatable {
         } else {
             task = PlannerTask(id: id, title: title)
             context.insert(task)
+            // Only for a task that was gone. One still here keeps its own, which says what Calendar
+            // has now: a move already written there must be seen as changed again once undone.
+            task.externalFingerprint = externalFingerprint
         }
         task.title = title
         task.notes = notes
@@ -99,11 +110,14 @@ struct PlannerTaskSnapshot: Equatable {
         task.inboxOrder = inboxOrder
         task.recurrenceRaw = recurrenceRaw
         task.recurrenceEndDayKey = recurrenceEndDayKey
+        task.recurrenceWeekdays = recurrenceWeekdays
         task.excludedDayKeys = excludedDayKeys
         task.completedDayKeys = completedDayKeys
         task.energyImpactRaw = energyImpactRaw
         task.alertOffsets = alertOffsets
         task.alertAtEnd = alertAtEnd
+        task.allDayAlertOn = allDayAlertOn
+        task.allDayAlertMinute = allDayAlertMinute
         task.customSoundName = customSoundName
         task.location = location
         task.externalSourceRaw = externalSourceRaw
