@@ -167,9 +167,9 @@ nonisolated enum TaskTimingWords {
 
     static func name(_ kind: TaskTiming.Kind) -> String {
         switch kind {
-        case .body: "Body"
-        case .mind: "Mind"
-        case .people: "People"
+        case .body: "Physical"
+        case .mind: "Mental"
+        case .people: "Social"
         }
     }
 
@@ -182,7 +182,7 @@ nonisolated enum TaskTimingWords {
         }
     }
 
-    /// What a task is taken to take, in a few words: "Mind heavy, People light", "Nothing much",
+    /// What a task is taken to take, in a few words: "Mental heavy, Social light", "Nothing much",
     /// or "Not sure" when nothing is known.
     static func summary(of profile: TaskTiming.Profile) -> String {
         if profile.isAllUnknown { return "Not sure" }
@@ -219,7 +219,7 @@ nonisolated enum TaskTimingWords {
     static func tirednessNote(usesOneNumber: Bool) -> String {
         usesOneNumber
             ? "The times you choose are explained better by how tired you are in all than by what tired you, so that is what counts for now. This is checked every week."
-            : "Something physical counts most against the next physical task, thinking against thinking, and time with people against more of it. This is checked every week against the times you choose."
+            : "Physical effort counts most against the next physical task, mental effort against mental, and social against social. This is checked every week against the times you choose."
     }
 
     static func weights(_ weights: [Double]) -> String {
