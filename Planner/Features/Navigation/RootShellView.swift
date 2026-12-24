@@ -832,9 +832,10 @@ struct RootShellView: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
+                    // Moved up by hand: a reader that ignores the safe area measures it as nothing.
                     .frame(height: proxy.safeAreaInsets.top + 18)
+                    .offset(y: -proxy.safeAreaInsets.top)
                 }
-                .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
                 .transition(.opacity)
             }
