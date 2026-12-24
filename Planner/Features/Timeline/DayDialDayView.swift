@@ -735,8 +735,11 @@ struct DayDialDayView: View {
                         .monospacedDigit()
                         // Shares its time: said in a word after the time it is about, in orange as
                         // a caution, like "Not done"; no row of its own. Touch and hold says with what.
-                        if let sharesWith {
-                            Text("· Overlaps")
+                        // Said once per run, on its first row, with how many share the time: on a
+                        // busy day a word on every row turned the list orange and meant nothing.
+                        // The others still name the run in their touch-and-hold menu.
+                        if let sharesWith, let overlap, overlap.group.first?.id == block.id {
+                            Text("· \(overlap.group.count) overlap")
                                 .fontWeight(.semibold)
                                 .foregroundStyle(Color(uiColor: .systemOrange))
                                 .accessibilityLabel("Overlaps \(sharesWith)")
