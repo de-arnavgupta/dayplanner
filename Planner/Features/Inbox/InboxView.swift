@@ -48,8 +48,10 @@ struct InboxView: View {
     @State private var searchText = ""
     @State private var editMode: EditMode = .inactive
     @State private var selection: Set<UUID> = []
-    /// The task whose Plan sheet is open.
-    @State private var planningTask: PlannerTask?
+    /// The task being given a time, while its Plan sheet is open.
+    @State private var plan: TaskPlan?
+    /// Something worth asking about the task just planned, at most one thing.
+    @State private var asked: (question: TimingQuestion, advisor: TaskTimingAdvisor)?
     /// Rows just ticked: their circle fills at once, and the row moves to Completed a moment later.
     @State private var ticked: Set<UUID> = []
     /// Set for a moment after a line is added: the list's update takes the field's focus, and this
@@ -89,6 +91,10 @@ struct InboxView: View {
                     Section { captureRow }
                 }
 
+                if let asked, !isSelecting, searchText.isEmpty {
+                    Section { questionRow(asked.question, asked.advisor) }
+                }
+
                 if inboxTasks.isEmpty {
                     Section {
                         ContentUnavailableView {
@@ -115,7 +121,7 @@ struct InboxView: View {
                     } footer: {
                         if !isSelecting && searchText.isEmpty {
                             // The one way of planning that the row cannot show.
-                            Text("Plan finds the next free time. You can also hold a task and drag it onto Today.")
+                            Text("Plan suggests a good time. You can also hold a task and drag it onto Today.")
                         }
                     }
                 }
@@ -175,15 +181,11 @@ struct InboxView: View {
                 if nothing { editMode = .inactive }
             }
             // Planning is done with the line: the keyboard should not come back when the sheet goes.
-            .onChange(of: planningTask) { _, task in
-                if task != nil { isCaptureFocused = false }
+            .onChange(of: plan?.id) { _, id in
+                if id != nil { isCaptureFocused = false }
             }
-            .sheet(item: $planningTask) { task in
-                PickTimeSheet(title: task.title, startingAt: planStart(for: task), pickTime: true, purpose: .plan, advisor: advisor(for: task)) { day, minute in
-                    PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
-                        InboxActions.plan(task, day: day, minute: minute, in: modelContext)
-                    }
-                }
+            .sheet(item: $plan) { plan in
+                PlanSheet(plan: plan) { finish(plan) }
             }
         }
     }
@@ -390,7 +392,7 @@ struct InboxView: View {
             .accessibilityActions {
                 if !task.isCompleted {
                     Button("Plan for Today") { planToday(task) }
-                    Button("Plan…") { planningTask = task }
+                    Button("Plan…") { startPlanning(task) }
                 }
                 Button(task.isCompleted ? "Mark incomplete" : "Mark complete") { tick(task) }
                 Button("Delete") { delete(task) }
@@ -474,7 +476,7 @@ struct InboxView: View {
                 if !task.isCompleted {
                     Button {
                         AudioHapticEngine.shared.playSelectionTick()
-                        planningTask = task
+                        startPlanning(task)
                     } label: {
                         Text("Plan")
                             .foregroundStyle(Color.plannerChipText)
@@ -583,24 +585,58 @@ struct InboxView: View {
         InboxActions.plan(tasks.filter { !$0.isCompleted }, on: day, among: everything, in: modelContext)
     }
 
-    /// Where the Plan sheet opens: today's next free time that fits, or tomorrow's when today is full.
-    private func planStart(for task: PlannerTask) -> Date {
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: .now)
-        let everything = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
-        if let minute = FreeTime.slot(length: task.durationMinutes, on: today, among: everything, ignoring: task.id) {
-            return calendar.date(byAdding: .minute, value: minute, to: today) ?? today
-        }
-        let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
-        let minute = FreeTime.start(length: task.durationMinutes, on: tomorrow, among: everything, ignoring: task.id)
-        return calendar.date(byAdding: .minute, value: minute, to: tomorrow) ?? tomorrow
+    private func startPlanning(_ task: PlannerTask) {
+        asked = nil
+        plan = TaskPlan(task: task, tasks: (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? [])
     }
 
-    /// What the Plan sheet asks of the timing engine for `task`: the times to offer, what the task
-    /// is taken to take, and where it tells back what the person said and picked.
-    private func advisor(for task: PlannerTask) -> TaskTimingAdvisor {
-        TaskTimingAdvisor(task: task) {
-            (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
+    /// The time was taken: it is kept for learning, the task leaves the Inbox, and if there is
+    /// something to ask about a task like it, that shows at the top of the list.
+    private func finish(_ plan: TaskPlan) {
+        plan.commit()
+        PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
+            InboxActions.plan(plan.task, day: plan.day, minute: plan.minute, in: modelContext)
+            asked = plan.advisor.question(after: plan.answer).map { ($0, plan.advisor) }
         }
+    }
+
+    // MARK: A question
+
+    private func questionRow(_ question: TimingQuestion, _ advisor: TaskTimingAdvisor) -> some View {
+        func reply(_ yes: Bool?) {
+            advisor.answer(question, yes)
+            AudioHapticEngine.shared.playSelectionTick()
+            PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) { asked = nil }
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(TaskTimingWords.question(question))
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(PlannerTheme.inkPrimary)
+                    Text(TaskTimingWords.questionNote(question))
+                        .font(.footnote)
+                        .foregroundStyle(PlannerTheme.inkSecondary)
+                }
+                Spacer(minLength: 8)
+                Button { reply(nil) } label: {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(PlannerTheme.inkSecondary)
+                        .contentShape(.circle.inset(by: -14))
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Not now")
+            }
+            HStack(spacing: 8) {
+                Button("Yes") { reply(true) }
+                Button("Not really") { reply(false) }
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .tint(Color.plannerAppTint)
+        }
+        .padding(.vertical, 4)
     }
 }

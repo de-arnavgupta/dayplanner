@@ -199,6 +199,24 @@ nonisolated enum TaskTiming {
         /// The need was read from the name and not set by the person.
         var needWasRead = false
         var due: Due? = nil
+        /// Hours a task like this usually needs, read from its name. Nil counts for nothing.
+        var usualHours: UsualHours? = nil
+    }
+
+    /// Hours that suit a sort of task before anything is known of the person: a shop has to be
+    /// open, an office has to answer, and people are not called at dawn. It only starts them off:
+    /// what they choose themselves is learned on top of it, and can outweigh it.
+    nonisolated enum UsualHours: Equatable, Sendable {
+        case shops, office, calls
+
+        /// The task should start and end inside these minutes of the day.
+        var range: ClosedRange<Int> {
+            switch self {
+            case .shops: 600...1200
+            case .office: 540...1020
+            case .calls: 540...1260
+            }
+        }
     }
 
     /// The table of what follows what: `[carried kind][the kind the task draws on]`.
@@ -263,6 +281,8 @@ nonisolated enum TaskTiming {
         case alongside
         /// It ends with room before a date that matters.
         case dueRoom
+        /// It falls outside the hours a task like this usually needs.
+        case hours
         /// What the patterns found in this person's own record add for a time like this. The
         /// amounts are fitted, so its weight is 1.
         case learned
@@ -274,7 +294,7 @@ nonisolated enum TaskTiming {
             case .strain, .forward: 3.0
             case .dayLoad, .dueRoom: 2.0
             case .alongside: 1.5
-            case .learned: 1.0
+            case .learned, .hours: 1.0
             }
         }
 

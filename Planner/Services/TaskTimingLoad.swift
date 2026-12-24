@@ -395,6 +395,11 @@ nonisolated extension TaskTiming {
                 time.shares[.alongside] = Rating.alongside.weight * (task.needWasRead ? Number.readNeedConfidence : 1)
             }
 
+            // Outside the hours such a task usually needs. A time inside an entry is the person's own idea.
+            if entry.host == nil, let hours = task.usualHours?.range, time.start < hours.lowerBound || end > hours.upperBound {
+                time.shares[.hours] = -Rating.hours.weight
+            }
+
             // Room before a due date.
             if let dueAt {
                 let endsAt = day.daysAway * 1440 + end

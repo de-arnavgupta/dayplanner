@@ -110,7 +110,6 @@ struct TaskTimingEdgeTests {
         let answer = ask(task, among: ends() + full, now: 400)
         #expect(answer.options.isEmpty)
         #expect(answer.first == nil)
-        #expect(!PickTimeSheet.hasSomethingToSay(answer))
     }
 
     @Test("A task longer than the waking day gets no time, and one with no length is given a minute")
@@ -719,7 +718,7 @@ struct TaskTimingLearningEdgeTests {
         let question = try #require(memory.question)
         #expect(question.found.pattern == evening)
         #expect(question.again == true)
-        #expect(TaskTimingWords.patternQuestion(question).contains("still"))
+        #expect(TaskTimingWords.question(.pattern(question)).hasPrefix("Do you still plan "))
         // While in doubt it is not given as a reason.
         #expect(!memory.found.contains { $0.pattern == evening && $0.maySay })
 

@@ -367,10 +367,8 @@ struct TaskTimingLearningTests {
         let question = try #require(memory.question)
         #expect(early.contains(question.found.pattern))
         #expect(["Call mum", "Call dad", "Call the bank"].contains(question.example ?? ""))
-        let words = TaskTimingWords.patternQuestion(question)
-        #expect(words.hasPrefix("You put "))
-        #expect(words.contains("of the \(question.found.open) times you could"))
-        #expect(words.hasSuffix("Does that sound right?"))
+        #expect(TaskTimingWords.question(.pattern(question)).hasPrefix("Do you usually plan "))
+        #expect(TaskTimingWords.questionNote(.pattern(question)).contains("of the \(question.found.open) times you could"))
         // Learning the same week again asks nothing new.
         let before = memory
         memory.learn(through: 109)
@@ -433,7 +431,6 @@ struct TaskTimingLearningTests {
         let asked = try #require(memory.question)
         let pattern = asked.found.pattern
         let example = try #require(asked.example)
-        #expect(TaskTimingWords.onlyThisOne(asked) == "Only \(example)")
         var narrowed = memory
         narrowed.narrow(pattern, to: example, week: 110)
         let name = T.Pattern(rung: T.Rung(level: .name, value: T.nameKey(example)), fact: pattern.fact)
@@ -575,20 +572,26 @@ struct TaskTimingLearningTests {
 
     // MARK: Words
 
-    @Test("A pattern is said as what was counted, and the count is never left out")
+    @Test("A pattern is asked about in a line, with its count beneath, and given as a reason in a few words")
     func words() {
+        func asking(_ found: T.Found) -> [String] {
+            let question = TimingQuestion.pattern(T.PatternQuestion(found: found, example: nil, week: 1))
+            return [TaskTimingWords.question(question), TaskTimingWords.questionNote(question)]
+        }
         let more = T.Found(pattern: T.Pattern(rung: calls, fact: evening), amount: 1.4, gain: 20, open: 11, taken: 9, expected: 2, reliable: true)
-        #expect(TaskTimingWords.counted(more) == "You put tasks with \u{201C}call\u{201D} in the name in the evening 9 of the 11 times you could")
+        #expect(TaskTimingWords.usually(more) == "You usually do tasks like this in the evening")
+        #expect(asking(more) == ["Do you usually plan \u{201C}call\u{201D} tasks in the evening?", "You chose that 9 of the 11 times you could."])
         let after = T.Fact(family: .after, value: "straight", entry: T.Rung(level: .name, value: "cricket"))
         let never = T.Found(pattern: T.Pattern(rung: T.Rung(level: .takes, value: "2"), fact: after), amount: -1.2, gain: 9, open: 9, taken: 0, expected: 3)
-        #expect(TaskTimingWords.counted(never) == "The 9 times calls and meeting people could have gone straight after Cricket, you chose another time")
-        #expect(TaskTimingWords.avoiding(never) == "Not straight after Cricket: you put calls and meeting people elsewhere 9 of 9 times")
+        #expect(asking(never) == ["Do you avoid planning calls and meeting people straight after Cricket?", "You chose that only 0 of the 9 times you could."])
         let rarely = T.Found(pattern: T.Pattern(rung: T.Rung(level: .name, value: "call mum"), fact: T.Fact(family: .weekday, value: "6")), amount: -0.8, gain: 6, open: 12, taken: 1, expected: 4)
-        #expect(TaskTimingWords.counted(rarely, examples: ["Call Mum"]).hasPrefix("You put Call Mum on a "))
-        #expect(TaskTimingWords.counted(rarely, examples: ["Call Mum"]).hasSuffix(" only 1 of the 12 times you could"))
+        #expect(asking(rarely)[0].hasPrefix("Do you avoid planning Call mum on a "))
+        #expect(asking(rarely)[1] == "You chose that only 1 of the 12 times you could.")
+        let half = T.Found(pattern: T.Pattern(rung: T.Rung(level: .name, value: "call mum"), fact: T.Fact(family: .hour, value: "19")), amount: 1, gain: 6, open: 12, taken: 4, expected: 1)
+        #expect(TaskTimingWords.usually(half) == "You often do this around \(DayKeyFormatter.formatTime(minuteOfDay: 1140))")
         // Their own word, before anything was counted.
         let said = T.Found(pattern: T.Pattern(rung: .any, fact: T.Fact(family: .beforeBed, value: "0")), amount: -1, gain: 0, open: 0, taken: 0, expected: 0, confirmed: true)
-        #expect(TaskTimingWords.counted(said) == "You said you do not put tasks in the last hour before Bedtime")
+        #expect(asking(said)[1] == "Your answer shapes the times suggested.")
         let row = T.PatternRow(id: "1", found: more, standing: .reliable, examples: [])
         #expect(TaskTimingWords.patternTitle(row) == "Tasks with \u{201C}call\u{201D} in the name, in the evening")
         #expect(TaskTimingWords.patternNote(row) == "Chosen more than other times: 9 of the 11 times you could. Not confirmed.")
