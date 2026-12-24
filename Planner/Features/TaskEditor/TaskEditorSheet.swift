@@ -106,8 +106,14 @@ struct TaskEditorSheet: View {
 
     /// What was read from a new task's title and is shown in the controls now.
     @State private var appliedParse: ParsedTaskDetails?
-    /// The reading the person kept in the title instead. A different one (after more typing) applies again.
-    @State private var dismissedParse: ParsedTaskDetails?
+    /// The words the person kept in the title instead, by what was read from them. They stay kept
+    /// while the rest of the name changes; different words are read again.
+    @State private var keptWords: [ParsedTaskDetails.Kind: String] = [:]
+    /// The day the repeat was last set against, to move with the task when its day changes.
+    @State private var repeatAnchor: Date?
+    /// The lines of a list pasted as the name, while asking if each is a task.
+    @State private var pastedLines: [String] = []
+    @State private var askingAboutLines = false
     /// Where the controls stood before the title's words moved them, to go back to.
     @State private var beforeParse: ScheduleSnapshot?
     /// The time was set by hand, so a new day keeps it rather than finding the next free time.
@@ -196,7 +202,7 @@ struct TaskEditorSheet: View {
                 takingWordsOut = false
                 return
             }
-            let parsed = isNew ? TaskTitleParser.parse(newValue, readsPlace: true) : nil
+            let parsed = isNew ? TaskTitleParser.parse(newValue, keeping: keptWords, readsPlace: true) : nil
             // The icon and kind are guessed from the words that stay in the title.
             let words = parsed?.cleanedTitle ?? newValue
             if !userManuallyPickedIcon && isNew {
@@ -207,7 +213,14 @@ struct TaskEditorSheet: View {
             }
             followTypedWords(parsed)
         }
-        .onChange(of: selectedDate) { _, _ in refreshDay() }
+        .onChange(of: selectedDate) { _, newDay in
+            refreshDay()
+            moveRepeat(to: newDay)
+        }
+        .onChange(of: durationMinutes) { _, _ in findFreeTime() }
+        .onChange(of: scheduleMode) { _, mode in
+            if mode == .timeline { findFreeTime() }
+        }
         .onChange(of: recurrence) { _, newValue in
             // Every Week starts on the day the task is on; more days can be added.
             if newValue.takesWeekdays && repeatWeekdays.isEmpty {
@@ -234,9 +247,15 @@ struct TaskEditorSheet: View {
                         .focused($focusedField, equals: .title)
                         .onSubmit(goToWhen)
                         // Return goes on to When rather than starting a new line.
-                        .onChange(of: title) { _, newValue in
+                        .onChange(of: title) { oldValue, newValue in
                             // Only while What is the screen in front; it stays alive under the others.
                             guard isNew, path.isEmpty, newValue.contains("\n") else { return }
+                            if let lines = Self.pastedLines(from: oldValue, to: newValue) {
+                                title = lines.joined(separator: " ")
+                                pastedLines = lines
+                                askingAboutLines = true
+                                return
+                            }
                             title = newValue.replacingOccurrences(of: "\n", with: "")
                             goToWhen()
                         }
@@ -256,6 +275,7 @@ struct TaskEditorSheet: View {
                     }
                 }
                 readingTags(style: style)
+                landingWarning
             }
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity)
@@ -276,7 +296,18 @@ struct TaskEditorSheet: View {
             .padding(.bottom, 8)
         }
         .animation(reduceMotion ? nil : PlannerMotion.quick, value: appliedParse)
+        .alert("Add \(pastedLines.count) Tasks?", isPresented: $askingAboutLines) {
+            Button("Add \(pastedLines.count) Tasks") {
+                InboxActions.capture(lines: pastedLines, in: modelContext)
+                dismiss()
+            }
+            Button("Keep as One", role: .cancel) {}
+        } message: {
+            Text("You pasted a list. Each line can be a task of its own, in the Inbox unless it names a day or a time.")
+        }
         .navigationTitle("New Task")
+        // Add works from here too, so where the task will go is said before it is added.
+        .plannerSubtitle(whenWords)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { editorToolbar(isRoot: true) }
     }
@@ -373,6 +404,39 @@ struct TaskEditorSheet: View {
         return tags
     }
 
+    /// The lines of a list pasted into the name, or nil when the new line is only Return, which adds
+    /// nothing but itself.
+    static func pastedLines(from old: String, to new: String) -> [String]? {
+        let lines = new.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard lines.count > 1, new.replacingOccurrences(of: "\n", with: "") != old else { return nil }
+        return lines
+    }
+
+    /// Before Add, on the first screen too: the time has passed, or something is there already.
+    @ViewBuilder
+    private var landingWarning: some View {
+        let note = landingNote
+        if !titleIsEmpty, scheduleMode == .timeline, note.isWarning {
+            VStack(spacing: 8) {
+                Label(note.text, systemImage: "exclamationmark.triangle")
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                if hasPassed {
+                    Button("Move to Tomorrow") {
+                        if let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: today) {
+                            choose(day: tomorrow)
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.borderless)
+                }
+            }
+            .transition(.opacity)
+        }
+    }
+
     private var titleIsEmpty: Bool {
         title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -389,9 +453,10 @@ struct TaskEditorSheet: View {
             takingWordsOut = true
             title = parsed.cleanedTitle
         }
+        // A time typed is a time chosen: a new day or length does not move it.
+        if appliedParse?.startMinute != nil { userPickedTime = true }
         appliedParse = nil
         beforeParse = nil
-        dismissedParse = nil
         path = [.when]
     }
 
@@ -604,7 +669,7 @@ struct TaskEditorSheet: View {
     /// reading changes.
     private func followTypedWords(_ parsed: ParsedTaskDetails?) {
         guard isNew else { return }
-        let live: ParsedTaskDetails? = if let parsed, parsed.hasAnyMatch, parsed != dismissedParse { parsed } else { nil }
+        let live: ParsedTaskDetails? = if let parsed, parsed.hasAnyMatch { parsed } else { nil }
         guard live != appliedParse else { return }
         let before = beforeParse ?? currentSchedule
         let previous = appliedParse
@@ -655,7 +720,7 @@ struct TaskEditorSheet: View {
     /// The words stay in the title and the controls go back to where they were.
     private func keepWordsInTitle() {
         AudioHapticEngine.shared.playSelectionTick()
-        dismissedParse = TaskTitleParser.parse(title, readsPlace: true)
+        keptWords = TaskTitleParser.parse(title, readsPlace: true)?.matchedText ?? [:]
         followTypedWords(nil)
     }
 
@@ -691,7 +756,9 @@ struct TaskEditorSheet: View {
                 dayChoices
             } footer: {
                 if scheduleMode == .inbox {
-                    Text("In the Inbox until you give it a day.")
+                    Text(recurrence == .none
+                        ? "In the Inbox until you give it a day."
+                        : "In the Inbox until you give it a day. It will not repeat there.")
                 }
             }
 
@@ -828,19 +895,46 @@ struct TaskEditorSheet: View {
             selectedDate = day
             if scheduleMode == .inbox { scheduleMode = .timeline }
         }
-        // A new task whose time was not set by hand takes the first free stretch on the new day.
-        if isNew, !userPickedTime, appliedParse?.startMinute == nil, scheduleMode == .timeline {
-            let all = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
-            startTime = Self.dateForMinute(FreeTime.start(length: Int(durationMinutes), on: day, among: all))
+        findFreeTime()
+    }
+
+    /// A new task whose time was not chosen takes the first stretch of its day that is free for all
+    /// of its length: again when the day or the length changes.
+    private func findFreeTime() {
+        guard hasLoaded, isNew, !userPickedTime, appliedParse?.startMinute == nil, scheduleMode == .timeline else { return }
+        let all = (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
+        startTime = Self.dateForMinute(FreeTime.start(length: Int(durationMinutes), on: selectedDate, among: all))
+    }
+
+    /// A repeat on the task's own weekday moves with it to another day, and an end date the new day
+    /// has gone past moves after it. Weekdays picked by hand stay.
+    private func moveRepeat(to day: Date) {
+        guard let old = repeatAnchor else { return }
+        repeatAnchor = day
+        repeatWeekdays = Self.weekdays(repeatWeekdays, movedFrom: old, to: day)
+        if !endsRepeat || repeatEndDate < Calendar.current.startOfDay(for: day) {
+            repeatEndDate = Calendar.current.date(byAdding: .month, value: 1, to: day) ?? day
         }
     }
 
+    static func weekdays(_ weekdays: Set<Int>, movedFrom old: Date, to new: Date, calendar: Calendar = .current) -> Set<Int> {
+        guard weekdays == [calendar.component(.weekday, from: old)] else { return weekdays }
+        return [calendar.component(.weekday, from: new)]
+    }
+
     private var startMinute: Int { DayKeyFormatter.minuteOfDay(from: startTime) }
+
+    private var hasPassed: Bool {
+        Calendar.current.isDateInToday(selectedDate)
+            && startMinute + Int(durationMinutes) <= DayKeyFormatter.minuteOfDay(from: .now)
+    }
 
     /// Free, or what it overlaps, or that the time has passed.
     private var landingNote: (text: String, isWarning: Bool) {
         let start = startMinute
         let end = start + Int(durationMinutes)
+        // First: what else was on then no longer matters.
+        if hasPassed { return ("Has passed", true) }
         let clashes = dayBlocks
             .filter { $0.startMinute < end && start < $0.startMinute + max(1, $0.durationMinutes) }
             .sorted { $0.startMinute < $1.startMinute }
@@ -848,9 +942,6 @@ struct TaskEditorSheet: View {
         if !clashes.isEmpty {
             let names = clashes.count == 1 ? clashes[0] : "\(clashes[0]) and \(clashes.count - 1) more"
             return ("Overlaps \(names)", true)
-        }
-        if Calendar.current.isDateInToday(selectedDate), end <= DayKeyFormatter.minuteOfDay(from: .now) {
-            return ("Has passed", true)
         }
         return ("Free", false)
     }
@@ -1266,6 +1357,10 @@ struct TaskEditorSheet: View {
             energyImpact = existing.energyImpact
             location = existing.location ?? ""
         } else {
+            // Whatever kind it starts as, its length is there if it is given a time.
+            durationMinutes = Double(max(5, presentation.prefilledDuration))
+            // Dropped on a time, it was put there on purpose.
+            userPickedTime = presentation.prefilledStartMinute != nil
             if presentation.prefilledInbox {
                 scheduleMode = .inbox
             } else if presentation.prefilledAllDay {
@@ -1282,7 +1377,6 @@ struct TaskEditorSheet: View {
                     among: (try? modelContext.fetch(FetchDescriptor<PlannerTask>())) ?? []
                 )
                 startTime = Self.dateForMinute(startMin)
-                durationMinutes = Double(max(5, presentation.prefilledDuration))
             }
             if let prefilledTitle = presentation.prefilledTitle {
                 title = prefilledTitle
@@ -1303,6 +1397,7 @@ struct TaskEditorSheet: View {
         if !endsRepeat {
             repeatEndDate = Calendar.current.date(byAdding: .month, value: 1, to: selectedDate) ?? selectedDate
         }
+        repeatAnchor = selectedDate
     }
 
     private func appendNewSubtask() {

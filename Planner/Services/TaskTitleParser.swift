@@ -33,9 +33,31 @@ nonisolated enum TaskTitleParser {
         return !isDismissed && !isEditing
     }
 
+    /// Reads the title, leaving in it the words the person asked to keep: those a kind was read from,
+    /// for as long as they are the same words ("7am" stays kept after the rest of the name changes,
+    /// and "8am" in its place is read again).
+    static func parse(
+        _ input: String,
+        keeping kept: [ParsedTaskDetails.Kind: String],
+        readsPlace: Bool = false,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> ParsedTaskDetails? {
+        let whole = parse(input, readsPlace: readsPlace, now: now, calendar: calendar)
+        guard let whole, !kept.isEmpty else { return whole }
+        let ignoring = Set(whole.matchedText.filter { kept[$0.key] == $0.value }.keys)
+        guard !ignoring.isEmpty else { return whole }
+        return parse(input, ignoring: ignoring, readsPlace: readsPlace, now: now, calendar: calendar)
+    }
+
     /// Reads a day, a time and a length from what was typed. A kind in `ignoring` is not read, so
     /// its words stay in the title. Times are read with am or pm ("6pm", "9.30 am") or as a 24-hour
-    /// clock with a colon ("18:00"); a bare number is never taken for a time.
+    /// clock with a colon ("18:00"); a bare number is never taken for a time. Two times are a start
+    /// and an end ("6-7pm", "18:00 to 19:30").
+    ///
+    /// When it is not clear that words are about when, they stay in the name: "Plan Friday party",
+    /// "every Monday" and "100m sprint" are not read. A reading missed costs a tap; a wrong one
+    /// saves the wrong task.
     ///
     /// `spoken` is for words Siri wrote down: "p.m." is read as pm, and a bare hour after "at" is a
     /// time, as people say it: 1 to 6 in the afternoon, 7 to 11 in the morning, 12 at noon.
@@ -73,13 +95,14 @@ nonisolated enum TaskTitleParser {
 
         // 1. The day: today, tomorrow, or a weekday ("friday", "on fri").
         if !ignoring.contains(.day) {
-            if let match = firstMatch(pattern: #"\b(tomorrow|today)\b"#, in: working) {
+            if let match = firstMatch(pattern: #"\b(tomorrow|today)\b(?!['’])"#, in: working),
+               !isNamedToday(match, in: working) {
                 detectedDayOffset = substring(working, range: match.range(at: 1)).lowercased() == "tomorrow" ? 1 : 0
                 take(match, as: .day)
             } else if let match = firstMatch(
-                pattern: #"(?:\bon\s+)?\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\bon\s+(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b"#,
+                pattern: #"(?:\b(?:on|this)\s+)?\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\bon\s+(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b"#,
                 in: working
-            ) {
+            ), isAboutWhen(match, in: working) {
                 let full = substring(working, range: match.range(at: 1))
                 let short = substring(working, range: match.range(at: 2))
                 if let weekday = weekdayNumber(full.isEmpty ? short : full) {
@@ -91,16 +114,45 @@ nonisolated enum TaskTitleParser {
             }
         }
 
-        // 2. The length: "1h 30m", "1h30", "1 hour", "45 min".
-        if !ignoring.contains(.length) {
+        // 2. A start and an end: "6-7pm", "from 6pm to 7pm", "18:00-19:30".
+        var hasUnreadRange = false
+        if !ignoring.contains(.time), !ignoring.contains(.length),
+           let match = firstMatch(
+               pattern: #"(?:\b(?:from|at)\s+)?(?<![\d.,:/\-–—])\b(\d{1,2})(?:[:.]([0-5]\d))?\s*(am|pm)?\s*(?:-|–|—|\bto\b|\buntil\b|\btill?\b)\s*(\d{1,2})(?:[:.]([0-5]\d))?\s*(am|pm)?\b(?![:.]?\d)"#,
+               in: working
+           ), isWrittenAsTimes(match, in: working) {
+            if let range = timeRange(match, in: working) {
+                detectedStartMinute = range.start
+                detectedDuration = range.length
+                take(match, as: .time)
+            } else {
+                // Times that make no sense as a start and an end: neither is taken on its own.
+                hasUnreadRange = true
+            }
+        }
+
+        // 3. The length: "1h 30m", "1h30", "1.5h", "1 hour", "45 min". Not "every 2 hours" or "in
+        // 30 min", which say something else, and never the end of a longer number.
+        if !ignoring.contains(.length), detectedDuration == nil {
+            let start = #"(?<!\bevery )(?<!\bin )(?:\bfor\s+)?(?<![\d.,:/])\b"#
             let patterns: [(String, (NSTextCheckingResult) -> Int)] = [
-                (#"(?:\bfor\s+)?\b(\d{1,2})\s*(?:h|hr|hrs|hour|hours)\s*(\d{1,2})\s*(?:m|min|mins|minute|minutes)\b"#,
+                (start + #"(\d{1,2})\s*(?:h|hr|hrs|hour|hours)\s*(\d{1,2})\s*(?:m|min|mins|minute|minutes)\b"#,
                  { m in hourMinutes(m, in: working) }),
-                (#"(?:\bfor\s+)?\b(\d{1,2})h(\d{2})\b"#,
+                (start + #"(\d{1,2})h(\d{2})\b"#,
                  { m in hourMinutes(m, in: working) }),
-                (#"(?:\bfor\s+)?\b(\d{1,2})\s*(?:h|hr|hrs|hour|hours)\b"#,
+                (start + #"(\d{1,2}[.,]\d{1,2})\s*(?:h|hr|hrs|hour|hours)\b"#,
+                 { m in
+                     let number = substring(working, range: m.range(at: 1)).replacingOccurrences(of: ",", with: ".")
+                     return Int(((Double(number) ?? 0) * 60).rounded())
+                 }),
+                (start + #"(\d{1,2})\s*(?:h|hr|hrs|hour|hours)\b"#,
                  { m in (Int(substring(working, range: m.range(at: 1))) ?? 0) * 60 }),
-                (#"(?:\bfor\s+)?\b(\d{1,3})\s*(?:m|min|mins|minute|minutes)\b"#,
+                (start + #"(\d{1,3})\s*(?:min|mins|minute|minutes)\b"#,
+                 { m in Int(substring(working, range: m.range(at: 1))) ?? 0 }),
+                // "m" alone is also metres: not in the hundreds, nor before what is run or swum.
+                (start + #"(\d{1,2})\s*m\b(?!\s+(?:sprint|swim|run|race|dash|relay|hurdles|freestyle|backstroke|breaststroke|butterfly|laps?)\b)"#,
+                 { m in Int(substring(working, range: m.range(at: 1))) ?? 0 }),
+                (#"\bfor\s+(\d{3})\s*m\b"#,
                  { m in Int(substring(working, range: m.range(at: 1))) ?? 0 }),
             ]
             for (pattern, minutes) in patterns {
@@ -114,10 +166,10 @@ nonisolated enum TaskTitleParser {
             }
         }
 
-        // 3. The time: "6pm", "6:30 pm", "9.15am", "at 18:45".
-        if !ignoring.contains(.time) {
+        // 4. The time: "6pm", "6:30 pm", "9.15am", "at 18:45".
+        if !ignoring.contains(.time), detectedStartMinute == nil, !hasUnreadRange {
             if let match = firstMatch(
-                pattern: #"(?:\bat\s+)?\b(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?\s*(am|pm)\b"#,
+                pattern: #"(?:\bat\s+)?(?<![\d.,:/])\b(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?\s*(am|pm)\b"#,
                 in: working
             ) {
                 let rawHour = Int(substring(working, range: match.range(at: 1))) ?? 0
@@ -128,7 +180,8 @@ nonisolated enum TaskTitleParser {
                 detectedStartMinute = (rawHour % 12 + (isPM ? 12 : 0)) * 60 + minute
                 take(match, as: .time)
             } else if let match = firstMatch(
-                pattern: #"(?:\bat\s+)?\b([01]?\d|2[0-3]):([0-5]\d)\b"#,
+                // Not the shape of a picture or a film: "9:16 crop".
+                pattern: #"(?:\bat\s+)?(?<![\d.,:/])\b([01]?\d|2[0-3]):([0-5]\d)\b(?!:\d|\s+(?:crop|ratio|video|format|aspect|version|export|edit|clip)\b)"#,
                 in: working
             ) {
                 let hour = Int(substring(working, range: match.range(at: 1))) ?? 0
@@ -142,11 +195,11 @@ nonisolated enum TaskTitleParser {
             }
         }
 
-        // 4. The place: "at Pure Gym", "@ home". After the time, so "at 18:00" is never a place.
+        // 5. The place: "at Pure Gym", "@ home". After the time, so "at 18:00" is never a place.
         if readsPlace, !ignoring.contains(.place) {
             working = working.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
                 .trimmingCharacters(in: .whitespaces)
-            if let match = firstMatch(pattern: #"(\bat\s+|@\s*)([^,@]+?)(?=\s+with\b|\s*,|$)"#, in: working) {
+            if let match = firstMatch(pattern: #"((?<!\blook )(?<!\blooking )\bat\s+|(?<!\S)@\s*)([^,@]+?)(?=\s+with\b|\s*,|$)"#, in: working) {
                 let marker = substring(working, range: match.range(at: 1))
                 let name = substring(working, range: match.range(at: 2))
                     .trimmingCharacters(in: CharacterSet.whitespaces.union(.punctuationCharacters))
@@ -180,6 +233,81 @@ nonisolated enum TaskTitleParser {
             place: detectedPlace,
             matchedText: matched
         )
+    }
+
+    /// Whether a weekday says when, rather than being part of the name ("Plan Friday party",
+    /// "Sunday roast") or of words this does not read ("every Monday", "next Friday", "by Friday").
+    private static func isAboutWhen(_ match: NSTextCheckingResult, in text: String) -> Bool {
+        let before = substring(text, range: NSRange(location: 0, length: match.range.location))
+        let end = match.range.location + match.range.length
+        let after = substring(text, range: NSRange(location: end, length: (text as NSString).length - end))
+        if firstMatch(
+            pattern: #"\b(?:every|each|other|next|last|by|until|till?|before|after|since|from|and|or|to|black|good)\s+$|[-–/&+]\s*$"#,
+            in: before
+        ) != nil { return false }
+        // Said with "on" or "this", or at the end, before a time, or before a word that joins.
+        let words = substring(text, range: match.range).lowercased()
+        if firstMatch(pattern: #"^\s*(?:['’&/+–-]|(?:and|or|to)\b)"#, in: after) != nil { return false }
+        if words.hasPrefix("on ") || words.hasPrefix("this ") { return true }
+        if firstMatch(
+            pattern: #"^\s*$|^\s*[,.;:!?()@\d]|^\s+(?:at|for|with|from|in|about|around|morning|afternoon|evening|night)\b"#,
+            in: after
+        ) != nil { return true }
+        // First in the line it is a day, as in "Friday call Sam", but for a few names.
+        return before.trimmingCharacters(in: .whitespaces).isEmpty
+            && firstMatch(pattern: #"^\s+(?:roast|times)\b"#, in: after) == nil
+    }
+
+    /// "Buy Today newspaper": a capital in the middle of the line, before another word, is a name.
+    private static func isNamedToday(_ match: NSTextCheckingResult, in text: String) -> Bool {
+        guard match.range.location > 0, substring(text, range: match.range) == "Today" else { return false }
+        let end = match.range.location + match.range.length
+        let after = substring(text, range: NSRange(location: end, length: (text as NSString).length - end))
+        return firstMatch(pattern: #"^\s+(?!at\b|for\b|with\b|from\b|in\b)\p{L}"#, in: after) != nil
+    }
+
+    /// Whether two numbers with "-" or "to" between them are written as times: only
+    /// am, pm or a colon says so, so "pages 6-7" are not.
+    private static func isWrittenAsTimes(_ match: NSTextCheckingResult, in text: String) -> Bool {
+        let hasMeridiem = [3, 6].contains { match.range(at: $0).location != NSNotFound }
+        let hasColon = substring(text, range: match.range).contains(":")
+        return hasMeridiem || hasColon
+    }
+
+    /// The start and the length of "6-7pm". An hour without am or pm takes the other's, or the one
+    /// that puts the start before the end ("11-1pm" starts in the morning).
+    private static func timeRange(_ match: NSTextCheckingResult, in text: String) -> (start: Int, length: Int)? {
+        func part(_ index: Int) -> String { substring(text, range: match.range(at: index)).lowercased() }
+        guard let firstHour = Int(part(1)), let lastHour = Int(part(4)) else { return nil }
+        let firstMinute = Int(part(2)) ?? 0
+        let lastMinute = Int(part(5)) ?? 0
+        let first = part(3), last = part(6)
+
+        func minute(_ hour: Int, _ minute: Int, _ meridiem: String) -> Int? {
+            if meridiem.isEmpty { return hour < 24 ? hour * 60 + minute : nil }
+            guard (1...12).contains(hour) else { return nil }
+            return (hour % 12 + (meridiem == "pm" ? 12 : 0)) * 60 + minute
+        }
+        func other(_ meridiem: String) -> String { meridiem == "am" ? "pm" : "am" }
+
+        var start: Int?
+        var end: Int?
+        if first.isEmpty, !last.isEmpty {
+            end = minute(lastHour, lastMinute, last)
+            start = minute(firstHour, firstMinute, last)
+            if let from = start, let to = end, from >= to { start = minute(firstHour, firstMinute, other(last)) }
+        } else if last.isEmpty, !first.isEmpty {
+            start = minute(firstHour, firstMinute, first)
+            end = minute(lastHour, lastMinute, first)
+            if let from = start, let to = end, to <= from { end = minute(lastHour, lastMinute, other(first)) }
+        } else {
+            start = minute(firstHour, firstMinute, first)
+            end = minute(lastHour, lastMinute, last)
+        }
+        guard let start, let end else { return nil }
+        // Past midnight: "10pm-1am".
+        let length = end > start ? end - start : end + 1440 - start
+        return length <= 720 && length > 0 ? (start, length) : nil
     }
 
     private static func hourMinutes(_ match: NSTextCheckingResult, in text: String) -> Int {

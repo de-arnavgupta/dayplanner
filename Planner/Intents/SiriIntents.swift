@@ -121,13 +121,7 @@ struct AddTaskIntent: AppIntent {
         if let first = title.first { title = first.uppercased() + title.dropFirst() }
         if title.isEmpty { title = "New Task" }
 
-        let guessed = IconSuggestionEngine.suggestion(for: title) != nil
-        let task = PlannerTask(
-            title: title,
-            iconName: guessed ? IconSuggestionEngine.suggestSymbol(for: title) : "checklist",
-            category: guessed ? TaskCategory.guess(title: title) : .misc,
-            durationMinutes: parse?.durationMinutes ?? AppPreferences.shared.defaultTaskMinutes
-        )
+        let task = InboxActions.newTask(titled: title, reading: parse)
         let today = calendar.startOfDay(for: now)
         let day = parse?.dayOffset.flatMap { calendar.date(byAdding: .day, value: $0, to: today) }
         let length = task.durationMinutes
@@ -137,9 +131,6 @@ struct AddTaskIntent: AppIntent {
             let on = day ?? today
             task.dayKey = DayKeyFormatter.string(from: on)
             task.startMinuteOfDay = start
-            task.alertOffsets = AppPreferences.shared.defaultAlertOffsets.sorted()
-            task.alertAtEnd = AppPreferences.shared.defaultAlertAtEnd
-            task.energyImpact = AppPreferences.shared.energyImpact(forNewTaskTitled: title)
             let name = TaskWhen.dayName(on, now: now)
             let from = DayKeyFormatter.formatTime(minuteOfDay: start)
             let to = DayKeyFormatter.formatTime(minuteOfDay: (start + length) % 1440)

@@ -58,7 +58,8 @@ struct DayDialDayView: View {
     @State private var measuredRoom: CGFloat = 0
 
     private var preferences: AppPreferences { .shared }
-    private static let topID = "dial"
+    /// The row at the very top of the list.
+    private var topMark: String { "top-\(topRoom)" }
     private var calendar: Calendar { .current }
 
     /// The list's sections, as Reminders names the parts of a day.
@@ -159,7 +160,10 @@ struct DayDialDayView: View {
                             // The very top of the list, which "Show the Dial" goes back to, and
                             // the room kept there for the bars and strips (see topRoom). A row,
                             // not the header: going to a header's mark stops at its first row.
-                            Color.clear.frame(height: topRoom).id(Self.topID)
+                            // Its mark changes with its height, which makes it a new row: a day opened
+                            // from the week learns its room after its first layout, and there the
+                            // list kept the old row's height, with the dial behind the title bar.
+                            Color.clear.frame(height: topRoom).id(topMark)
                                 .listRowBackground(Color.clear)
                                 .listRowInsets(EdgeInsets())
                                 .listRowSeparator(.hidden)
@@ -1092,7 +1096,7 @@ struct DayDialDayView: View {
     /// Back to the top, where the dial is ("Show the Dial", or the top reached by hand).
     private func goToTop(_ proxy: ScrollViewProxy) {
         withAnimation(reduceMotion ? nil : PlannerMotion.settle) {
-            proxy.scrollTo(Self.topID, anchor: .top)
+            proxy.scrollTo(topMark, anchor: .top)
         }
     }
 

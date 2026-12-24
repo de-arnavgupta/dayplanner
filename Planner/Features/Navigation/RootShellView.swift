@@ -96,6 +96,8 @@ struct RootShellView: View {
     @State private var isInboxDragInFlight = false
     /// The Week's circles zoom open into their day.
     @Namespace private var weekZoom
+    /// The day opened from the week, while it is on screen.
+    @State private var openedDay: Date?
     /// The day a task was just saved to, so the timeline can move there once the editor closes.
     @State private var savedTaskDayKey: String?
     @State private var syncTask: Task<Void, Never>?
@@ -547,23 +549,53 @@ struct RootShellView: View {
             )
         }
         .navigationDestination(for: WeekDayRoute.self) { route in
-            DayDialDayView(
-                date: route.day,
-                allTasks: allTasks,
-                dragCoordinator: dragCoordinator,
-                onTapTask: { task in
-                    editorPresentation = TaskEditorPresentation(
-                        taskID: task.id,
-                        prefilledDayKey: DayKeyFormatter.string(from: route.day)
+            OpenedDay(day: route.day) { $day in
+                // The days beside it are a swipe away, as on Today.
+                DatePager(
+                    position: Binding(get: { Self.page(of: day) }, set: { day = Self.day(atPage: $0) }),
+                    range: -3650...3650,
+                    isLocked: dragCoordinator.isDragging
+                ) { offset, isCurrent in
+                    let pageDay = Self.day(atPage: offset)
+                    DayDialDayView(
+                        date: pageDay,
+                        allTasks: allTasks,
+                        dragCoordinator: dragCoordinator,
+                        onTapTask: { task in
+                            editorPresentation = TaskEditorPresentation(
+                                taskID: task.id,
+                                prefilledDayKey: DayKeyFormatter.string(from: pageDay)
+                            )
+                        },
+                        onFocusTask: { task in focus.open(task) },
+                        onDropComplete: handleDropResult,
+                        isCurrent: isCurrent,
+                        onAddTask: { addTask(on: pageDay) }
                     )
-                },
-                onFocusTask: { task in focus.open(task) },
-                onDropComplete: handleDropResult
-            )
-            .background(PlannerTheme.paperCanvas.ignoresSafeArea())
-            .navigationTitle(route.day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationTransition(.zoom(sourceID: route.day, in: weekZoom))
+                }
+                .clipShape(SidesOnlyClip())
+                .background(PlannerTheme.paperCanvas.ignoresSafeArea())
+                .navigationTitle(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Add Task", systemImage: "plus") { addTask(on: day) }
+                            .tint(TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable())
+                    }
+                }
+                // Back closes into the row of the day on screen, not the one first opened.
+                .navigationTransition(.zoom(sourceID: day, in: weekZoom))
+                .onAppear { openedDay = day }
+                .onDisappear { openedDay = nil }
+                .onChange(of: day) { _, day in
+                    openedDay = day
+                    // Swiped into another week: the week beneath follows, so Back finds the day.
+                    if !Calendar.current.isDate(day, equalTo: selectedDate, toGranularity: .weekOfYear) {
+                        selectedDate = day
+                    }
+                }
+            }
         }
         .background(PlannerTheme.paperCanvas.ignoresSafeArea())
         // The system's title, as on Today and Inbox: large, with the week's dates beneath.
@@ -575,6 +607,12 @@ struct RootShellView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
         .toolbar { weekToolbar }
+    }
+
+    /// A new task on a day opened from the week.
+    private func addTask(on day: Date) {
+        AudioHapticEngine.shared.playSelectionTick()
+        editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
     }
 
     @ToolbarContentBuilder
@@ -605,9 +643,7 @@ struct RootShellView: View {
 
     /// The dates of the week on screen, beneath its title.
     private var weekRangeText: String {
-        let days = WeekCirclesView.days(of: selectedDate, calendar: .current)
-        let range = (days.first ?? selectedDate)..<(days.last ?? selectedDate)
-        return range.formatted(.interval.day().month(.wide))
+        WeekCirclesView.rangeText(WeekCirclesView.days(of: selectedDate, calendar: .current), calendar: .current)
     }
 
     /// The ••• menu: the places visited now and then.
@@ -1010,15 +1046,18 @@ struct RootShellView: View {
         if selectedTab == .inbox {
             editorPresentation = TaskEditorPresentation(prefilledInbox: true)
         } else {
-            editorPresentation = TaskEditorPresentation(
-                prefilledDayKey: DayKeyFormatter.string(from: selectedDate)
-            )
+            // On Week no day is marked as chosen, so this week's + means today, whichever day was
+            // last looked at on Today.
+            let isThisWeek = Calendar.current.isDate(selectedDate, equalTo: Date(), toGranularity: .weekOfYear)
+            let day = selectedTab == .week && isThisWeek ? Date() : selectedDate
+            editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
         }
     }
 
     private func handleDropResult(_ result: (ActiveDragPayload, DragDropTarget)) {
         let (payload, target) = result
-        let targetDayKey = DayKeyFormatter.string(from: selectedDate)
+        // The day on screen: one opened from the week, or the one Today shows.
+        let targetDayKey = DayKeyFormatter.string(from: openedDay ?? selectedDate)
 
         switch payload {
         case .creatingFromFAB:
@@ -1132,34 +1171,7 @@ struct RootShellView: View {
             if task.recurrence != .none && !includeRecurring { return false }
             return true
         }
-        for item in matching {
-            let copy = PlannerTask(
-                title: item.title,
-                notes: item.notes,
-                iconName: item.iconName,
-                category: item.category,
-                dayKey: targetKey,
-                startMinuteOfDay: item.startMinuteOfDay,
-                durationMinutes: item.durationMinutes,
-                isAllDay: item.isAllDay,
-                recurrence: .none,
-                energyImpact: item.energyImpact,
-                alertOffsets: item.alertOffsets,
-                alertAtEnd: item.alertAtEnd
-            )
-            for sub in item.sortedSubtasks {
-                copy.subtasks.append(
-                    TaskSubtask(
-                        title: sub.title,
-                        isCompleted: false,
-                        sortOrder: sub.sortOrder,
-                        startMinuteOfDay: sub.startMinuteOfDay
-                    )
-                )
-            }
-            modelContext.insert(copy)
-        }
-        try? modelContext.save()
+        TaskQuickActions.paste(matching, from: sourceKey, onto: targetKey, in: modelContext)
         AudioHapticEngine.shared.playCompletionFeedback()
     }
 
@@ -1259,6 +1271,19 @@ private extension View {
 /// Holds the window without making the view redraw when it is set.
 final class WindowBox {
     weak var window: UIWindow?
+}
+
+/// A day opened from the week, which keeps the day it has been swiped to.
+private struct OpenedDay<Content: View>: View {
+    @State private var day: Date
+    private let content: (Binding<Date>) -> Content
+
+    init(day: Date, @ViewBuilder content: @escaping (Binding<Date>) -> Content) {
+        _day = State(initialValue: day)
+        self.content = content
+    }
+
+    var body: some View { content($day) }
 }
 
 /// A clip that cuts only at the left and right edges, leaving whatever runs above or below free.
