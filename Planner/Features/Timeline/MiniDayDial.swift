@@ -12,12 +12,15 @@ struct MiniDayDial: View {
     /// One task picked out, in a task's details: it is in its colour and thicker, whatever the
     /// time, and the rest of the day is gray around it.
     var highlight: UUID? = nil
+    /// Whether Wake Up and Bedtime are marked. An empty day in the week is a plain ring.
+    var showsBookends = true
 
     private var calendar: Calendar { .current }
 
     var body: some View {
         TimelineView(.everyMinute) { context in
             let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: date, calendar: calendar)
+                .filter { showsBookends || !$0.isBookendAnchor }
             let relation = TimelineLayoutEngine.dayRelation(for: date, relativeTo: context.date, calendar: calendar)
             let nowSecond = DayKeyFormatter.secondOfDay(from: context.date, calendar: calendar)
             let face = AppPreferences.shared.dialFace
