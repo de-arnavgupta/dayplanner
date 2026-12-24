@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// The week as a list you can read: a row a day, each with a small copy of the day's dial (gray
@@ -5,8 +6,8 @@ import SwiftUI
 /// with its symbol in its colour and struck through once done. The week's total is beneath.
 ///
 /// Tap a day and it zooms open into that day's full page, which goes back to the week. An empty
-/// day is one short line with a + of its own; hold any day to open it on Today or add a
-/// task on it. The weeks either side are a swipe away, in a
+/// day is one short line with a + of its own; hold any day to open it on Today, add a
+/// task on it or move one of its tasks to another day. The weeks either side are a swipe away, in a
 /// pager.
 struct WeekCirclesView: View {
     let anchorDate: Date
@@ -21,6 +22,7 @@ struct WeekCirclesView: View {
     var isCurrent = true
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.modelContext) private var modelContext
 
     private var calendar: Calendar { .current }
     private var preferences: AppPreferences { .shared }
@@ -212,6 +214,7 @@ struct WeekCirclesView: View {
         .contextMenu {
             Button("Open on Today", systemImage: "circle.circle") { onOpenOnToday(day.day) }
             Button("Add a Task", systemImage: "plus") { onAdd(day.day) }
+            if !isEmpty { moveMenu(day) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel((isToday ? "Today, " : "") + day.day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
@@ -234,6 +237,28 @@ struct WeekCirclesView: View {
         .buttonStyle(.borderless)
         // The full touch area, without making the short row any taller.
         .padding(.vertical, typeSize.isAccessibilitySize ? 2 : -10)
+    }
+
+    /// Each of the day's tasks, and for each the days it can go to: today and the six after it.
+    private func moveMenu(_ day: DaySummary) -> some View {
+        let from = DayKeyFormatter.string(from: day.day)
+        let today = calendar.startOfDay(for: .now)
+        let targets: [String] = (0..<7)
+            .compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+            .map { DayKeyFormatter.string(from: $0) }
+            .filter { $0 != from }
+        return Menu("Move a Task", systemImage: "arrow.right") {
+            ForEach(day.entries) { entry in
+                Menu(entry.title, systemImage: entry.symbol) {
+                    ForEach(targets, id: \.self) { target in
+                        Button(TaskQuickActions.dayName(target)) {
+                            guard let task = allTasks.first(where: { $0.id == entry.taskID }) else { return }
+                            TaskQuickActions.move(task, from: from, toDay: target, in: modelContext)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// As many of the day's tasks as fit in two lines, and how many more there are.
