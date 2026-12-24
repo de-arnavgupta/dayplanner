@@ -85,12 +85,7 @@ struct ShowTodayScheduleIntent: AppIntent {
     }
 
     private static func formatClock(minute: Int) -> String {
-        let clamped = max(0, min(1439, minute))
-        var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-        comps.hour = clamped / 60
-        comps.minute = clamped % 60
-        let date = Calendar.current.date(from: comps) ?? Date()
-        return date.formatted(date: .omitted, time: .shortened)
+        ClockTime.text(minuteOfDay: minute)
     }
 }
 

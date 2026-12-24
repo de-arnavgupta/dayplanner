@@ -186,8 +186,15 @@ final class TaskSubtask {
 
     nonisolated static func displayTitle(_ title: String, startMinuteOfDay: Int?) -> String {
         guard let startMinuteOfDay else { return title }
-        let prefix = "\(DayKeyFormatter.formatTime(minuteOfDay: startMinuteOfDay)) · "
-        return title.hasPrefix(prefix) ? String(title.dropFirst(prefix.count)) : title
+        // The time as written now, and as it was written when those titles were made ("7:30").
+        let times = [
+            DayKeyFormatter.formatTime(minuteOfDay: startMinuteOfDay),
+            ClockTime.date(startMinuteOfDay).formatted(date: .omitted, time: .shortened)
+        ]
+        for prefix in times.map({ "\($0) · " }) where title.hasPrefix(prefix) {
+            return String(title.dropFirst(prefix.count))
+        }
+        return title
     }
 }
 
@@ -468,14 +475,7 @@ nonisolated enum DayKeyFormatter {
     }
 
     static func formatTime(minuteOfDay: Int, calendar: Calendar = .current) -> String {
-        let clamped = max(0, min(1439, minuteOfDay))
-        let hour = clamped / 60
-        let minute = clamped % 60
-        var comps = calendar.dateComponents([.year, .month, .day], from: Date())
-        comps.hour = hour
-        comps.minute = minute
-        let date = calendar.date(from: comps) ?? Date()
-        return date.formatted(date: .omitted, time: .shortened)
+        ClockTime.text(minuteOfDay: minuteOfDay)
     }
 
     /// "8:00–9:00 (1h)": when a task runs and for how long.

@@ -1547,6 +1547,10 @@ func timesFollowLocaleClock() {
     let uses12Hour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == true
     #expect(text.contains("11") == uses12Hour, "\(text)")
     #expect(text.contains("23") == !uses12Hour, "\(text)")
+    // The same as the phone's own time pickers, leading zero included, in the app and its widgets.
+    let phone = DateFormatter.localizedString(from: ClockTime.date(450), dateStyle: .none, timeStyle: .short)
+    #expect(DayKeyFormatter.formatTime(minuteOfDay: 450) == phone)
+    #expect(WidgetTheme.formatTime(minute: 450) == phone)
 }
 
 @Test("Every task has a category from its title, and its colour is always the category's")
@@ -1589,6 +1593,9 @@ func nestingRules() {
 func subtaskDisplayTitleDropsLegacyTime() {
     let time = DayKeyFormatter.formatTime(minuteOfDay: 360)
     #expect(TaskSubtask.displayTitle("\(time) · walk", startMinuteOfDay: 360) == "walk")
+    // Those made before times were written as the phone writes them.
+    let old = ClockTime.date(360).formatted(date: .omitted, time: .shortened)
+    #expect(TaskSubtask.displayTitle("\(old) · walk", startMinuteOfDay: 360) == "walk")
     #expect(TaskSubtask.displayTitle("walk", startMinuteOfDay: 360) == "walk")
     #expect(TaskSubtask.displayTitle("\(time) · walk", startMinuteOfDay: nil) == "\(time) · walk")
 }
