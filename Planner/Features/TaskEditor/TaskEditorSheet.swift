@@ -111,6 +111,9 @@ struct TaskEditorSheet: View {
     @State private var keptWords: [ParsedTaskDetails.Kind: String] = [:]
     /// The day the repeat was last set against, to move with the task when its day changes.
     @State private var repeatAnchor: Date?
+    /// The lines of a list pasted as the name, while asking if each is a task.
+    @State private var pastedLines: [String] = []
+    @State private var askingAboutLines = false
     /// Where the controls stood before the title's words moved them, to go back to.
     @State private var beforeParse: ScheduleSnapshot?
     /// The time was set by hand, so a new day keeps it rather than finding the next free time.
@@ -244,9 +247,15 @@ struct TaskEditorSheet: View {
                         .focused($focusedField, equals: .title)
                         .onSubmit(goToWhen)
                         // Return goes on to When rather than starting a new line.
-                        .onChange(of: title) { _, newValue in
+                        .onChange(of: title) { oldValue, newValue in
                             // Only while What is the screen in front; it stays alive under the others.
                             guard isNew, path.isEmpty, newValue.contains("\n") else { return }
+                            if let lines = Self.pastedLines(from: oldValue, to: newValue) {
+                                title = lines.joined(separator: " ")
+                                pastedLines = lines
+                                askingAboutLines = true
+                                return
+                            }
                             title = newValue.replacingOccurrences(of: "\n", with: "")
                             goToWhen()
                         }
@@ -286,6 +295,15 @@ struct TaskEditorSheet: View {
             .padding(.bottom, 8)
         }
         .animation(reduceMotion ? nil : PlannerMotion.quick, value: appliedParse)
+        .alert("Add \(pastedLines.count) Tasks?", isPresented: $askingAboutLines) {
+            Button("Add \(pastedLines.count) Tasks") {
+                InboxActions.capture(lines: pastedLines, in: modelContext)
+                dismiss()
+            }
+            Button("Keep as One", role: .cancel) {}
+        } message: {
+            Text("You pasted a list. Each line can be a task of its own, in the Inbox unless it names a day or a time.")
+        }
         .navigationTitle("New Task")
         // Add works from here too, so where the task will go is said before it is added.
         .plannerSubtitle(whenWords)
@@ -383,6 +401,16 @@ struct TaskEditorSheet: View {
         if let length = parsed.durationMinutes { tags.append(("hourglass", DayKeyFormatter.formatDuration(minutes: length))) }
         if let place = parsed.place { tags.append(("mappin.and.ellipse", place)) }
         return tags
+    }
+
+    /// The lines of a list pasted into the name, or nil when the new line is only Return, which adds
+    /// nothing but itself.
+    static func pastedLines(from old: String, to new: String) -> [String]? {
+        let lines = new.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard lines.count > 1, new.replacingOccurrences(of: "\n", with: "") != old else { return nil }
+        return lines
     }
 
     private var titleIsEmpty: Bool {

@@ -2545,3 +2545,13 @@ func pastingADayCanBeUndone() throws {
     UndoCenter.shared.undo(in: context)
     #expect(try context.fetch(FetchDescriptor<PlannerTask>()).count == 2)
 }
+
+@MainActor
+@Test("A list pasted as the name is told apart from Return")
+func pastedListIsNotReturn() {
+    #expect(TaskEditorSheet.pastedLines(from: "", to: "Milk\nEggs\nBread") == ["Milk", "Eggs", "Bread"])
+    // Over a longer name, too.
+    #expect(TaskEditorSheet.pastedLines(from: "Haircut 0:30 Sam", to: "Milk\nEggs\nBread")?.count == 3)
+    #expect(TaskEditorSheet.pastedLines(from: "Gym", to: "Gym\n") == nil)
+    #expect(TaskEditorSheet.pastedLines(from: "Buy milk", to: "Buy\n milk") == nil)
+}
