@@ -102,6 +102,10 @@ struct DayDial<Center: View>: View {
     /// Told when a glided pill is carried out past the circle, and of every move after that. Without
     /// it, a pill stays on the dial however far the finger goes.
     var onCarry: ((DayDialCarry) -> Void)?
+    /// Places the pill could go, outlined with dashes behind the pills: the suggested times in Plan.
+    var ghosts: [DayDialArrival]
+    /// A pill settles on the nearest this many minutes when it is let go.
+    var snapMinutes: Double
     /// The minute of the day it is now, on today only: a hand points at it from the middle.
     var now: Double?
     /// The face it is drawn with: the one chosen in Settings, unless it is given one.
@@ -121,6 +125,8 @@ struct DayDial<Center: View>: View {
         onHold: ((Bool) -> Void)? = nil,
         arriving: DayDialArrival? = nil,
         onCarry: ((DayDialCarry) -> Void)? = nil,
+        ghosts: [DayDialArrival] = [],
+        snapMinutes: Double = 5,
         now: Double? = nil,
         face: DialFace? = nil,
         @ViewBuilder center: @escaping (DayDialMove?) -> Center
@@ -135,6 +141,8 @@ struct DayDial<Center: View>: View {
         self.onHold = onHold
         self.arriving = arriving
         self.onCarry = onCarry
+        self.ghosts = ghosts
+        self.snapMinutes = snapMinutes
         self.now = now
         self.faceOverride = face
         self.center = center
@@ -175,8 +183,6 @@ struct DayDial<Center: View>: View {
     /// Color meets gray in a running pill over a soft band, as it did on the old timeline: at
     /// most this many degrees to each side of now, and at most 18% of the pill.
     private static var featherDegrees: Double { 13 }
-    /// A pill settles on the nearest five minutes when it is let go.
-    private static var snapMinutes: Double { 5 }
 
     // The 12-hour face: two rings, each with a lane beside it on the side away from the other,
     // and the hours inside the inner ring.
@@ -233,6 +239,10 @@ struct DayDial<Center: View>: View {
                             .stroke(arriving.color, style: StrokeStyle(lineWidth: 8 * scale, lineCap: .round))
                     }
                     .transition(.opacity)
+                }
+
+                ForEach(ghosts, id: \.startMinute) { ghost in
+                    outline(ghost, on: dayScale)
                 }
 
                 ForEach(pieces) { piece in
@@ -531,13 +541,18 @@ struct DayDial<Center: View>: View {
             let space = min((piece.to - piece.from) * 0.15, Double(gap / 2 / piece.radius) * 180 / .pi)
             return DayDialArc(from: piece.from + space, to: piece.to - space, radius: piece.radius * scale)
         }
-        let cap = Double((piece.half + gap) / piece.radius) * 180 / .pi
-        let middle = (piece.from + piece.to) / 2
-        let from = min(middle, piece.from + cap)
-        let to = max(middle, piece.to - cap)
+        return capped(from: piece.from, to: piece.to, radius: piece.radius, half: piece.half)
+    }
+
+    /// The middle line of a round-ended pill over a stretch, shortened by its ends.
+    private func capped(from start: Double, to end: Double, radius: CGFloat, half: CGFloat) -> DayDialArc {
+        let cap = Double((half + gap) / radius) * 180 / .pi
+        let middle = (start + end) / 2
+        let from = min(middle, start + cap)
+        let to = max(middle, end - cap)
         // Never quite a point: a line of no length at all is not always drawn, round ends or not.
-        let least = Double(0.6 / max(piece.radius * scale, 1)) * 180 / .pi
-        return DayDialArc(from: from, to: max(to, from + least), radius: piece.radius * scale)
+        let least = Double(0.6 / max(radius * scale, 1)) * 180 / .pi
+        return DayDialArc(from: from, to: max(to, from + least), radius: radius * scale)
     }
 
     /// The line of the day: fainter through the night, and cleared a little way round each pill
@@ -644,6 +659,21 @@ struct DayDial<Center: View>: View {
         .shadow(color: .black.opacity(piece.isHeld ? 0.3 : 0), radius: 7 * scale, y: 3 * scale)
     }
 
+    /// A pill's outline in dashes, on the line, at a time it could go.
+    private func outline(_ ghost: DayDialArrival, on dayScale: DayDialScale) -> some View {
+        let start = Double(ghost.startMinute)
+        return ForEach(stretches(from: start, to: start + Double(max(1, ghost.length)), on: dayScale), id: \.ring) { stretch in
+            let radius = lineRadius(ring: stretch.ring)
+            let half = half(lane: DayDialLayout.line, moving: false)
+            let shape = DayDialOutline(
+                arc: capped(from: stretch.from, to: stretch.to, radius: radius, half: half),
+                width: half * 2 * scale
+            )
+            shape.fill(PlannerTheme.paperCanvas)
+            shape.stroke(ghost.color, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+        }
+    }
+
     /// Shows a running pill's color from its start as far as now, fading out over a soft band
     /// round now instead of stopping at an edge.
     private func elapsed(_ piece: Piece, fraction: Double) -> some View {
@@ -731,7 +761,7 @@ struct DayDial<Center: View>: View {
         guard glide.travelled >= Self.leastTravelDegrees else { return glide.original }
         let latest = max(0, Self.minutesInDay - glide.length)
         let start = glide.scale.minute(at: glide.center) - glide.length / 2
-        let settled = (start / Self.snapMinutes).rounded() * Self.snapMinutes
+        let settled = (start / snapMinutes).rounded() * snapMinutes
         return Int(max(0, min(latest, settled)))
     }
 
@@ -896,6 +926,16 @@ private struct DayDialPlace: GeometryEffect {
     func effectValue(size: CGSize) -> ProjectionTransform {
         let angle = degrees / 180 * .pi
         return ProjectionTransform(CGAffineTransform(translationX: radius * sin(angle), y: -radius * cos(angle)))
+    }
+}
+
+/// The edge of a pill, for drawing only its outline.
+private struct DayDialOutline: Shape {
+    let arc: DayDialArc
+    let width: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        arc.path(in: rect).strokedPath(StrokeStyle(lineWidth: width, lineCap: .round))
     }
 }
 
