@@ -40,6 +40,20 @@ struct GlideTip: Tip {
     }
 }
 
+/// What gray and color mean on the circle. Nothing is done about it, so it goes by itself after a
+/// few showings.
+struct ColorTip: Tip {
+    var title: Text { Text("Gray, then color") }
+    var message: Text? { Text("On the circle a task is gray until its time comes. In the list it always has its color.") }
+    var image: Image? { Image(systemName: "circle.lefthalf.filled") }
+    var rules: [Rule] {
+        #Rule(MoveTips.$isNewcomer) { $0 == true }
+        #Rule(MoveTips.$hasTaskAhead) { $0 == true }
+        #Rule(MoveTips.$returns) { $0 >= 1 }
+    }
+    var options: [any TipOption] { MaxDisplayCount(3) }
+}
+
 struct CarryTip: Tip {
     var title: Text { Text("Move a task to another day") }
     var message: Text? { Text("Hold a task on the circle, glide it out past the edge, and let go on a day above.") }

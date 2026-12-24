@@ -82,6 +82,8 @@ struct RootShellView: View {
     @State private var pendingSingleDeleteTask: PlannerTask?
     @State private var showMonthCalendarSheet = false
     @State private var showSettings = false
+    /// Calendar was asked for from an empty day, and refused.
+    @State private var calendarWasDenied = false
     /// Where the Now bar's + is on screen.
     @State private var plusFrame = CGRect.zero
     /// The present minute, so the Now bar comes and goes as tasks start and end.
@@ -750,10 +752,13 @@ struct RootShellView: View {
                             onAddTask: {
                                 editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
                             },
+                            onConnectCalendar: connectCalendar,
                             onChromeChange: { chrome in setChrome(chrome) },
                             scrollToTop: dayScrollToTop
                         )
                     }
+                    // The pages' own scroll view reaches under the bar too.
+                    .withoutTopScrollEdge()
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
 
                 default:
@@ -800,6 +805,16 @@ struct RootShellView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarTitleMenu { dateMenu }
         .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
+        // Always drawn: scrolled back up a little, the list runs on under the bar.
+        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+        .alert("Calendar Access Is Off", isPresented: $calendarWasDenied) {
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Turn it on in Settings to see your events here.")
+        }
         .toolbar { timelineToolbar(accent: accent) }
         // Away while the day is scrolled down, for the most room; back as it is scrolled up.
         .toolbarVisibility(dayBarHidden ? .hidden : .visible, for: .navigationBar)
@@ -1003,6 +1018,20 @@ struct RootShellView: View {
         }
     }
 
+
+    /// Calendar, from the invitation on an empty day: the same switch as in Settings.
+    private func connectCalendar() {
+        Task {
+            // A rehearsal never asks: the answer would stick to the real app.
+            let allowed = EventKitImporter.readsCalendar ? await EventKitImporter.shared.requestCalendarAccess() : true
+            preferences.importCalendarsEnabled = allowed
+            if allowed {
+                await refreshExternalAndNotifications()
+            } else {
+                calendarWasDenied = true
+            }
+        }
+    }
 
     private func createTaskFromPlus() {
         guard !fabDragStarted, !dragCoordinator.isDragging else { return }

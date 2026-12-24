@@ -107,6 +107,17 @@ extension View {
         modifier(NativeSecondaryButtonModifier())
     }
 
+    /// iOS 26 lightens the list under the bar and draws a line there, which made the bar another
+    /// shade than the page. The bar has the page's own paper already.
+    @ViewBuilder
+    func withoutTopScrollEdge() -> some View {
+        if #available(iOS 26.0, *) {
+            scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            self
+        }
+    }
+
     /// Buttons at the foot of a sheet (a stage's Next, a task's quick moves). On iOS 26 they sit in
     /// the system's own bar, which fades what scrolls beneath it; before that, on the sheet's
     /// paper, so words passing under them at large text sizes never show through.
