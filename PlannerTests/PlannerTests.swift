@@ -2490,6 +2490,16 @@ func typedTitlesAreReadRightOrLeftAlone() {
     #expect(read("Gym this Friday")?.cleanedTitle == "Gym")
 }
 
+@Test("Words kept in the name stay kept while the rest of it changes")
+func keptWordsStayKept() {
+    let kept = TaskTitleParser.parse("Haircut 7am")?.matchedText ?? [:]
+    #expect(TaskTitleParser.parse("Haircut 7am", keeping: kept) == nil)
+    #expect(TaskTitleParser.parse("Haircut 7am Sam", keeping: kept) == nil)
+    let later = TaskTitleParser.parse("Haircut 7am tomorrow", keeping: kept)
+    #expect(later?.cleanedTitle == "Haircut 7am" && later?.dayOffset == 1 && later?.startMinute == nil)
+    #expect(TaskTitleParser.parse("Haircut 8am", keeping: kept)?.startMinute == 8 * 60)
+}
+
 @MainActor
 @Test("A task typed in the Inbox takes its length and alerts from Settings, and keeps its place")
 func inboxTasksFollowSettings() {

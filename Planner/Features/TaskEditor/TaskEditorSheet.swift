@@ -106,8 +106,9 @@ struct TaskEditorSheet: View {
 
     /// What was read from a new task's title and is shown in the controls now.
     @State private var appliedParse: ParsedTaskDetails?
-    /// The reading the person kept in the title instead. A different one (after more typing) applies again.
-    @State private var dismissedParse: ParsedTaskDetails?
+    /// The words the person kept in the title instead, by what was read from them. They stay kept
+    /// while the rest of the name changes; different words are read again.
+    @State private var keptWords: [ParsedTaskDetails.Kind: String] = [:]
     /// Where the controls stood before the title's words moved them, to go back to.
     @State private var beforeParse: ScheduleSnapshot?
     /// The time was set by hand, so a new day keeps it rather than finding the next free time.
@@ -196,7 +197,7 @@ struct TaskEditorSheet: View {
                 takingWordsOut = false
                 return
             }
-            let parsed = isNew ? TaskTitleParser.parse(newValue, readsPlace: true) : nil
+            let parsed = isNew ? TaskTitleParser.parse(newValue, keeping: keptWords, readsPlace: true) : nil
             // The icon and kind are guessed from the words that stay in the title.
             let words = parsed?.cleanedTitle ?? newValue
             if !userManuallyPickedIcon && isNew {
@@ -393,7 +394,6 @@ struct TaskEditorSheet: View {
         }
         appliedParse = nil
         beforeParse = nil
-        dismissedParse = nil
         path = [.when]
     }
 
@@ -606,7 +606,7 @@ struct TaskEditorSheet: View {
     /// reading changes.
     private func followTypedWords(_ parsed: ParsedTaskDetails?) {
         guard isNew else { return }
-        let live: ParsedTaskDetails? = if let parsed, parsed.hasAnyMatch, parsed != dismissedParse { parsed } else { nil }
+        let live: ParsedTaskDetails? = if let parsed, parsed.hasAnyMatch { parsed } else { nil }
         guard live != appliedParse else { return }
         let before = beforeParse ?? currentSchedule
         let previous = appliedParse
@@ -657,7 +657,7 @@ struct TaskEditorSheet: View {
     /// The words stay in the title and the controls go back to where they were.
     private func keepWordsInTitle() {
         AudioHapticEngine.shared.playSelectionTick()
-        dismissedParse = TaskTitleParser.parse(title, readsPlace: true)
+        keptWords = TaskTitleParser.parse(title, readsPlace: true)?.matchedText ?? [:]
         followTypedWords(nil)
     }
 
