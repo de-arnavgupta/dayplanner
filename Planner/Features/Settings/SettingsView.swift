@@ -46,6 +46,7 @@ struct SettingsView: View {
                 lookSection
                 feelSection
                 newTasksSection
+                timingSection
                 alertsSection
                 calendarsSection
                 energySection
@@ -170,6 +171,22 @@ struct SettingsView: View {
             Text("New Tasks").settingsNote()
         } footer: {
             Text("A task you add starts with these, unless you say otherwise. Each task can still be changed.")
+                .settingsNote()
+        }
+    }
+
+    /// What the method that suggests a task's time has learned, to read and to remove.
+    private var timingSection: some View {
+        Section {
+            NavigationLink {
+                TimingSettingsView()
+            } label: {
+                LabeledContent("What Was Learned", value: TaskTimingWords.learnedCount(TaskTimingStore.shared.memory.learned))
+            }
+        } header: {
+            Text("Suggested Times").settingsNote()
+        } footer: {
+            Text("Plan in the Inbox suggests a time for a task. It learns from what you say a task takes and from the times you choose.")
                 .settingsNote()
         }
     }
