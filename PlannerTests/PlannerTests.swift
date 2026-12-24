@@ -710,6 +710,19 @@ struct PlannerDomainTests {
         #expect(WeekCirclesView.weekTotal([day(5, 3), day(4, 1)]) == "9 tasks this week, 4 done")
     }
 
+    @Test("A week day's start is its earliest timed task, and all-day ones have none")
+    func weekDayStart() {
+        func day(_ minutes: [Int?]) -> WeekCirclesView.DaySummary {
+            .init(day: .now, entries: minutes.map {
+                .init(id: UUID(), title: "Task", symbol: "checklist", colorToken: "blue", isDone: false, startMinute: $0)
+            })
+        }
+        let nine = DayKeyFormatter.formatTime(minuteOfDay: 540)
+        #expect(WeekCirclesView.startText(day([nil, 720, 540])) == "From \(nine)")
+        #expect(WeekCirclesView.startText(day([540])) == "At \(nine)")
+        #expect(WeekCirclesView.startText(day([nil])) == "All day")
+    }
+
     @Test("A calendar event on the circle is drawn like a task: done when ticked, missed if its time passed unticked")
     func calendarEventPillState() {
         func block(external: Bool) -> TimelineRenderBlock {
