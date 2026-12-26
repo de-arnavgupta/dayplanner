@@ -226,16 +226,9 @@ final class TaskPlan: Identifiable {
         answer.rated.first { $0.maySuggest && $0.daysAway == daysAway && $0.start == minute }.map(option)
     }
 
-    /// A rated time as an option, with what is to be said of it.
+    /// A rated time as an option, with what is to be said of it. What is said speaks of the day it
+    /// is on, so it is compared with that day's times.
     private func option(_ time: TaskTiming.Candidate) -> TaskTiming.Option {
-        var time = time
-        if time.strainedBy != nil, let day = answer.day(time.daysAway),
-           let load = TaskTiming.dayLoads(for: answer.days, dayBefore: answer.dayBefore)[time.daysAway] {
-            time.cause = TaskTiming.cause(of: time, task: answer.facts, on: day, load: load, person: answer.person)
-        }
-        let isFirst = answer.first?.isSameTime(as: time) == true
-        return TaskTiming.Option(
-            label: isFirst ? .nextFreeTime : .otherDay, time: time, reason: TaskTiming.reason(for: time, first: answer.first)
-        )
+        answer.option(for: time, among: answer.rated.filter { $0.maySuggest && $0.daysAway == time.daysAway })
     }
 }

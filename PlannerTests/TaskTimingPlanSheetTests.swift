@@ -160,11 +160,36 @@ struct TaskTimingPlanSheetTests {
     func chosenDay() throws {
         let gym = PlannerTask(title: "Gym", durationMinutes: 45)
         let answer = answer(for: gym, among: cricketDay + [gym], chosenDay: today, now: 1020, store: saidSo())
+        // Of the times today the one with most rest behind it comes first, and it is still
+        // after a lot by this person's own days, so it says so.
         let first = try #require(answer.options.first)
-        #expect(words(first, answer) == ["Today, \(clock(1020))", "Next free time", "Free until Bedtime", "After 3 hours of Cricket"])
+        #expect(words(first, answer) == ["Today, \(clock(1335))", "Suggested", "Free until Bedtime", "After 3 hours of Cricket"])
+        let next = try #require(answer.options.dropFirst().first)
+        #expect(words(next, answer) == ["Today, \(clock(1020))", "Next free time", "Free until Bedtime", "After 3 hours of Cricket"])
         let other = try #require(answer.options.last)
         #expect(TaskTimingWords.label(other.label) == "Another day")
         #expect(other.time.daysAway == 1)
+    }
+
+    @Test("Any time the sheet lets the person look at is said the way the engine says its own")
+    func anyTimeAsARow() throws {
+        let gym = PlannerTask(title: "Gym", durationMinutes: 45)
+        let answer = answer(for: gym, among: cricketDay + [gym], now: 1020, store: saidSo())
+        // The engine's own options come out the same when made from the rated times.
+        for option in answer.options {
+            let plain = try #require(answer.rated.first { $0.isSameTime(as: option.time) })
+            let made = answer.option(for: plain, among: answer.rated)
+            #expect(made.time.cause == option.time.cause)
+            #expect(made.reason == option.reason)
+        }
+        // A time it did not list, among today's times: 19:00, two hours after Cricket.
+        let today = answer.rated.filter { $0.daysAway == 0 }
+        let seven = try #require(today.first { $0.start == 1140 })
+        #expect(seven.cause == nil)
+        let row = answer.option(for: seven, among: today)
+        #expect(row.time.cause?.title == "Cricket")
+        #expect(row.time.cause?.endedBefore == 120)
+        #expect(TaskTimingWords.reason(for: row, in: answer)?.contains("Cricket") == true)
     }
 
     // MARK: What the person says

@@ -51,7 +51,11 @@ nonisolated enum TaskTiming {
         static let heavyDayFrom = 0.75
         static let heavyDayTo = 0.95
 
-        /// Strain under this counts for nothing. At 1 it counts fully.
+        /// What is spent and not yet back counts against a task only above this share of the
+        /// person's high.
+        static let spentFloor = 0.25
+        /// For what a task leaves for the entries after it: strain under this counts for nothing.
+        /// At 1 it counts fully.
         static let strainStarts = 0.5
         /// A value at or under this, on strong evidence, is said as a caution.
         static let cautionValue = -0.5
@@ -246,6 +250,11 @@ nonisolated enum TaskTiming {
         /// The carried level that is a lot for them, for each kind, and for effort as one number.
         var high: [Double] = Number.fadingHours.map { TaskTiming.startingHigh(fadingHours: $0) }
         var highOne = TaskTiming.startingHigh(fadingHours: Number.fadingHoursOne)
+        /// What is a lot for them of what is spent and not yet back, for each kind and as one
+        /// number: one amount for each entry that has ended. The stand-in is the same hours of
+        /// heavy effort.
+        var spentHigh = [Double](repeating: Number.startingHighHours, count: 3)
+        var spentHighOne = Number.startingHighHours
         /// The highs are from their own days and not the stand-in.
         var highIsOwn = false
         /// For each kind, where a day's load gets heavy in their own spread. Nil until there are days to go on.
@@ -271,7 +280,8 @@ nonisolated enum TaskTiming {
     nonisolated enum Rating: String, CaseIterable, Sendable {
         /// The shape of the day. These settle ties and never start a suggestion or a caution.
         case sooner, keepsLongStretch, noSliver
-        /// The effort the task needs is still heavily carried then.
+        /// The person is still tired then for what the task needs: what earlier entries took is
+        /// not back yet.
         case strain
         /// Placing it here strains something fixed that follows.
         case forward
@@ -350,6 +360,11 @@ nonisolated enum TaskTiming {
         var carried: [Double] = [0, 0, 0]
         /// The same for effort as one number.
         var carriedOne = 0.0
+        /// What is spent and not yet back at its start, of each kind, against the person's high:
+        /// one amount for each entry that has ended, faded since. The tiredness rating goes by this.
+        var spent: [Double] = [0, 0, 0]
+        /// The same for effort as one number.
+        var spentOne = 0.0
         /// Hours after the earliest time that could hold the task.
         var waitHours = 0.0
         /// Which carried kind counts most against which kind of the task, where any does.
@@ -601,6 +616,40 @@ nonisolated enum TaskTiming {
             }
         }
         return strongest.map { .favours($0.rating) }
+    }
+
+    /// A rated time as a finished option: what built its tiredness is worked out and what is
+    /// said of it is settled, exactly as for the options `suggest` returns. For a screen that
+    /// lets the person look at times `suggest` did not list.
+    ///
+    /// - Parameters:
+    ///   - time: One of the `rated` times of a suggestion.
+    ///   - set: The times it was chosen among: one day's, or the week's.
+    ///   - days: The days the suggestion looked at, and `dayBefore` the day before the first.
+    ///   - first: The suggestion's next free time.
+    /// - Returns: The option. Its label is `.nextFreeTime` for the next free time, `.suggested`
+    ///   for the best of `set`, and `.otherDay` for any other.
+    static func option(
+        for time: Candidate, among set: [Candidate], task: TaskFacts, days: [Day], dayBefore: Day? = nil,
+        first: Candidate?, person: Person
+    ) -> Option {
+        var time = time
+        if time.strainedBy != nil, let day = days.first(where: { $0.daysAway == time.daysAway }) {
+            // Only the days up to its own bear on what is carried into it.
+            let through = days.filter { $0.daysAway <= time.daysAway }
+            if let load = dayLoads(for: through, dayBefore: dayBefore)[time.daysAway] {
+                time.cause = cause(of: time, task: task, on: day, load: load, person: person)
+            }
+        }
+        let label: Label
+        if first?.isSameTime(as: time) == true {
+            label = .nextFreeTime
+        } else if best(of: set.filter(\.maySuggest))?.isSameTime(as: time) == true {
+            label = .suggested
+        } else {
+            label = .otherDay
+        }
+        return Option(label: label, time: time, reason: reason(for: time, first: first))
     }
 
     // MARK: Asking about a task
