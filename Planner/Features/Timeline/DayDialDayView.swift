@@ -727,16 +727,18 @@ struct DayDialDayView: View {
                         Text(
                             block.isBookendAnchor
                                 ? DayKeyFormatter.formatTime(minuteOfDay: block.startMinute % 1440)
-                                // Late: "Not done" takes the room the length had, which the times already say.
-                                : late != nil
-                                ? "\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute % 1440))–\(DayKeyFormatter.formatTime(minuteOfDay: (block.startMinute + block.durationMinutes) % 1440))"
-                                : DayKeyFormatter.formatTimeRange(startMinute: block.startMinute, durationMinutes: block.durationMinutes)
+                                // The two times alone: the length in brackets is the gap between them,
+                                // and with it a busy row ran to two lines. The Inbox, with no times, keeps it.
+                                : "\(DayKeyFormatter.formatTime(minuteOfDay: block.startMinute % 1440))–\(DayKeyFormatter.formatTime(minuteOfDay: (block.startMinute + block.durationMinutes) % 1440))"
                         )
                         .monospacedDigit()
                         // Shares its time: said in a word after the time it is about, in orange as
                         // a caution, like "Not done"; no row of its own. Touch and hold says with what.
-                        if let sharesWith {
-                            Text("· Overlaps")
+                        // Said once per run, on its first row, with how many share the time: on a
+                        // busy day a word on every row turned the list orange and meant nothing.
+                        // The others still name the run in their touch-and-hold menu.
+                        if let sharesWith, let overlap, overlap.group.first?.id == block.id {
+                            Text("· \(overlap.group.count) overlap")
                                 .fontWeight(.semibold)
                                 .foregroundStyle(Color(uiColor: .systemOrange))
                                 .accessibilityLabel("Overlaps \(sharesWith)")
