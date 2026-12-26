@@ -1574,6 +1574,10 @@ func timesFollowLocaleClock() {
     let uses12Hour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == true
     #expect(text.contains("11") == uses12Hour, "\(text)")
     #expect(text.contains("23") == !uses12Hour, "\(text)")
+    // The same as the phone's own time pickers, leading zero included, in the app and its widgets.
+    let phone = DateFormatter.localizedString(from: ClockTime.date(450), dateStyle: .none, timeStyle: .short)
+    #expect(DayKeyFormatter.formatTime(minuteOfDay: 450) == phone)
+    #expect(WidgetTheme.formatTime(minute: 450) == phone)
 }
 
 @Test("Every task has a category from its title, and its colour is always the category's")
@@ -1616,6 +1620,9 @@ func nestingRules() {
 func subtaskDisplayTitleDropsLegacyTime() {
     let time = DayKeyFormatter.formatTime(minuteOfDay: 360)
     #expect(TaskSubtask.displayTitle("\(time) · walk", startMinuteOfDay: 360) == "walk")
+    // Those made before times were written as the phone writes them.
+    let old = ClockTime.date(360).formatted(date: .omitted, time: .shortened)
+    #expect(TaskSubtask.displayTitle("\(old) · walk", startMinuteOfDay: 360) == "walk")
     #expect(TaskSubtask.displayTitle("walk", startMinuteOfDay: 360) == "walk")
     #expect(TaskSubtask.displayTitle("\(time) · walk", startMinuteOfDay: nil) == "\(time) · walk")
 }
@@ -2179,6 +2186,18 @@ func lineUpMovesCalendarEvents() throws {
     let walk = DayDialPill.degrees(of: "walk", among: pills)
     #expect(walk.from < walk.middle && walk.middle < walk.to)
     #expect(abs(DayDialPill.minute(atDegrees: walk.middle, among: pills) - 870) < 1)
+}
+
+@Test("At first launch the guide's circle is the person's own day: their Wake Up and Bedtime, and what is already on it")
+@MainActor func guideDrawsTheOwnDay() {
+    let event = OnboardingDayPreview.Item(id: "call", title: "Team call", symbol: "phone.fill", colorToken: "sky", start: 1430, length: 60, isEvent: true)
+    let pills = GuideOwnDay(wakeMinute: 390, sleepMinute: 1380, items: [event]).pills(.light)
+    #expect(pills.map(\.id) == ["wake", "bed", "call"])
+    #expect(pills[0].startMinute == 390)
+    #expect(pills[1].startMinute == DayWindow.windDownStartMinute(wake: 390, sleep: 1380))
+    // An event running past midnight stops at the end of the circle.
+    #expect(pills[2].endMinute == 1440)
+    #expect(GuideDirector(ownDay: nil).keepsAddedTask == false)
 }
 
 @Test("The task sheet says its alerts in words and finds each web link in the notes once")

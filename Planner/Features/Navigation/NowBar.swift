@@ -28,6 +28,8 @@ struct NowBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Just after the Undo line leaves, a tap meant for Undo must not open Focus in its place.
     @State private var quietUntil = Date.distantPast
+    /// A finger sliding along the bar: a swipe meant for the page beneath, not a tap.
+    @GestureState private var isSliding = false
     private var preferences: AppPreferences { .shared }
 
     var body: some View {
@@ -56,6 +58,13 @@ struct NowBar: View {
         .railTextSize()
         .animation(reduceMotion ? nil : PlannerMotion.quick, value: dragCoordinator.isDragging)
         .animation(reduceMotion ? nil : PlannerMotion.quick, value: UndoCenter.shared.entry?.id)
+        // A button counts a finger that slid along it and lifted as a tap; the bar does not.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 10)
+                .updating($isSliding) { _, sliding, _ in sliding = true }
+                .onChanged { _ in quietUntil = Date().addingTimeInterval(0.5) }
+                .onEnded { _ in quietUntil = Date().addingTimeInterval(0.3) }
+        )
         .onChange(of: UndoCenter.shared.entry?.id) { old, new in
             if old != nil, new == nil { quietUntil = Date().addingTimeInterval(0.8) }
         }
@@ -85,7 +94,7 @@ struct NowBar: View {
                 detail: Self.timeLeft(first.endMinute - minute)
             )
             let button = Button {
-                guard Date() >= quietUntil else { return }
+                guard !isSliding, Date() >= quietUntil else { return }
                 onFocus(task)
             } label: { label }
                 .buttonStyle(.plain)
@@ -130,7 +139,7 @@ struct NowBar: View {
         let time = FocusTimerView.formatted(remaining, hideSeconds: false)
         let detail = state == "Focusing" ? time : session.isTimeUp(at: now) ? state : "\(state) · \(time)"
         return Button {
-            guard Date() >= quietUntil else { return }
+            guard !isSliding, Date() >= quietUntil else { return }
             onFocus(task)
         } label: {
             line(

@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import TipKit
 
 /// A day: the day dial, and beneath it the day's tasks as a plain system list.
 ///
@@ -26,6 +27,10 @@ struct DayDialDayView: View {
     var onOpenEnergy: (() -> Void)? = nil
     /// Opens a new task on this day, from the invitation on a day with nothing planned.
     var onAddTask: (() -> Void)? = nil
+    /// Copies today's events in from Calendar, offered on that same invitation while it is not on.
+    var onConnectCalendar: (() -> Void)? = nil
+    /// Calendar was just turned on from that invitation, and has been read.
+    var calendarJustConnected = false
     /// Told how much of the top the bars may have as the list is scrolled (see ScrollChrome).
     var onChromeChange: ((ScrollChrome) -> Void)? = nil
     /// Raised to bring the list back to its top, where the dial is.
@@ -56,6 +61,15 @@ struct DayDialDayView: View {
     @State private var topRoom: CGFloat = 0
     /// The room last measured, applied to `topRoom` once it has settled.
     @State private var measuredRoom: CGFloat = 0
+
+    /// The app's moves, one tip at a time, whichever is of use now.
+    @State private var moveTips = TipGroup(.firstAvailable) {
+        TickTip()
+        GlideTip()
+        ColorTip()
+        CarryTip()
+        DragPlusTip()
+    }
 
     private var preferences: AppPreferences { .shared }
     /// The row at the very top of the list.
@@ -129,6 +143,7 @@ struct DayDialDayView: View {
             .sorted { $0.allDayOrder < $1.allDayOrder }
         let blocks = TimelineLayoutEngine.dayBlocks(from: allTasks, on: date, calendar: calendar)
             .sorted { ($0.startMinute, $0.durationMinutes) < ($1.startMinute, $1.durationMinutes) }
+        let keepsAllDayRow = !allDayTasks.isEmpty || blocks.contains { !$0.isBookendAnchor }
         let tasksByID = Dictionary(allTasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let window = SpatialDragCoordinator.dayWindow(
             in: TimelineLayoutEngine.buildSlots(blocks: blocks, includeGaps: false),
@@ -170,10 +185,19 @@ struct DayDialDayView: View {
                                 .accessibilityHidden(true)
                             dial(blocks, tasksByID: tasksByID, window: window, relation: relation, nowSecond: nowSecond)
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 4)
                                 .listRowBackground(Color.clear)
                                 .listRowInsets(EdgeInsets())
                                 .listRowSeparator(.hidden)
+                        }
+                        .withoutTopSectionMargin()
+                    }
+
+                    // A move worth knowing now, for someone new, right under the dial it is made on.
+                    if relation == .today, isCurrent, onAddTask != nil, let tip = moveTips.currentTip {
+                        Section {
+                            TipView(tip)
+                                .tipBackground(Color.clear)
+                                .listRowInsets(EdgeInsets())
                         }
                     }
 
@@ -208,7 +232,7 @@ struct DayDialDayView: View {
                     let invites = relation != .past && onAddTask != nil && !blocks.contains { !$0.isBookendAnchor }
                     if invites, let onAddTask {
                         Section {
-                            invitation(onAddTask)
+                            invitation(onAddTask, named: relation == .today, hasAllDay: !allDayTasks.isEmpty)
                         }
                     }
 
@@ -294,6 +318,12 @@ struct DayDialDayView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .withoutTopScrollEdge()
+                .onChange(of: tipFacts(blocks, relation: relation, nowSecond: nowSecond), initial: true) { _, facts in
+                    guard let facts else { return }
+                    MoveTips.hasTaskAhead = facts.ahead
+                    MoveTips.hasTaskToTick = facts.toTick
+                }
                 .listSectionSpacing(.compact)
                 // The dial's section has no header, and takes no room for one.
                 .environment(\.defaultMinListHeaderHeight, 0)
@@ -350,7 +380,8 @@ struct DayDialDayView: View {
                 // It grows at once, but shrinks (a day's last all-day task gone) only once settled:
                 // while the strips slide back in it reads short for a moment.
                 .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { room in
-                    guard chrome == .top || isWide else { return }
+                    // Nor while something is carried: the All-day row comes for it, over the list.
+                    guard chrome == .top || isWide, !dragCoordinator.isDragging else { return }
                     measuredRoom = room
                     if room > topRoom { topRoom = room }
                 }
@@ -367,7 +398,10 @@ struct DayDialDayView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 // Away while the list is scrolled down, but back for a task being carried, which
                 // may be dropped on it.
-                if chrome == .top || dragCoordinator.isDragging || isWide {
+                // On a day with no task at all it takes no room, and the circle moves up. With a
+                // task on the circle its room stays, even empty: a pill pulled straight up has to
+                // be off the circle by the time it is here (see carryRadius).
+                if (chrome == .top || isWide) && keepsAllDayRow || dragCoordinator.isDragging {
                     AllDayStripView(
                         date: date,
                         allDayTasks: allDayTasks,
@@ -390,15 +424,34 @@ struct DayDialDayView: View {
         .calendarDeleteDialog(task: $deletingCalendarCopy)
     }
 
+    private struct TipFacts: Equatable {
+        var ahead: Bool
+        var toTick: Bool
+    }
+
+    /// What today has that a tip could be about; nothing on other days, which leave it as it is.
+    private func tipFacts(_ blocks: [TimelineRenderBlock], relation: DayRelation, nowSecond: Int) -> TipFacts? {
+        guard relation == .today, isCurrent, onAddTask != nil else { return nil }
+        let waiting = blocks.filter { !$0.isBookendAnchor && !$0.isCompleted }
+        return TipFacts(
+            ahead: waiting.contains { $0.startMinute * 60 > nowSecond },
+            toTick: waiting.contains { $0.startMinute * 60 <= nowSecond }
+        )
+    }
+
     /// What an empty day says, with the one thing to do about it. The first task ever made gets
     /// its own words.
-    private func invitation(_ add: @escaping () -> Void) -> some View {
+    /// "Nothing planned" is said once: here on today, whose dial tells the time, and in the dial's
+    /// middle on other days.
+    private func invitation(_ add: @escaping () -> Void, named: Bool, hasAllDay: Bool) -> some View {
         let isFirst = !allTasks.contains { !$0.isBookendAnchor }
         return ContentUnavailableView {
-            Text("Nothing Planned Yet")
-                .font(.title3.bold())
+            if named {
+                Text("Nothing Planned Yet")
+                    .font(.title3.bold())
+            }
         } description: {
-            Text("Add a task and it takes its place on the circle.")
+            Text("Add a task to see it on the circle.")
         } actions: {
             Button(isFirst ? "Add Your First Task" : "Add a Task") {
                 AudioHapticEngine.shared.playSelectionTick()
@@ -406,7 +459,21 @@ struct DayDialDayView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
+
+            if !preferences.importCalendarsEnabled, let onConnectCalendar {
+                Button("Add Events from Calendar", action: onConnectCalendar)
+                    .buttonStyle(.borderless)
+                    .padding(.top, 4)
+            } else if calendarJustConnected, preferences.importCalendarsEnabled {
+                // In the button's place, so an empty calendar does not look like a tap that failed.
+                Text(named && !hasAllDay ? "Calendar is on. Nothing in it today." : "Calendar is on.")
+                    .font(.subheadline)
+                    .foregroundStyle(PlannerTheme.inkSecondary)
+                    .padding(.top, 4)
+            }
         }
+        // At the largest text sizes the buttons still come up on the first screen.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.vertical, -8)
     }
 
@@ -490,6 +557,7 @@ struct DayDialDayView: View {
             diameter: dialDiameter,
             onMove: { id, startMinute in
                 guard let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }) else { return }
+                GlideTip().invalidate(reason: .actionPerformed)
                 // A repeating task moves on this day only.
                 TaskQuickActions.change(
                     task,
@@ -538,9 +606,17 @@ struct DayDialDayView: View {
                                     .lineLimit(1)
                             }
                         } else if let next {
-                            Text("Next: \(Text(next.title).fontWeight(.semibold).foregroundStyle(.primary)) at \(DayKeyFormatter.formatTime(minuteOfDay: next.startMinute))")
-                        } else {
-                            Text(tasks.isEmpty ? "Nothing planned" : "\(done) of \(tasks.count) done")
+                            // On two lines, as what is under way is.
+                            VStack(spacing: 0) {
+                                Text("Next: \(Text(next.title).fontWeight(.semibold).foregroundStyle(.primary))")
+                                    .lineLimit(2)
+                                Text("at \(DayKeyFormatter.formatTime(minuteOfDay: next.startMinute))")
+                                    .lineLimit(1)
+                            }
+                        } else if !tasks.isEmpty {
+                            Text("\(done) of \(tasks.count) done")
+                        } else if onAddTask == nil {
+                            Text("Nothing planned")
                         }
                     }
                     .font(.footnote)
@@ -740,7 +816,7 @@ struct DayDialDayView: View {
                         if let sharesWith, let overlap, overlap.group.first?.id == block.id {
                             Text("· \(overlap.group.count) overlap")
                                 .fontWeight(.semibold)
-                                .foregroundStyle(Color(uiColor: .systemOrange))
+                                .foregroundStyle(Color(uiColor: .systemOrange).readable(against: PlannerTheme.elevatedSurface))
                                 .accessibilityLabel("Overlaps \(sharesWith)")
                         }
                         if block.subtaskCount > 0 {
@@ -780,6 +856,7 @@ struct DayDialDayView: View {
             }
             .contentShape(Rectangle())
         }
+        .keepsSwipesFromPages(canTick)
         .listRowBackground(
             Group {
                 if block.id == flashedBlockID {
@@ -1108,6 +1185,7 @@ struct DayDialDayView: View {
             try? modelContext.save()
         }
         if task.isCompleted(on: dayKey) {
+            TickTip().invalidate(reason: .actionPerformed)
             AudioHapticEngine.shared.playCompletionFeedback()
         } else {
             AudioHapticEngine.shared.playSelectionTick()
@@ -1122,6 +1200,7 @@ struct DayDialDayView: View {
         switch carry {
         case .began(let id, let point):
             guard let task = UUID(uuidString: id).flatMap({ tasksByID[$0] }) else { return }
+            CarryTip().invalidate(reason: .actionPerformed)
             dragCoordinator.beginTaskDrag(task: task, at: point)
             dragCoordinator.dropsOnInboxTab = true
         case .moved(let point):
@@ -1160,3 +1239,15 @@ struct DayDialDayView: View {
     }
 }
 
+
+private extension View {
+    /// The dial starts right under the week strip, so the first tasks are seen without scrolling.
+    @ViewBuilder
+    func withoutTopSectionMargin() -> some View {
+        if #available(iOS 26.0, *) {
+            listSectionMargins(.top, 0)
+        } else {
+            self
+        }
+    }
+}

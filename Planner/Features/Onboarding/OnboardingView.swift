@@ -16,29 +16,28 @@ struct OnboardingView: View {
     @Query private var stored: [PlannerTask]
 
     private enum Step: Int, CaseIterable {
-        case welcome, day, connect
+        case welcome, day, firstTask
 
         var title: String {
             switch self {
             case .welcome: "Your day in one circle"
-            case .day: "When does your day run?"
-            case .connect: "Your calendars"
+            case .day: "Make it yours"
+            case .firstTask: "Add your first task"
             }
         }
 
         var message: String {
             switch self {
-            case .welcome: "The line is 24 hours, with midnight at the top. A task is a pill on it, gray until it happens and in color after. Hold one and glide it round the circle to move it."
-            case .day: "The line is fainter between Bedtime and Wake Up."
-            case .connect: "Optional. Each can be turned on or off later in Settings."
+            case .welcome: "See the whole day at a glance. Each task sits on the circle at the time it happens."
+            case .day: "Your hours, and what is already planned."
+            case .firstTask: ""
             }
         }
 
         var actionTitle: String {
             switch self {
             case .welcome: "Set Up My Day"
-            case .day: "Continue"
-            case .connect: "Continue"
+            case .day, .firstTask: "Continue"
             }
         }
     }
@@ -52,8 +51,6 @@ struct OnboardingView: View {
     /// app's page in the Settings app, where access is given.
     @State private var calendarWasDenied = false
     @State private var remindersWasDenied = false
-    /// The time setup opened: the sample day is laid round it.
-    @State private var nowMinute = DayKeyFormatter.minuteOfDay(from: Date())
     /// Setup is ending: the sample tasks leave and the day opens on the circle that is left.
     @State private var isFinishing = false
     /// How far the sample day has run: 0 in the morning, 1 at rest. It runs once, on arrival.
@@ -76,14 +73,24 @@ struct OnboardingView: View {
         DayWindow.normalizedSleepMinute(wake: wakeMinute, sleep: DayKeyFormatter.minuteOfDay(from: sleepDate))
     }
 
-    /// Setup is done, and the guide is showing the moves before the app opens.
-    @State private var showsTour = false
+    /// The person left before the end, so the last screen says where the rest is.
+    @State private var wasSkipped = false
 
     var body: some View {
         Group {
-            if showsTour {
-                GuideTour(keepsAddedTask: true, onFinish: completeOnboarding)
-                    .transition(.opacity)
+            if step == .firstTask, !isFinishing {
+                // The guide's Add page, on the person's own day. Its other moves are tips on
+                // Today, each when it is first of use (user's choice, 24 Dec 2026).
+                GuideTour(
+                    pages: [.add],
+                    ownDay: ownDay,
+                    stepLabel: stepLabel,
+                    onBack: { go(to: Step.day.rawValue) },
+                    onLeave: skip,
+                    onFinish: completeOnboarding
+                )
+                .tint(TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable())
+                .transition(.opacity)
             } else {
                 setup
                     .transition(.opacity)
@@ -103,16 +110,17 @@ struct OnboardingView: View {
                         elapsed: dayElapsed,
                         wakeMinute: wakeMinute,
                         sleepMinute: sleepMinute,
-                        nowMinute: nowMinute,
+                        nowMinute: isFinishing ? DayKeyFormatter.minuteOfDay(from: Date()) : OnboardingDayPreview.sampleMinute,
                         showsCalendarEvent: importsCalendar,
                         showsSamples: !isFinishing,
+                        diameter: step == .day && !isFinishing ? 250 : 320,
                         real: todaysItems
                     )
-                    .listRowInsets(EdgeInsets(top: step == .welcome || isFinishing ? welcomeInset : 4, leading: 0, bottom: 12, trailing: 0))
+                    .listRowInsets(EdgeInsets(top: step == .welcome || isFinishing ? welcomeInset : 4, leading: 0, bottom: step == .day ? 0 : 12, trailing: 0))
 
                     // The bottom inset keeps the last line clear of the section's rounded corner.
                     heading
-                        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 18, trailing: 4))
+                        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: step == .day ? 6 : 18, trailing: 4))
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -120,8 +128,10 @@ struct OnboardingView: View {
                 if !isFinishing {
                     switch step {
                     case .welcome: EmptyView()
-                    case .day: daySection
-                    case .connect: connectSections
+                    case .day:
+                        daySection
+                        connectSection
+                    case .firstTask: EmptyView()
                     }
                 }
             }
@@ -131,8 +141,15 @@ struct OnboardingView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 welcomeInset = max(0, height * 0.11)
             }
+            // The app's own paper, so setup and the day it opens on are one place.
+            .scrollContentBackground(.hidden)
+            .background(PlannerTheme.paperCanvas.ignoresSafeArea())
+            // On the paper itself: at the largest text sizes the words pass under it, not through it.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !isFinishing { continueButton(accent: accent) }
+                if !isFinishing {
+                    continueButton(accent: accent)
+                        .background(PlannerTheme.paperCanvas.ignoresSafeArea())
+                }
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -147,7 +164,7 @@ struct OnboardingView: View {
                     }
 
                     ToolbarItem(placement: .principal) {
-                        Text("Step \(step.rawValue) of \(Step.allCases.count - 1)")
+                        Text(stepLabel)
                             .font(.footnote.weight(.medium))
                             .monospacedDigit()
                             .foregroundStyle(PlannerTheme.inkSecondary)
@@ -155,10 +172,10 @@ struct OnboardingView: View {
                     }
                 }
 
-                if step != .connect, !isFinishing {
+                if !isFinishing {
                     ToolbarItem(placement: .topBarTrailing) {
                         // The defaults are a fair day; nobody has to answer anything to get in.
-                        Button("Skip") { completeOnboarding() }
+                        Button("Skip", action: skip)
                     }
                 }
             }
@@ -170,11 +187,7 @@ struct OnboardingView: View {
     private func continueButton(accent: Color) -> some View {
                 Button {
                     AudioHapticEngine.shared.playSelectionTick()
-                    if step == .connect {
-                        PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) { showsTour = true }
-                    } else {
-                        go(to: step.rawValue + 1)
-                    }
+                    go(to: step.rawValue + 1)
                 } label: {
                     Text(step.actionTitle)
                         .font(.headline.weight(.semibold))
@@ -183,6 +196,8 @@ struct OnboardingView: View {
                 }
                 .nativeProminentButton(tint: accent)
                 .controlSize(.large)
+                // At the largest text sizes it stays one line, and leaves the words their room.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .padding(.horizontal, 24)
                 .padding(.top, 8)
                 .padding(.bottom, 12)
@@ -240,6 +255,9 @@ struct OnboardingView: View {
         var parts = ["Wake Up", "Bedtime"]
         if tasks > 0 { parts.append(tasks == 1 ? "your first task" : "\(tasks) tasks") }
         if events > 0 { parts.append(events == 1 ? "1 event from Calendar" : "\(events) events from Calendar") }
+        if wasSkipped, items.isEmpty, !importsCalendar {
+            return "Wake Up and Bedtime are in place. Calendars, and How It Works, are in Settings when you want them."
+        }
         if parts.count == 2 {
             return importsCalendar
                 ? "Wake Up and Bedtime are in place. Calendar has nothing else for today; the rest is yours to add."
@@ -248,29 +266,36 @@ struct OnboardingView: View {
         return "\(parts.dropLast().joined(separator: ", ")) and \(parts.last ?? "") are on it."
     }
 
+    private var stepLabel: String { "Step \(step.rawValue) of \(Step.allCases.count - 1)" }
+
+    /// The day as set so far, for the first task to land on.
+    private var ownDay: GuideOwnDay {
+        GuideOwnDay(wakeMinute: wakeMinute, sleepMinute: sleepMinute, items: todaysItems)
+    }
+
+    /// One note for both switches: what they do, or which was refused.
+    private var connectWords: String {
+        switch (calendarWasDenied, remindersWasDenied) {
+        case (true, true): "Calendar and Reminders access is off for this app."
+        case (true, false): "Calendar access is off for this app."
+        case (false, true): "Reminders access is off for this app."
+        case (false, false): "Optional. Moving or renaming an event here changes it in Calendar too. Reminders become tasks."
+        }
+    }
+
     // MARK: Steps
 
     private var daySection: some View {
         Section {
             DatePicker("Wake Up", selection: $wakeDate, displayedComponents: .hourAndMinute)
             DatePicker("Bedtime", selection: $sleepDate, displayedComponents: .hourAndMinute)
-            LabeledContent("Your Day") {
-                Text(DayKeyFormatter.formatDuration(minutes: DayWindow.sleepMinuteAfterWake(wake: wakeMinute, sleep: sleepMinute) - wakeMinute))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .animation(reduceMotion ? nil : PlannerMotion.quick, value: wakeMinute)
-                    .animation(reduceMotion ? nil : PlannerMotion.quick, value: sleepMinute)
-            }
-        } footer: {
-            Text("You can still plan a task outside these times; the app points it out.")
         }
     }
 
     /// Calendar and Reminders are asked for one at a time, each when its own switch is turned on
     /// (MED-2.1), and say what they do. A refusal turns the switch back off and offers the app's
     /// page in the Settings app (MIN-2.3).
-    @ViewBuilder
-    private var connectSections: some View {
+    private var connectSection: some View {
         Section {
             Toggle("Calendar", isOn: $importsCalendar)
                 .onChange(of: importsCalendar) { _, isOn in
@@ -291,14 +316,7 @@ struct OnboardingView: View {
                         }
                     }
                 }
-            if calendarWasDenied { openSettingsRow }
-        } footer: {
-            Text(calendarWasDenied
-                ? "Calendar access is off for this app."
-                : "Your events appear on your day and stay in step both ways: moving, renaming or deleting one here changes it in Calendar too.")
-        }
 
-        Section {
             Toggle("Reminders", isOn: $importsReminders)
                 .onChange(of: importsReminders) { _, isOn in
                     guard isOn else {
@@ -317,11 +335,9 @@ struct OnboardingView: View {
                         }
                     }
                 }
-            if remindersWasDenied { openSettingsRow }
+            if calendarWasDenied || remindersWasDenied { openSettingsRow }
         } footer: {
-            Text(remindersWasDenied
-                ? "Reminders access is off for this app."
-                : "Your reminders are copied in as tasks; ones without a date wait in the Inbox.")
+            Text(connectWords)
         }
     }
 
@@ -331,7 +347,7 @@ struct OnboardingView: View {
         if isRehearsal {
             let todayKey = DayKeyFormatter.string(from: Date())
             guard !stored.contains(where: { $0.externalIdentifier?.hasPrefix("demo-setup-") == true }) else { return }
-            let now = min(1440 - 240, nowMinute / 5 * 5)
+            let now = min(1440 - 240, DayKeyFormatter.minuteOfDay(from: Date()) / 5 * 5)
             for (index, (title, icon, start, length)) in [("Team call", "phone.fill", now + 75, 30), ("Dinner with Sam", "fork.knife", now + 150, 90)].enumerated() {
                 modelContext.insert(PlannerTask(
                     title: title, iconName: icon, dayKey: todayKey, startMinuteOfDay: start, durationMinutes: length,
@@ -365,12 +381,17 @@ struct OnboardingView: View {
         }
     }
 
+    /// Leaves early, with whatever was chosen so far.
+    private func skip() {
+        wasSkipped = true
+        completeOnboarding()
+    }
+
     /// The sample tasks leave the circle and the heading says the day is ready; a moment later
     /// the day opens on the same circle, with the sun and the moon where they were set.
     private func completeOnboarding() {
         guard !isFinishing else { return }
         PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
-            showsTour = false
             isFinishing = true
         }
         Task {
@@ -417,6 +438,7 @@ struct OnboardingView: View {
             try? modelContext.save()
         }
 
+        MoveTips.begin(knowsDragPlus: !wasSkipped)
         AudioHapticEngine.shared.playCompletionFeedback()
         PlannerMotion.run(PlannerMotion.gentle, reduceMotion: reduceMotion) {
             preferences.hasCompletedOnboarding = true
