@@ -14,6 +14,8 @@ struct NowBar: View {
     /// A running task was tapped: open Focus for it.
     let onFocus: (PlannerTask) -> Void
     let onUndo: () -> Void
+    /// Beside the minimised tab bar, scrolled down: one ring, and the time left only if it fits.
+    var compact: Bool = false
 
     /// The tasks under way at this moment, the one ending soonest first.
     static func underWay(in tasks: [PlannerTask], at now: Date) -> [TimelineRenderBlock] {
@@ -26,6 +28,8 @@ struct NowBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Just after the Undo line leaves, a tap meant for Undo must not open Focus in its place.
     @State private var quietUntil = Date.distantPast
+    /// A finger sliding along the bar: a swipe meant for the page beneath, not a tap.
+    @GestureState private var isSliding = false
     private var preferences: AppPreferences { .shared }
 
     var body: some View {
@@ -54,6 +58,13 @@ struct NowBar: View {
         .railTextSize()
         .animation(reduceMotion ? nil : PlannerMotion.quick, value: dragCoordinator.isDragging)
         .animation(reduceMotion ? nil : PlannerMotion.quick, value: UndoCenter.shared.entry?.id)
+        // A button counts a finger that slid along it and lifted as a tap; the bar does not.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 10)
+                .updating($isSliding) { _, sliding, _ in sliding = true }
+                .onChanged { _ in quietUntil = Date().addingTimeInterval(0.5) }
+                .onEnded { _ in quietUntil = Date().addingTimeInterval(0.3) }
+        )
         .onChange(of: UndoCenter.shared.entry?.id) { old, new in
             if old != nil, new == nil { quietUntil = Date().addingTimeInterval(0.8) }
         }
@@ -83,7 +94,7 @@ struct NowBar: View {
                 detail: Self.timeLeft(first.endMinute - minute)
             )
             let button = Button {
-                guard Date() >= quietUntil else { return }
+                guard !isSliding, Date() >= quietUntil else { return }
                 onFocus(task)
             } label: { label }
                 .buttonStyle(.plain)
@@ -128,7 +139,7 @@ struct NowBar: View {
         let time = FocusTimerView.formatted(remaining, hideSeconds: false)
         let detail = state == "Focusing" ? time : session.isTimeUp(at: now) ? state : "\(state) · \(time)"
         return Button {
-            guard Date() >= quietUntil else { return }
+            guard !isSliding, Date() >= quietUntil else { return }
             onFocus(task)
         } label: {
             line(
@@ -168,7 +179,22 @@ struct NowBar: View {
 
     /// The ring of the task ending soonest, a smaller ring for one more under way (a count past
     /// that), its title, and a quieter detail: the time left.
+    @ViewBuilder
     private func line(ring: Ring, others: [Ring], title: String, detail: String) -> some View {
+        if compact {
+            // Half the width: the other rings go, and the time left goes before the name is cut.
+            ViewThatFits(in: .horizontal) {
+                fullLine(ring: ring, others: [], title: title, detail: detail)
+                // "44 min left" as "44 min" first.
+                fullLine(ring: ring, others: [], title: title, detail: detail.replacingOccurrences(of: " left", with: ""))
+                fullLine(ring: ring, others: [], title: title, detail: nil)
+            }
+        } else {
+            fullLine(ring: ring, others: others, title: title, detail: detail)
+        }
+    }
+
+    private func fullLine(ring: Ring, others: [Ring], title: String, detail: String?) -> some View {
         HStack(spacing: 10) {
             HStack(spacing: 4) {
                 ringView(ring, size: 28)
@@ -190,10 +216,12 @@ struct NowBar: View {
 
             Spacer(minLength: 4)
 
-            Text(detail)
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(PlannerTheme.inkSecondary)
-                .lineLimit(1)
+            if let detail {
+                Text(detail)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(PlannerTheme.inkSecondary)
+                    .lineLimit(1)
+            }
         }
         .contentShape(.rect)
     }
@@ -230,4 +258,12 @@ struct NowBar: View {
             if !Task.isCancelled { UndoCenter.shared.dismiss(entry.id) }
         }
     }
+}
+
+/// Tells the Now bar whether it sits beside the minimised tab bar (iOS 26), so it can shorten.
+@available(iOS 26.0, *)
+struct NowBarPlacementReader<Content: View>: View {
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    let content: (Bool) -> Content
+    var body: some View { content(placement == .inline) }
 }

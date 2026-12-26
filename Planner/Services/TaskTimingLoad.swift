@@ -5,10 +5,15 @@ nonisolated extension TaskTiming {
 
     // MARK: Load carried
 
-    /// The load carried through one day, minute by minute, for each kind and for effort as one number.
+    /// What one day leaves a person with at each minute, for each kind and for effort as one
+    /// number, counted two ways.
     ///
-    /// One rule: load now = load a minute ago × a fading factor + the level of what is happening now.
-    /// An hour at heavy adds about one. Rest is anything that does not draw on that kind.
+    /// What is spent, which the tiredness rating goes by: each entry that has ended took its
+    /// level × its hours, and that amount fades with the time since it ended.
+    ///
+    /// The load carried, which patterns and the effect on what follows go by: load now = load a
+    /// minute ago × a fading factor + the level of what is happening now. An hour at heavy adds
+    /// about one. Rest is anything that does not draw on that kind.
     nonisolated struct DayLoad: Equatable, Sendable {
         /// `kinds[kind][minute]`, the load at the start of that minute, for minutes 0...1440.
         var kinds: [[Double]]
@@ -20,6 +25,13 @@ nonisolated extension TaskTiming {
         var totals: [Double]
         /// The same hours, counted by how sure the method is of each entry.
         var totalsSure: [Double]
+        /// `spent[kind][minute]`: what entries that ended by that minute took of the kind and is
+        /// not back yet, for minutes 0...1440.
+        var spent: [[Double]]
+        /// The same, counted by how sure the method is of each entry.
+        var spentSure: [[Double]]
+        var spentOne: [Double]
+        var spentOneSure: [Double]
 
         /// The load of a kind at a minute, as a share of what was carried that is known for sure.
         func confidence(_ kind: Kind, at minute: Int) -> Double {
@@ -36,6 +48,22 @@ nonisolated extension TaskTiming {
         /// The highest load of each kind at any minute of the day.
         var peaks: [Double] { kinds.map { $0.max() ?? 0 } }
         var peakOne: Double { one.max() ?? 0 }
+
+        /// What is spent of a kind at a minute, as a share of it that is known for sure.
+        func spentConfidence(_ kind: Kind, at minute: Int) -> Double {
+            let minute = min(max(0, minute), 1440)
+            let all = spent[kind.rawValue][minute]
+            return all > Number.epsilon ? min(1, spentSure[kind.rawValue][minute] / all) : 1
+        }
+
+        func spentConfidenceOne(at minute: Int) -> Double {
+            let minute = min(max(0, minute), 1440)
+            return spentOne[minute] > Number.epsilon ? min(1, spentOneSure[minute] / spentOne[minute]) : 1
+        }
+
+        /// The most that was spent and not yet back of each kind at any minute of the day.
+        var spentPeaks: [Double] { spent.map { $0.max() ?? 0 } }
+        var spentPeakOne: Double { spentOne.max() ?? 0 }
     }
 
     /// What a minute of fading leaves of a load.
@@ -50,12 +78,20 @@ nonisolated extension TaskTiming {
     }
 
     /// The load through `day`, starting from what the day before left.
-    static func dayLoad(_ day: Day, carriedIn: [Double] = [0, 0, 0], sureIn: [Double] = [0, 0, 0]) -> DayLoad {
+    static func dayLoad(
+        _ day: Day, carriedIn: [Double] = [0, 0, 0], sureIn: [Double] = [0, 0, 0],
+        spentIn: [Double] = [0, 0, 0], spentSureIn: [Double] = [0, 0, 0]
+    ) -> DayLoad {
         // What each minute holds of each kind: the highest level among the entries on it.
         var level = [[Double]](repeating: [Double](repeating: 0, count: 1440), count: 3)
         var levelSure = level
         var levelOne = [Double](repeating: 0, count: 1440)
         var levelOneSure = levelOne
+        // What each entry took in all, counted at the minute it ends.
+        var ended = [[Double]](repeating: [Double](repeating: 0, count: 1441), count: 3)
+        var endedSure = ended
+        var endedOne = [Double](repeating: 0, count: 1441)
+        var endedOneSure = endedOne
         for block in day.blocks {
             let lower = max(0, block.start)
             let upper = min(1440, block.end)
@@ -63,15 +99,20 @@ nonisolated extension TaskTiming {
             let shares = block.profile.shares
             let top = block.profile.top
             let topSure = block.profile.topKind.map { block.profile[$0].confidence } ?? 0
+            let hours = Double(upper - lower) / 60
             for kind in Kind.allCases where shares[kind.rawValue] > 0 {
                 let share = shares[kind.rawValue]
                 let confidence = block.profile[kind].confidence
+                ended[kind.rawValue][upper] += share * hours
+                endedSure[kind.rawValue][upper] += share * hours * confidence
                 for minute in lower..<upper where share > level[kind.rawValue][minute] {
                     level[kind.rawValue][minute] = share
                     levelSure[kind.rawValue][minute] = share * confidence
                 }
             }
             if top > 0 {
+                endedOne[upper] += top * hours
+                endedOneSure[upper] += top * hours * topSure
                 for minute in lower..<upper where top > levelOne[minute] {
                     levelOne[minute] = top
                     levelOneSure[minute] = top * topSure
@@ -83,6 +124,8 @@ nonisolated extension TaskTiming {
         var sure: [[Double]] = []
         var totals: [Double] = []
         var totalsSure: [Double] = []
+        var spent: [[Double]] = []
+        var spentSure: [[Double]] = []
         for kind in Kind.allCases {
             let index = kind.rawValue
             let factor = fading(hours: Number.fadingHours[index])
@@ -102,6 +145,21 @@ nonisolated extension TaskTiming {
             sure.append(known)
             totals.append(level[index].reduce(0, +) / 60)
             totalsSure.append(levelSure[index].reduce(0, +) / 60)
+
+            var left = [Double](repeating: 0, count: 1441)
+            var leftSure = left
+            var still = spentIn[index] * Number.keptOvernight[index]
+            var stillSure = spentSureIn[index] * Number.keptOvernight[index]
+            for minute in 0...1440 {
+                still += ended[index][minute]
+                stillSure += endedSure[index][minute]
+                left[minute] = still
+                leftSure[minute] = stillSure
+                still *= factor
+                stillSure *= factor
+            }
+            spent.append(left)
+            spentSure.append(leftSure)
         }
 
         let factor = fading(hours: Number.fadingHoursOne)
@@ -117,7 +175,23 @@ nonisolated extension TaskTiming {
         }
         one[1440] = carried
         oneSure[1440] = carriedSure
-        return DayLoad(kinds: kinds, sure: sure, one: one, oneSure: oneSure, totals: totals, totalsSure: totalsSure)
+
+        var spentOne = [Double](repeating: 0, count: 1441)
+        var spentOneSure = spentOne
+        var still = 0.0
+        var stillSure = 0.0
+        for minute in 0...1440 {
+            still += endedOne[minute]
+            stillSure += endedOneSure[minute]
+            spentOne[minute] = still
+            spentOneSure[minute] = stillSure
+            still *= factor
+            stillSure *= factor
+        }
+        return DayLoad(
+            kinds: kinds, sure: sure, one: one, oneSure: oneSure, totals: totals, totalsSure: totalsSure,
+            spent: spent, spentSure: spentSure, spentOne: spentOne, spentOneSure: spentOneSure
+        )
     }
 
     /// The load through each of `days`, each starting from what the day before it left when that
@@ -131,18 +205,57 @@ nonisolated extension TaskTiming {
         for day in days.sorted(by: { $0.daysAway < $1.daysAway }) {
             var carriedIn = [0.0, 0.0, 0.0]
             var sureIn = carriedIn
+            var spentIn = carriedIn
+            var spentSureIn = carriedIn
             if let previous, previous.daysAway == day.daysAway - 1 {
                 carriedIn = previous.load.kinds.map { $0[1440] }
                 sureIn = previous.load.sure.map { $0[1440] }
+                spentIn = previous.load.spent.map { $0[1440] }
+                spentSureIn = previous.load.spentSure.map { $0[1440] }
             }
-            let load = dayLoad(day, carriedIn: carriedIn, sureIn: sureIn)
+            let load = dayLoad(day, carriedIn: carriedIn, sureIn: sureIn, spentIn: spentIn, spentSureIn: spentSureIn)
             loads[day.daysAway] = load
             previous = (day.daysAway, load)
         }
         return loads
     }
 
-    // MARK: Strain
+    // MARK: Tiredness
+
+    /// How tired the person still is for a task that draws `shares` of each kind, at a time when
+    /// `spent` of each kind is not back yet (as shares of their high). Only what is above
+    /// `Number.spentFloor` counts. Each kind spent counts against each kind the task draws on by
+    /// `table`, the same kind most, and the parts are added up: 0 when rested, lower the more tired.
+    /// `sure` is how far each part is trusted. With it the part that counts most, and how much
+    /// that part is by itself.
+    static func tiredness(
+        shares: [Double], spent: [Double], table: [[Double]], sure: (Cell) -> Double = { _ in 1 }
+    ) -> (value: Double, by: Cell?, most: Double) {
+        var value = 0.0
+        var most = 0.0
+        var by: Cell?
+        for task in Kind.allCases where shares[task.rawValue] > 0 {
+            for kind in Kind.allCases {
+                let over = max(0, spent[kind.rawValue] - Number.spentFloor)
+                let part = shares[task.rawValue] * table[kind.rawValue][task.rawValue] * over
+                guard part > 0 else { continue }
+                let cell = Cell(carried: kind, task: task)
+                value -= part * sure(cell)
+                if part > most + Number.epsilon {
+                    most = part
+                    by = cell
+                }
+            }
+        }
+        return (value, by, most)
+    }
+
+    /// The same when effort is counted as one number: the task's level × what is spent above the floor.
+    static func tirednessOne(top: Double, spent: Double) -> Double {
+        -top * max(0, spent - Number.spentFloor)
+    }
+
+    // MARK: Strain on what follows
 
     /// The strain on a task drawing `shares` of each kind, started while carrying `carried` of each
     /// (as shares of the person's high): for the kind it is strained on most, its own level × the
@@ -282,32 +395,36 @@ nonisolated extension TaskTiming {
                 time.shares[.noSliver] = leavesSliver ? -Rating.noSliver.weight : 0
             }
 
-            // What is carried at its start, against the person's high.
+            // What is carried at its start, against the person's high. Patterns go by this.
             time.carried = Kind.allCases.map { load.kinds[$0.rawValue][start] / max(person.high[$0.rawValue], Number.epsilon) }
             time.carriedOne = load.one[start] / max(person.highOne, Number.epsilon)
+            // What is spent and not yet back at its start, against the person's high.
+            time.spent = Kind.allCases.map { load.spent[$0.rawValue][start] / max(person.spentHigh[$0.rawValue], Number.epsilon) }
+            time.spentOne = load.spentOne[start] / max(person.spentHighOne, Number.epsilon)
 
-            // Strain: the effort the task needs is still heavily carried then.
+            // Tiredness: what the task needs was spent by what ended before, and is not back yet.
             if top > 0 {
                 if person.usesOneNumber {
-                    let strained = top * time.carriedOne
-                    let value = strainValue(strained)
-                    let evidence = min(topSure, load.confidenceOne(at: start))
+                    let value = tirednessOne(top: top, spent: time.spentOne)
+                    let evidence = min(topSure, load.spentConfidenceOne(at: start))
                     time.shares[.strain] = Rating.strain.weight * min(evidence, person.highConfidence) * value
                     if value < 0, let kind = task.profile.topKind { time.strainedBy = Cell(carried: kind, task: kind) }
                     if value <= Number.cautionValue, evidence >= Number.cautionEvidence, ownEvidence { time.caution = .strain }
                 } else {
-                    let rated = strain(shares: shares, carried: time.carried, table: person.table)
-                    let value = strainValue(rated.strain)
-                    if let by = rated.by {
-                        let evidence = min(task.profile[by.task].confidence, load.confidence(by.carried, at: start))
-                        time.shares[.strain] = Rating.strain.weight * min(evidence, person.highConfidence) * value
-                        if value < 0 { time.strainedBy = by }
+                    func evidence(_ cell: Cell) -> Double {
+                        min(task.profile[cell.task].confidence, load.spentConfidence(cell.carried, at: start))
                     }
-                    if let by = rated.by, value <= Number.cautionValue, ownEvidence {
-                        let evidence = min(task.profile[by.task].confidence, load.confidence(by.carried, at: start))
-                        if evidence >= Number.cautionEvidence {
-                            time.caution = .strain
-                        }
+                    let rated = tiredness(shares: shares, spent: time.spent, table: person.table) {
+                        min(evidence($0), person.highConfidence)
+                    }
+                    if rated.value < 0 {
+                        time.shares[.strain] = Rating.strain.weight * rated.value
+                        time.strainedBy = rated.by
+                    }
+                    // A caution names one entry, so it rests on the one part that counts most
+                    // and not on the sum.
+                    if let by = rated.by, -rated.most <= Number.cautionValue, evidence(by) >= Number.cautionEvidence, ownEvidence {
+                        time.caution = .strain
                     }
                 }
             }
@@ -425,20 +542,21 @@ nonisolated extension TaskTiming {
         return (1 - pow(factor, Double(length))) / (1 - factor) / 60
     }
 
-    /// The entry that put most of the load a time is strained by, for the words.
+    /// The entry that took most of what a time is tired by, for the words: of those that ended
+    /// before it, the one with most still not back.
     static func cause(of time: Candidate, task: TaskFacts, on day: Day, load: DayLoad, person: Person) -> Cause? {
         guard let by = time.strainedBy, time.share(.strain) < -Number.epsilon || time.caution == .strain else { return nil }
         let factor = person.usesOneNumber ? fading(hours: Number.fadingHoursOne) : fading(hours: Number.fadingHours[by.carried.rawValue])
         var most = 0.0
         var cause: Cause?
-        for block in day.blocks where block.start < time.start && block.end > block.start && block.title != time.host {
+        for block in day.blocks where block.end <= time.start && block.end > block.start && block.title != time.host {
             let kind = person.usesOneNumber ? (block.profile.topKind ?? by.carried) : by.carried
             let share = person.usesOneNumber ? block.profile.top : block.profile[kind].share
             guard share > 0 else { continue }
-            let stop = min(block.end, time.start)
+            let stop = min(block.end, 1440)
             let minutes = stop - max(0, block.start)
             guard minutes > 0 else { continue }
-            let left = share * built(over: minutes, fading: factor) * pow(factor, Double(time.start - stop))
+            let left = share * Double(minutes) / 60 * pow(factor, Double(time.start - stop))
             if left > most + Number.epsilon {
                 most = left
                 cause = Cause(
@@ -455,7 +573,7 @@ nonisolated extension TaskTiming {
     /// What "a lot" is for this person, read from their own past days: for each kind the carried
     /// level four in five of their days stay under, and where a day's load gets heavy. Nil until
     /// there are enough days with something on them.
-    static func spread(of history: [Day]) -> (high: [Double], highOne: Double, heavyDay: [HeavyDay])? {
+    static func spread(of history: [Day]) -> (high: [Double], highOne: Double, heavyDay: [HeavyDay], spentHigh: [Double], spentHighOne: Double)? {
         let loads = dayLoads(for: history)
         let used = history.filter { !$0.blocks.isEmpty }.compactMap { loads[$0.daysAway] }
         guard used.count >= Number.daysForOwnSpread else { return nil }
@@ -465,6 +583,9 @@ nonisolated extension TaskTiming {
         }
         var high: [Double] = []
         var heavy: [HeavyDay] = []
+        var spentHigh: [Double] = []
+        // The same rule for what is spent: never under half the stand-in.
+        let spentFloor = 0.5 * Number.startingHighHours
         for kind in Kind.allCases {
             let index = kind.rawValue
             // Never under half the stand-in: a thin record must not make everything look heavy.
@@ -472,9 +593,13 @@ nonisolated extension TaskTiming {
             high.append(max(floor, rank(used.map { $0.peaks[index] }, Number.highShare)))
             let totals = used.map { $0.totals[index] }
             heavy.append(HeavyDay(from: rank(totals, Number.heavyDayFrom), to: rank(totals, Number.heavyDayTo)))
+            spentHigh.append(max(spentFloor, rank(used.map { $0.spentPeaks[index] }, Number.highShare)))
         }
         let floorOne = 0.5 * startingHigh(fadingHours: Number.fadingHoursOne)
-        return (high, max(floorOne, rank(used.map(\.peakOne), Number.highShare)), heavy)
+        return (
+            high, max(floorOne, rank(used.map(\.peakOne), Number.highShare)), heavy,
+            spentHigh, max(spentFloor, rank(used.map(\.spentPeakOne), Number.highShare))
+        )
     }
 
     // MARK: Pieces

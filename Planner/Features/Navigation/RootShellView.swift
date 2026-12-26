@@ -66,6 +66,9 @@ struct RootShellView: View {
     private var dayFolded: Bool { dayChrome != .top }
     /// Raised to bring the day back to its top, where the dial is.
     @State private var dayScrollToTop = 0
+    /// The week strip was swiped to a week without the day on screen; Today brings it back.
+    @State private var stripIsAway = false
+    @State private var stripReturn = 0
     @State private var dateTransitionForward: Bool = true
     /// Set while a sideways drag on the day turned out to be a task being moved.
     @State private var perspective: TimelinePerspective = .daily
@@ -82,6 +85,10 @@ struct RootShellView: View {
     @State private var pendingSingleDeleteTask: PlannerTask?
     @State private var showMonthCalendarSheet = false
     @State private var showSettings = false
+    /// Calendar was asked for from an empty day, and refused.
+    @State private var calendarWasDenied = false
+    /// It was allowed, and has been read: the empty day says so until the app is next opened.
+    @State private var calendarJustConnected = false
     /// Where the Now bar's + is on screen.
     @State private var plusFrame = CGRect.zero
     /// The present minute, so the Now bar comes and goes as tasks start and end.
@@ -107,7 +114,6 @@ struct RootShellView: View {
     @State private var lastExternalImport: Date?
 
     private var preferences: AppPreferences { .shared }
-    private var plusFABTip: DragPlusFABTip { DragPlusFABTip() }
 
     /// Saves come in bursts (a drop, then a reorder, then a save): widgets, Spotlight and alerts are
     /// synced once a burst settles, not after every save.
@@ -281,6 +287,7 @@ struct RootShellView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
+                MoveTips.returns += 1
                 reconcilePendingWidgetToggles()
                 refreshPastIncompleteCount()
                 syncWidgetAndSpotlight()
@@ -358,6 +365,7 @@ struct RootShellView: View {
             set: { tab in
                 if tab == selectedTab, tab == .timeline, perspective == .daily {
                     dayScrollToTop += 1
+                    stripReturn += 1
                 }
                 selectedTab = tab
             }
@@ -415,10 +423,18 @@ struct RootShellView: View {
             if #available(iOS 26.1, *) {
                 // The system's own slot above the tab bar, as Music's mini player uses, there only
                 // while it has something to say.
-                tabs.tabViewBottomAccessory(isEnabled: showsNowBar) { nowBar }
+                // Scrolling down shrinks the tab bar to one button and the Now bar moves up beside
+                // it, as in Music, so two bars stop covering the list; scrolling up brings both back.
+                tabs.tabViewBottomAccessory(isEnabled: showsNowBar) {
+                    NowBarPlacementReader { nowBar(compact: $0) }
+                }
+                .tabBarMinimizeBehavior(.onScrollDown)
             } else if #available(iOS 26.0, *) {
                 // iOS 26.0 cannot take the slot away; it stays, empty when there is nothing on.
-                tabs.tabViewBottomAccessory { nowBar }
+                tabs.tabViewBottomAccessory {
+                    NowBarPlacementReader { nowBar(compact: $0) }
+                }
+                .tabBarMinimizeBehavior(.onScrollDown)
             } else {
                 tabs
             }
@@ -465,7 +481,9 @@ struct RootShellView: View {
     }
 
     /// The strip above the tab bar: what is on now, and the +.
-    private var nowBar: some View {
+    private var nowBar: some View { nowBar(compact: false) }
+
+    private func nowBar(compact: Bool) -> some View {
         NowBar(
             allTasks: allTasks,
             selectedTab: displayedTab,
@@ -479,7 +497,8 @@ struct RootShellView: View {
                     UndoCenter.shared.undo(in: modelContext)
                 }
                 AudioHapticEngine.shared.playSelectionTick()
-            }
+            },
+            compact: compact
         )
     }
 
@@ -504,6 +523,7 @@ struct RootShellView: View {
                 .onChanged { value in
                     fabDragStarted = true
                     if !dragCoordinator.isDragging {
+                        DragPlusTip().invalidate(reason: .actionPerformed)
                         dragCoordinator.fabTrashFrame = plusFrame
                         dragCoordinator.beginFABDrag(at: value.location, inboxOnly: displayedTab == .inbox)
                     } else {
@@ -630,15 +650,19 @@ struct RootShellView: View {
 
     /// Goes back to today, on whichever tab it sits.
     private var todayButton: some View {
-        Button("Today") {
-            AudioHapticEngine.shared.playSelectionTick()
-            let today = Calendar.current.startOfDay(for: Date())
-            dateTransitionForward = today >= selectedDate
-            PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
-                selectedDate = today
-            }
-        }
+        Button("Today", action: goToToday)
         .tint(TaskColorStyle(token: preferences.defaultColorToken).badgeColor.readable())
+    }
+
+    private func goToToday() {
+        AudioHapticEngine.shared.playSelectionTick()
+        let today = Calendar.current.startOfDay(for: Date())
+        dateTransitionForward = today >= selectedDate
+        PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) {
+            selectedDate = today
+        }
+        // Already on today, only the strip had moved.
+        stripReturn += 1
     }
 
     /// The dates of the week on screen, beneath its title.
@@ -785,10 +809,14 @@ struct RootShellView: View {
                             onAddTask: {
                                 editorPresentation = TaskEditorPresentation(prefilledDayKey: DayKeyFormatter.string(from: day))
                             },
+                            onConnectCalendar: connectCalendar,
+                            calendarJustConnected: calendarJustConnected,
                             onChromeChange: { chrome in setChrome(chrome) },
                             scrollToTop: dayScrollToTop
                         )
                     }
+                    // The pages' own scroll view reaches under the bar too.
+                    .withoutTopScrollEdge()
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
 
                 default:
@@ -814,6 +842,8 @@ struct RootShellView: View {
                         allTasks: allTasks,
                         dragCoordinator: dragCoordinator,
                         copiedDaySourceKey: $copiedDayTasksSourceKey,
+                        isAway: $stripIsAway,
+                        returnToDay: stripReturn,
                         onOpenCatchUp: { showCatchUpSheet = true },
                         onPasteDay: pasteCopiedDay
                     )
@@ -835,6 +865,16 @@ struct RootShellView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarTitleMenu { dateMenu }
         .toolbarBackground(PlannerTheme.paperCanvas, for: .navigationBar)
+        // Always drawn: scrolled back up a little, the list runs on under the bar.
+        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+        .alert("Calendar Access Is Off", isPresented: $calendarWasDenied) {
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Turn it on in Settings to see your events here.")
+        }
         .toolbar { timelineToolbar(accent: accent) }
         // Away while the day is scrolled down, for the most room; back as it is scrolled up.
         .toolbarVisibility(dayBarHidden ? .hidden : .visible, for: .navigationBar)
@@ -852,9 +892,10 @@ struct RootShellView: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
+                    // Moved up by hand: a reader that ignores the safe area measures it as nothing.
                     .frame(height: proxy.safeAreaInsets.top + 18)
+                    .offset(y: -proxy.safeAreaInsets.top)
                 }
-                .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
                 .transition(.opacity)
             }
@@ -864,7 +905,7 @@ struct RootShellView: View {
     @ToolbarContentBuilder
     private func timelineToolbar(accent: Color) -> some ToolbarContent {
         // Trailing: the text action stays apart from the symbol actions (HIG toolbar grouping).
-        if !Calendar.current.isDateInToday(selectedDate) {
+        if !Calendar.current.isDateInToday(selectedDate) || stripIsAway {
             ToolbarItem(placement: .topBarTrailing) { todayButton }
             // Today is a text action: its own capsule, apart from the symbol buttons.
             if #available(iOS 26.0, *) {
@@ -985,13 +1026,8 @@ struct RootShellView: View {
             AudioHapticEngine.shared.playSelectionTick()
             showMonthCalendarSheet = true
         }
-        if !Calendar.current.isDateInToday(selectedDate) {
-            Button("Go to Today", systemImage: "arrow.uturn.backward") {
-                AudioHapticEngine.shared.playSelectionTick()
-                let today = Calendar.current.startOfDay(for: Date())
-                dateTransitionForward = today >= selectedDate
-                PlannerMotion.run(PlannerMotion.quick, reduceMotion: reduceMotion) { selectedDate = today }
-            }
+        if !Calendar.current.isDateInToday(selectedDate) || stripIsAway {
+            Button("Go to Today", systemImage: "arrow.uturn.backward", action: goToToday)
         }
     }
 
@@ -1039,9 +1075,24 @@ struct RootShellView: View {
     }
 
 
+    /// Calendar, from the invitation on an empty day: the same switch as in Settings.
+    private func connectCalendar() {
+        Task {
+            // A rehearsal never asks: the answer would stick to the real app.
+            let allowed = EventKitImporter.readsCalendar ? await EventKitImporter.shared.requestCalendarAccess() : true
+            preferences.importCalendarsEnabled = allowed
+            if allowed {
+                await refreshExternalAndNotifications()
+                calendarJustConnected = true
+                AccessibilityNotification.Announcement("Calendar is on.").post()
+            } else {
+                calendarWasDenied = true
+            }
+        }
+    }
+
     private func createTaskFromPlus() {
         guard !fabDragStarted, !dragCoordinator.isDragging else { return }
-        plusFABTip.invalidate(reason: .actionPerformed)
         AudioHapticEngine.shared.playSelectionTick()
         if selectedTab == .inbox {
             editorPresentation = TaskEditorPresentation(prefilledInbox: true)

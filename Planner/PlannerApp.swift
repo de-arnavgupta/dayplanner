@@ -70,10 +70,11 @@ struct PlannerApp: App {
             fatalError("Failed to initialize ModelContainer: \(error)")
         }
 
-        try? Tips.configure([
-            .displayFrequency(.immediate),
-            .datastoreLocation(.applicationDefault)
-        ])
+        // A rehearsal's tips start fresh and are kept apart from the real ones.
+        let tipStore: Tips.ConfigurationOption.DatastoreLocation = rehearsal
+            ? .url(URL.temporaryDirectory.appending(path: "tips-\(UUID().uuidString)"))
+            : .applicationDefault
+        try? Tips.configure([.displayFrequency(.immediate), .datastoreLocation(tipStore)])
     }
 
     var body: some Scene {

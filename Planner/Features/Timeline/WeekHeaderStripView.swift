@@ -5,6 +5,10 @@ struct WeekHeaderStripView: View {
     let allTasks: [PlannerTask]
     let dragCoordinator: SpatialDragCoordinator
     @Binding var copiedDaySourceKey: String?
+    /// The strip was swiped to a week without the day on screen.
+    @Binding var isAway: Bool
+    /// Counts up to ask the strip back to the day on screen.
+    let returnToDay: Int
     let onOpenCatchUp: () -> Void
     let onPasteDay: (Date, Bool) -> Void
 
@@ -41,8 +45,16 @@ struct WeekHeaderStripView: View {
             syncWeekOffset(to: selectedDate)
             dragCoordinator.isDayStripShowing = true
         }
-        .onDisappear { dragCoordinator.isDayStripShowing = false }
+        .onDisappear {
+            dragCoordinator.isDayStripShowing = false
+            isAway = false
+        }
         .onChange(of: selectedDate) { _, newDate in syncWeekOffset(to: newDate) }
+        .onChange(of: returnToDay) { syncWeekOffset(to: selectedDate) }
+        .onChange(of: weekOffset) { _, offset in
+            guard let offset else { return }
+            isAway = offset != weekOffset(for: selectedDate)
+        }
     }
 
     /// The strip follows the day. Into the next or the previous week it slides, as the day page

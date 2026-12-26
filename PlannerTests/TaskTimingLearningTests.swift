@@ -489,6 +489,8 @@ struct TaskTimingLearningTests {
         var person = T.Person()
         person.high = [1, 1, 1]
         person.highOne = 1
+        person.spentHigh = [2, 2, 2]
+        person.spentHighOne = 2
         person.highIsOwn = true
         let cricket = T.Block(title: "Cricket", start: 840, end: 1020, profile: T.Profile(levels: [3, 0, 0]))
         let essay = T.TaskFacts(length: 60, profile: T.Profile(levels: [0, 3, 0]))
@@ -498,6 +500,29 @@ struct TaskTimingLearningTests {
         let one = T.suggest(task: essay, allowed: week([cricket]), personChoseDay: false, now: 1020, person: person)
         #expect(one.options.first?.label == .suggested)
         #expect(one.first?.caution == .strain)
+    }
+
+    @Test("Choices are read by what was spent where the record holds it, and as before where it does not")
+    func likelihoodBySpent() {
+        let day = T.DayShot(ahead: 0, weekday: 3, wake: 420, bedtime: 1380, entries: [])
+        func episode(spent: [Double]?, one: Double?) -> T.Episode {
+            let tired = T.OpenTime(day: 0, start: 600, carried: [0.4, 0, 0], one: 0.4, wait: 0, general: 0, spent: spent, spentOne: one)
+            let rested = T.OpenTime(day: 0, start: 900, carried: [0, 0, 0], one: 0, wait: 0, general: 0, spent: spent.map { _ in [0, 0, 0] }, spentOne: one.map { _ in 0 })
+            return T.Episode(week: 1, name: "Gym", shares: [1, 0, 0], length: 30, days: [day], times: [tired, rested], chosen: 1)
+        }
+        // An older record: under half of the high carried said nothing, so the two times were even.
+        let older = episode(spent: nil, one: nil)
+        #expect(abs(T.likelihood(of: [older]) - log(0.5)) < 1e-9)
+        #expect(abs(T.likelihoodOne(of: [older]) - log(0.5)) < 1e-9)
+        // With what was spent: 0.15 over the floor at weight 3 makes the rested time the likelier.
+        let newer = episode(spent: [0.4, 0, 0], one: 0.4)
+        let expected = -log(1 + exp(-0.45))
+        #expect(abs(T.likelihood(of: [newer]) - expected) < 1e-9)
+        #expect(abs(T.likelihoodOne(of: [newer]) - expected) < 1e-9)
+        #expect(newer.isSound)
+        // A damaged figure makes the episode unfit to learn from.
+        #expect(episode(spent: [0.4, 0], one: 0.4).isSound == false)
+        #expect(episode(spent: [0.4, .nan, 0], one: 0.4).isSound == false)
     }
 
     // MARK: The record
@@ -526,6 +551,10 @@ struct TaskTimingLearningTests {
         #expect(episode.times[0].wait == 0)
         #expect(episode.times[0].carried[0] > 1)
         #expect(episode.times[episode.chosen].carried[0] < 0.1)
+        // What was spent is kept beside it: three hours of Cricket against a stand-in high of two and a half.
+        #expect(episode.times[0].spent?[0] == 1.2)
+        #expect((episode.times[episode.chosen].spent?[0] ?? 1) < 0.1)
+        #expect(episode.times[0].spentOne == 1.2)
         #expect(episode.times[episode.chosen].wait == 14)
         // What the general ratings gave each time is kept, without anything learned.
         #expect(episode.times[0].general < episode.times[episode.chosen].general)

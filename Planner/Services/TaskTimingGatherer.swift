@@ -38,6 +38,13 @@ enum TaskTimingGatherer {
             days.first { $0.daysAway == daysAway }
         }
 
+        /// Any of the `rated` times as a finished option, with its cause and what is said of
+        /// it as the engine settles them for its own options. `set` is the times it was chosen
+        /// among: one day's, or the week's.
+        func option(for time: TaskTiming.Candidate, among set: [TaskTiming.Candidate]) -> TaskTiming.Option {
+            TaskTiming.option(for: time, among: set, task: facts, days: days, dayBefore: dayBefore, first: first, person: person)
+        }
+
         func day(of time: TaskTiming.Candidate, calendar: Calendar = .current) -> Date {
             calendar.date(byAdding: .day, value: time.daysAway, to: today) ?? today
         }
